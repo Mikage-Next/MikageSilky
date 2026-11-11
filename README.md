@@ -2,6 +2,8 @@
 
 English | [简体中文](README.zh-CN.md)
 
+This is MikageSilky, the fork of [silky-rs](https://github.com/itsCheney/silky-rs) used by Mikage. On top of upstream it reads fan translation patches; the `mikage` branch follows upstream `main`.
+
 A cross-platform reimplementation of the Silky's engine (the "Silky Engine" used by SILKY'S PLUS and elf titles from 2014 on), written in Rust. It reads the original game files; you need your own copy of the game.
 
 The first target game is ふゆから、くるる。 (Fuyukara, Kururu.), 2026 international build 1.0.1.0. The second is きまぐれテンプテーション2 (2024, Japanese build with patch 1.02), whose interface is partly done. The first desktop platform is Windows.
@@ -11,6 +13,7 @@ The first target game is ふゆから、くるる。 (Fuyukara, Kururu.), 2026 i
 Early. What works today:
 
 - `.arc` archives, including the LZSS compression and the override order from `Patch.xml` or `FileInfo.xml` (`script.arc;script1.arc`: the later archive wins). `update.arc` is read as the newest data archive.
+- Fan translations shipped as loose files in a folder next to the archives (`<name>_chs`: GBK scripts and redrawn images), chosen as a language.
 - AKB images, including `AKB+` difference images on top of a base image.
 - `.MAP` text tables (one section per language).
 - `.MES` scripts and `LIBLARY.LIB`: header, offset tables and the full byte code decoder. Japanese builds keep their text in the scripts (line breaks by the `text` opcode).
@@ -93,7 +96,7 @@ silky-run snap <game folder> --lines 99999999 --path 0,1,1   # play a route to i
 
 `snap` runs the game with `silky-runtime` and saves PNG frames of the title screen and of the listed message lines (counted from the first line of the game). Fonts are not part of the game files: pass one or more with `--font`, in fallback order; without a font the text is left out. `--path` gives the options for the first selections in order (later ones take `--choose`); with it the run stops when the game comes back to the title, and the frame held after each movie is saved too. On ふゆから、くるる。 the routes `--path 1` and `--path 0,0` end at the two bad endings, `--path 0,1,0` and `--path 0,1,1` at the true ending with its ending movie and end card. On きまぐれテンプテーション2, `--actions` gives the buttons to take at the first action menus (later ones take the buttons not done yet in turn) and the map goes to the first place not done yet; the first five menus and maps are saved as `actionsN.png` and `mapN.png`. Its investigations need the right answers at their selections, which `--path` and `--choose` do not know, so a run can go round in one.
 
-`trace` performs no engine function; it logs each call with its arguments. Calls whose result the scripts use return 0 unless `--result CLASS.SUB=VALUE` says otherwise; with several values (`29.42=1,1,2`) successive calls get them in turn and the last one stays. Selections (`Game.20`) take `--choose`, counted from 0 (default the first option). `--lang` is `en`, `zh-hans`, `zh-hant` or `ja` (0, 1, 2 still name the `.MAP` sections); a game offers the languages it has text for: ふゆから、くるる。 English and both Chinese, きまぐれテンプテーション2 Japanese. Fan translation patches are not read here; the [MikageSilky](https://github.com/Mikage-Next/MikageSilky) fork supports them. On きまぐれテンプテーション2, `29.42` answers the action menu and `29.43` the map.
+`trace` performs no engine function; it logs each call with its arguments. Calls whose result the scripts use return 0 unless `--result CLASS.SUB=VALUE` says otherwise; with several values (`29.42=1,1,2`) successive calls get them in turn and the last one stays. Selections (`Game.20`) take `--choose`, counted from 0 (default the first option). `--lang` is `en`, `zh-hans`, `zh-hant` or `ja` (0, 1, 2 still name the `.MAP` sections); a game offers the languages it has text for: ふゆから、くるる。 English and both Chinese, きまぐれテンプテーション2 Japanese, plus Simplified Chinese when its `kimaten2_chs` folder is there. On きまぐれテンプテーション2, `29.42` answers the action menu and `29.43` the map.
 
 ## Rules for this project
 

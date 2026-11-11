@@ -7,7 +7,13 @@
 //! either file, the usual names (`script.arc`, then `script1.arc`) are used.
 //! `update.arc`, which the engine also opens, is read as the newest data
 //! archive (it holds E-mote motions added by patches).
+//!
+//! Fan translations may ship loose files in a folder next to the archives,
+//! e.g. `kimaten2_chs/` with GBK scripts and redrawn images. Such a folder is
+//! a [`Translation`]; once chosen with [`Game::use_translation`], its files
+//! win over the archives.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -109,9 +115,56 @@ impl Title {
     }
 }
 
+/// Loose files of a fan translation.
+pub struct Translation {
+    /// Folder name suffix: `chs`, `cht`, ...
+    pub tag: String,
+    pub dir: PathBuf,
+    /// Encoding of its script strings.
+    pub encoding: &'static encoding_rs::Encoding,
+    /// Lowercase file name to path.
+    files: HashMap<String, PathBuf>,
+}
+
+impl Translation {
+    /// A folder named `<anything>_<tag>` holding scripts.
+    fn open(dir: &Path) -> Option<Self> {
+        let name = dir.file_name()?.to_str()?;
+        let tag = name.rsplit_once('_')?.1.to_ascii_lowercase();
+        let encoding = match tag.as_str() {
+            "chs" | "cn" | "sc" => encoding_rs::GBK,
+            "cht" | "tw" | "tc" => encoding_rs::BIG5,
+            _ => encoding_rs::SHIFT_JIS,
+        };
+        let files: HashMap<_, _> = fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .filter_map(|p| Some((p.file_name()?.to_str()?.to_ascii_lowercase(), p)))
+            .collect();
+        files.keys().any(|n| n.ends_with(".mes")).then(|| Self {
+            tag,
+            dir: dir.to_path_buf(),
+            encoding,
+            files,
+        })
+    }
+
+    pub fn find(&self, name: &str) -> Option<&Path> {
+        self.files
+            .get(&name.to_ascii_lowercase())
+            .map(PathBuf::as_path)
+    }
+}
+
 pub struct Game {
     pub root: PathBuf,
     sets: Vec<(Kind, ArchiveSet)>,
+    /// Fan translation folders found next to the archives.
+    pub translations: Vec<Translation>,
+    /// Index of the translation in use.
+    active: Option<usize>,
     pub title: Title,
 }
 
@@ -147,26 +200,66 @@ impl Game {
                 root.display()
             )));
         }
+        let mut translations: Vec<Translation> = fs::read_dir(&root)?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .filter_map(|p| Translation::open(&p))
+            .collect();
+        translations.sort_by(|a, b| a.tag.cmp(&b.tag));
         let title = Title::detect(&root);
-        Ok(Self { title, root, sets })
+        Ok(Self {
+            title,
+            root,
+            sets,
+            translations,
+            active: None,
+        })
     }
 
-    /// The archives of one kind.
+    /// The archives only; see [`Game::read`] for translated files.
     pub fn set(&self, kind: Kind) -> &ArchiveSet {
         &self.sets.iter().find(|(k, _)| *k == kind).unwrap().1
     }
 
-    /// A file from the archives of `kind`.
+    /// Chooses the translation with this tag, or none (the original files).
+    /// Returns false, keeping the original files, if there is no such one.
+    pub fn use_translation(&mut self, tag: Option<&str>) -> bool {
+        self.active = tag.and_then(|t| {
+            self.translations
+                .iter()
+                .position(|x| x.tag.eq_ignore_ascii_case(t))
+        });
+        self.active.is_some() || tag.is_none()
+    }
+
+    pub fn translation(&self) -> Option<&Translation> {
+        self.active.map(|i| &self.translations[i])
+    }
+
+    /// A file, from the translation in use if it has one.
     pub fn read(&self, kind: Kind, name: &str) -> Result<Vec<u8>> {
-        self.set(kind).read(name)
+        match self.translation().and_then(|t| t.find(name)) {
+            Some(path) => Ok(fs::read(path)?),
+            None => self.set(kind).read(name),
+        }
     }
 
     pub fn exists(&self, kind: Kind, name: &str) -> bool {
-        self.set(kind).find(name).is_some()
+        self.translation().and_then(|t| t.find(name)).is_some()
+            || self.set(kind).find(name).is_some()
     }
 
+    /// A script, with its strings in the translation's encoding if it comes
+    /// from there.
     pub fn script(&self, name: &str) -> Result<Script> {
-        Script::parse(&self.set(Kind::Script).read(name)?)
+        match self
+            .translation()
+            .and_then(|t| t.find(name).map(|p| (t, p)))
+        {
+            Some((t, path)) => Script::parse_with(&fs::read(path)?, t.encoding),
+            None => Script::parse(&self.set(Kind::Script).read(name)?),
+        }
     }
 
     /// Whether the text is in `.MAP` tables (international builds) rather
