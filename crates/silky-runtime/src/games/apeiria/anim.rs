@@ -705,7 +705,7 @@ impl Stage {
             s.scale = ((bx - ax) * t + ax, (by - ay) * t + ay);
         }
         if s.active & flag::WIPE != 0 {
-            // The sprite wipe step (Casablanca 0x4c3880, Apeiria 0x4c1a60):
+            // The executable's sprite wipe step:
             // edge 255, level `(f + 1) * 512 / (n - 1)` (see
             // `mail::wipe_level`), as a share of the 510 the edge-255
             // blend spans.

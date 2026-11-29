@@ -77,7 +77,7 @@ impl Call {
 }
 
 /// The number the executable gives a standing character from the name of
-/// its picture (0x44e0a0, called when the name starts with `c`; any other
+/// its picture (called when the name starts with `c`; any other
 /// name has -1). It reads three characters only: the second must be `h`,
 /// and the third and fourth give the number, `ch01` to `ch07` 0 to 6,
 /// `ch09` 7 and `ch10` 8. Every other name has -1: `ch00`, `ch08`, `ch11`
@@ -349,8 +349,8 @@ impl Runtime {
                 let Some(body) = c.str(3) else {
                     return Some(Err(host_error("character load without a name")));
                 };
-                // 0x44b4e0: a slot that already holds the same character
-                // (the number 0x44e0a0 computes from the name, see
+                // A slot that already holds the same character
+                // (the number computed from the name, see
                 // `character_id`) takes the new picture and size but keeps
                 // its opacity: the alpha is only stored when the character
                 // is new.

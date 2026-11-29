@@ -1817,8 +1817,8 @@ impl Session {
         }
     }
 
-    /// The staff roll's cancel (0x4a8780 sends ids 1, 0x52, 0xd3 and the
-    /// secondary button to 0x480ff0): Escape, keypad 0, Delete or the
+    /// The staff roll's cancel (the panel loop sends ids 1, 0x52, 0xd3 and
+    /// the secondary button to the cancel test): Escape, keypad 0, Delete or the
     /// secondary click end it, and the call answers 1. Only while bit 11
     /// of global 55 is set. Returns whether a roll was running.
     fn roll_cancel(&mut self) -> bool {

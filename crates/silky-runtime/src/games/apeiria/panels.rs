@@ -428,7 +428,7 @@ impl BoardAnim {
     }
 
     /// The rule wipe's level now, 0 to 512 (Casablanca's new picture,
-    /// flags 0x102 at 0x455e47: the sprite wipe step 0x4c3880, see
+    /// flags 0x102: the sprite wipe step, see
     /// [`super::mail::wipe_level`]).
     pub fn level(&self) -> f32 {
         let n = self.frames();

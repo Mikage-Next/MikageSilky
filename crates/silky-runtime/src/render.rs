@@ -1578,7 +1578,7 @@ impl Renderer {
                     mail.draw(&mut canvas, assets, self.text.as_ref())?;
                     let (at, size) = Mail::panel();
                     let mask = self.rule_mask(assets, WIPE_RULE, at, size, &canvas);
-                    // The rule wipe of a sprite (0x4c3880 / 0x4c1a60): the
+                    // The rule wipe of a sprite: the
                     // panel's own opacity is capped by `level - r`.
                     let own = Self::own_opacity(canvas.width, canvas.height, |c| {
                         mail.draw(c, assets, None)

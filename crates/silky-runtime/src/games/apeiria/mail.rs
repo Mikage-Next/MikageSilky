@@ -42,7 +42,7 @@ pub struct Mail {
 
 /// The panel opening (sub 1): it wipes in through rule picture 46 (the
 /// panel's size, lighter outwards) over 64 frames (the same in
-/// Casablanca, 0x479720) while light specks
+/// Casablanca) while light specks
 /// rise into it; or closing (sub 2): over 16 frames its height goes to a
 /// tenth about its middle (479, 259), and it is gone. The script waits
 /// for either.
@@ -81,7 +81,7 @@ impl MailAnim {
     }
 
     /// How far it is, 0 to 1. Opening, the wipe is stepped `frames - 1`
-    /// times by an even amount (Casablanca 0x4c3190, Apeiria 0x4c1370:
+    /// times by an even amount (the wipe's set-up gives
     /// 512 / (frames - 1) a step), so the picture is whole at the last frame the script
     /// waits for, one before the animation is over; closing, it is
     /// `frames` steps.
@@ -91,8 +91,7 @@ impl MailAnim {
         (self.stepped() as f32 / steps as f32).min(1.0)
     }
 
-    /// The wipe level, 0 to 512 in whole units (Casablanca 0x4c3880,
-    /// Apeiria 0x4c1a60): see [`wipe_level`].
+    /// The wipe level, 0 to 512 in whole units: see [`wipe_level`].
     pub fn level(&self) -> f32 {
         wipe_level(self.stepped(), self.frames())
     }
@@ -100,10 +99,9 @@ impl MailAnim {
 
 /// The level of a sprite's rule wipe on frame `stepped` (0 is the first)
 /// of `frames`: a pixel of rule value `r` shows at opacity `level - r`
-/// up to its own. The level starts at one step (Casablanca 0x4c3190 and
-/// Apeiria 0x4c1370 store `512 / (frames - 1)` in the field the draw
-/// reads, and the draw, 0x4c3880 / 0x4c1a60, adds the step after it
-/// draws), so frame `n` draws with `n + 1` steps; the field is a float
+/// up to its own. The level starts at one step (the set-up stores
+/// `512 / (frames - 1)` in the field the draw reads, and the draw adds
+/// the step after it draws), so frame `n` draws with `n + 1` steps; the field is a float
 /// summed step by step and the draw truncates it. Every sprite rule wipe
 /// (flag 0x100) goes through this step.
 pub fn wipe_level(stepped: u64, frames: i32) -> f32 {

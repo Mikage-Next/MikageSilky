@@ -9,7 +9,7 @@ use crate::host::{FollowUp, Pause, Runtime, Transition};
 
 /// Owner of the roll's sprites on the stage.
 const OWNER: u32 = 990;
-/// How long the panel runs, in milliseconds (0x4810f0 stops it at 105000).
+/// How long the panel runs, in milliseconds (the update stops it at 105000).
 pub const ROLL_MS: u64 = 105_000;
 /// Bit 11 of global 55: a click or the skip mode may end the roll early.
 const CAN_SKIP: i32 = 0x800;
@@ -50,7 +50,7 @@ fn overlay(from: u64, to: u64, out: Option<(u64, u64)>) -> Vec<Key> {
 /// closing picture comes in under it. Everything is taken off at 105 s.
 ///
 /// The executable steps the fades and the strip by the clock, in even
-/// ramps (0x481190, 0x4812f0, 0x4810f0); here they are those ramps in
+/// ramps (pages, ending picture, strip); here they are those ramps in
 /// 16 ms frames, each boundary rounded on its own.
 pub fn roll(st: &mut Stage, picture: &str) {
     st.clear(OWNER);
@@ -112,7 +112,7 @@ impl Runtime {
     /// `Game.990`: the staff roll. The answer comes after the wait: 0 when
     /// the roll ran to its end (as the original does on a first
     /// playthrough, traced), 1 when Escape, Delete, keypad 0 or the secondary
-    /// click cut it short (0x480ff0 sets the result to 1; that the script
+    /// click cut it short (the cancel test sets the result to 1; that the script
     /// then redraws the roll's last screen itself is inferred). Those can
     /// end it early only while bit 11 of global 55 is set; a primary click
     /// and the skip mode do nothing.
@@ -181,7 +181,7 @@ mod tests {
         assert!(st.sprites.is_empty());
     }
 
-    /// The executable's values at a time (0x4812f0, 0x481190, 0x4810f0).
+    /// The executable's values at a time (ending picture, pages, strip).
     #[test]
     fn the_ramps_follow_the_clock() {
         let sprite = |st: &Stage, name: &str| {

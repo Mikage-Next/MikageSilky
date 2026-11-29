@@ -24,10 +24,10 @@ const WAIT: i32 = 28;
 const HEFFECT: i32 = 17;
 /// Volume of the `HEffect` channels. The executable reads it from
 /// `/Config/HEffect/Volume` (default 90), which no screen of the game sets;
-/// the engine scales it by the master volume (0x4950f0).
+/// the engine scales it by the master volume.
 const HEFFECT_VOLUME: f32 = 0.9;
 /// The amplitude gain of a bus volume `v` and master volume `m` (both 0..1)
-/// as casablanca.exe sets it (0x494fb0, 0x495050, 0x4950f0, 0x495190): an
+/// as casablanca.exe sets it: an
 /// attenuation of `-5000 + 5000 * v * m` in 1/100 dB (cut to an integer,
 /// as DirectSound takes it), so a gain of `10^(att / 2000)`.
 fn db_gain(v: f32, m: f32) -> f32 {
