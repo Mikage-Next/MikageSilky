@@ -10,6 +10,8 @@ pub mod archive;
 pub(crate) mod commands;
 pub mod hmode;
 pub mod omake;
+mod render;
+pub(crate) mod session;
 
 pub use commands::SHARED_COMMANDS;
 

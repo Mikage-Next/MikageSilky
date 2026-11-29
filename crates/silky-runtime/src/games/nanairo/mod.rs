@@ -16,7 +16,9 @@ pub mod keys;
 pub mod mode;
 pub mod music;
 pub mod scene;
+pub(crate) mod session;
 pub(crate) mod stage;
+mod ui;
 pub mod video;
 pub(crate) mod window;
 

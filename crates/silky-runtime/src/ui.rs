@@ -780,42 +780,42 @@ impl Kimaten2Title {
 /// 同級生 Remake, なないろリンカネーション): click areas from `title.area`
 /// and `title2.area`, cell positions from the executable, four state rows
 /// per cell (normal, hover, pressed, disabled).
-struct SheetTitle {
-    main: Vec<TitleCell>,
-    extras: Vec<TitleCell>,
+pub(crate) struct SheetTitle {
+    pub(crate) main: Vec<TitleCell>,
+    pub(crate) extras: Vec<TitleCell>,
     /// Name of the sheet.
-    sheet: &'static str,
+    pub(crate) sheet: &'static str,
     /// The sheet comes in one picture per language.
-    localized: bool,
+    pub(crate) localized: bool,
     /// Entries and the byte variables that unlock them.
-    unlocks: &'static [(usize, usize)],
+    pub(crate) unlocks: &'static [(usize, usize)],
     /// What the title call returns for an entry, where the game numbers
     /// them its own way.
-    result: Option<fn(usize) -> Option<i32>>,
+    pub(crate) result: Option<fn(usize) -> Option<i32>>,
     /// How long a page change cross-fades, in milliseconds (0: it cuts).
-    fade_ms: u64,
+    pub(crate) fade_ms: u64,
 }
 
 /// One entry of a [`SheetTitle`].
 #[derive(Clone, Copy)]
-struct TitleCell {
+pub(crate) struct TitleCell {
     /// `None` entries are drawn disabled and take no clicks.
-    entry: Option<usize>,
-    area: Area,
+    pub(crate) entry: Option<usize>,
+    pub(crate) area: Area,
     /// Top left of the cell on the sheet.
-    src: (u32, u32),
+    pub(crate) src: (u32, u32),
     /// Where it goes on screen, and its size.
-    dst: (i32, i32),
-    size: (u32, u32),
+    pub(crate) dst: (i32, i32),
+    pub(crate) size: (u32, u32),
     /// Distance between state rows.
-    row: u32,
+    pub(crate) row: u32,
     /// State row drawn when the entry is neither hovered nor pressed.
-    idle: u32,
+    pub(crate) idle: u32,
 }
 
 impl TitleCell {
     /// A cell drawn over its click area, `row` pixels high.
-    fn on_area(entry: Option<usize>, area: Area, src: (u32, u32), row: u32) -> Self {
+    pub(crate) fn on_area(entry: Option<usize>, area: Area, src: (u32, u32), row: u32) -> Self {
         Self {
             entry,
             area,
@@ -831,247 +831,6 @@ impl TitleCell {
 impl SheetTitle {
     /// Disabled state row.
     const DISABLED: u32 = 3;
-
-    /// 同級生 Remake: `title_p_<lang>.akb` holds 494 x 78 cells, three to
-    /// a row, four state rows (312 pixels) per block, in `title.area`
-    /// order; the extras are a fourth column from x = 1482 (615 wide;
-    /// music 655) and a fifth from 2097 for the hidden entry and back.
-    /// Checked under Wine (English).
-    fn load_doukyuusei(assets: &Assets) -> Result<Self> {
-        let main_areas = area::parse(&assets.data("title.area")?)?;
-        let extra_areas = area::parse(&assets.data("title2.area")?)?;
-        const MAIN: [usize; 6] = [
-            title::NEW_GAME,
-            title::CONTINUE,
-            title::LOAD,
-            title::SETTINGS,
-            title::EXTRAS,
-            title::QUIT,
-        ];
-        let main = main_areas
-            .iter()
-            .filter(|a| (0..6).contains(&a.id))
-            .map(|a| {
-                let i = a.id as u32;
-                let src = (494 * (i % 3), 312 * (i / 3));
-                TitleCell::on_area(Some(MAIN[a.id as usize]), *a, src, 78)
-            })
-            .collect();
-        const EXTRAS: [(usize, (u32, u32)); 5] = [
-            (title::CG_MODE, (1482, 0)),
-            (title::SCENE_MODE, (1482, 312)),
-            (title::MUSIC_MODE, (1482, 624)),
-            (title::VIEWER, (2097, 0)),
-            (title::BACK, (2097, 312)),
-        ];
-        let extras = extra_areas
-            .iter()
-            .filter_map(|a| {
-                let &(entry, cell) = EXTRAS.get(usize::try_from(a.id).ok()?)?;
-                Some(TitleCell::on_area(Some(entry), *a, cell, 78))
-            })
-            .collect();
-        Ok(Self {
-            main,
-            extras,
-            sheet: "title_p.akb",
-            localized: true,
-            unlocks: &[],
-            result: None,
-            fade_ms: 0,
-        })
-    }
-
-    fn load_apeiria(assets: &Assets) -> Result<Self> {
-        let main_areas = area::parse(&assets.data("title.area")?)?;
-        let extra_areas = area::parse(&assets.data("title2.area")?)?;
-        // Area id, entry and sheet cell of each main entry; the bonus cell
-        // is in the second block, 4 rows down.
-        const MAIN: [(i32, usize, (u32, u32)); 6] = [
-            (0, title::NEW_GAME, (0, 0)),
-            (1, title::CONTINUE, (320, 0)),
-            (2, title::LOAD, (160, 0)),
-            (3, title::SETTINGS, (480, 0)),
-            (4, title::EXTRAS, (0, 168)),
-            (5, title::QUIT, (800, 0)),
-        ];
-        const EXTRAS: [(i32, usize, (u32, u32)); 4] = [
-            (4, title::BACK, (0, 168)),
-            (256, title::CG_MODE, (160, 168)),
-            (257, title::SCENE_MODE, (320, 168)),
-            (258, title::MUSIC_MODE, (480, 168)),
-        ];
-        let mut main = Vec::new();
-        let mut extras = Vec::new();
-        for (id, entry, cell) in MAIN {
-            if let Some(a) = main_areas.iter().find(|a| a.id == id) {
-                main.push(TitleCell::on_area(Some(entry), *a, cell, 42));
-                // The extras page keeps the other main entries, disabled;
-                // bonus stays live as the way back.
-                if id != 4 {
-                    extras.push(TitleCell::on_area(None, *a, cell, 42));
-                }
-            }
-        }
-        for (id, entry, cell) in EXTRAS {
-            if let Some(a) = extra_areas.iter().find(|a| a.id == id) {
-                extras.push(TitleCell::on_area(Some(entry), *a, cell, 42));
-            }
-        }
-        Ok(Self {
-            main,
-            extras,
-            sheet: "title_p.akb",
-            localized: false,
-            unlocks: &title::APEIRIA_UNLOCK,
-            result: None,
-            fade_ms: 0,
-        })
-    }
-
-    /// なないろリンカネーション: `title.akb`, cells and places from the
-    /// executable. The main entries sit on a 349 x 449 layer at (145, 255),
-    /// the extras on a 352 x 209 layer at (144, 313), shown in turn; the
-    /// round bonus button, at (467, 517), is the way to the extras and
-    /// back. It has three state rows and shows pressed on the extras page.
-    fn load_nanairo(assets: &Assets) -> Result<Self> {
-        let main_areas = area::parse(&assets.data("title.area")?)?;
-        let extra_areas = area::parse(&assets.data("title2.area")?)?;
-        type Spec = (i32, usize, (i32, i32), (u32, u32), (u32, u32), u32);
-        // Area id, entry, place, size, sheet cell, state row step.
-        const MAIN: [Spec; 6] = [
-            (
-                0,
-                title::NEW_GAME,
-                (145 + 63, 255 + 75),
-                (222, 72),
-                (0, 0),
-                72,
-            ),
-            (
-                1,
-                title::CONTINUE,
-                (145, 255 + 150),
-                (349, 73),
-                (222, 0),
-                73,
-            ),
-            (
-                2,
-                title::LOAD,
-                (145 + 61, 255 + 225),
-                (225, 72),
-                (571, 0),
-                72,
-            ),
-            (
-                3,
-                title::SETTINGS,
-                (145 + 72, 255 + 300),
-                (203, 74),
-                (796, 0),
-                74,
-            ),
-            (
-                4,
-                title::QUIT,
-                (145 + 43, 255 + 375),
-                (260, 73),
-                (0, 292),
-                73,
-            ),
-            (5, title::EXTRAS, (467, 517), (189, 189), (999, 0), 189),
-        ];
-        const EXTRAS: [Spec; 4] = [
-            (
-                256,
-                title::CG_MODE,
-                (144 + 75, 313),
-                (203, 55),
-                (450, 296),
-                55,
-            ),
-            (
-                257,
-                title::SCENE_MODE,
-                (144 + 47, 313 + 75),
-                (258, 55),
-                (653, 296),
-                55,
-            ),
-            (
-                258,
-                title::MUSIC_MODE,
-                (144, 313 + 150),
-                (352, 59),
-                (450, 516),
-                59,
-            ),
-            (259, title::BACK, (467, 517), (189, 189), (999, 0), 189),
-        ];
-        let cells = |areas: &[Area], specs: &[Spec]| {
-            specs
-                .iter()
-                .filter_map(|&(id, entry, dst, size, src, row)| {
-                    let area = *areas.iter().find(|a| a.id == id)?;
-                    let idle = if entry == title::BACK { 2 } else { 0 };
-                    Some(TitleCell {
-                        entry: Some(entry),
-                        area,
-                        src,
-                        dst,
-                        size,
-                        row,
-                        idle,
-                    })
-                })
-                .collect()
-        };
-        Ok(Self {
-            main: cells(&main_areas, &MAIN),
-            extras: cells(&extra_areas, &EXTRAS),
-            sheet: "title.akb",
-            localized: false,
-            unlocks: &title::NANAIRO_UNLOCK,
-            result: None,
-            fade_ms: 0,
-        })
-    }
-
-    /// 先輩が私の妄想にドージンする: cells of `title_p.akb` laid over the
-    /// click areas of `title.area` and `title2.area` (see
-    /// [`crate::games::doujin::title`]).
-    fn load_doujin(assets: &Assets) -> Result<Self> {
-        use crate::games::doujin::title as d;
-        let main_areas = area::parse(&assets.data("title.area")?)?;
-        let extra_areas = area::parse(&assets.data("title2.area")?)?;
-        let cells = |areas: &[Area], specs: &[d::Spec]| {
-            specs
-                .iter()
-                .filter_map(|&(id, entry, src, width)| {
-                    let area = *areas.iter().find(|a| a.id == id)?;
-                    Some(TitleCell {
-                        entry: Some(entry),
-                        area,
-                        src,
-                        dst: (area.left, area.top),
-                        size: (width, d::ROW),
-                        row: d::ROW,
-                        idle: 0,
-                    })
-                })
-                .collect()
-        };
-        Ok(Self {
-            main: cells(&main_areas, &d::MAIN),
-            extras: cells(&extra_areas, &d::EXTRAS),
-            sheet: "title_p.akb",
-            localized: true,
-            unlocks: &d::UNLOCKS,
-            result: Some(d::result),
-            fade_ms: d::FADE_MS,
-        })
-    }
 
     fn entries(&self, extras: bool) -> &[TitleCell] {
         if extras {
@@ -1154,7 +913,7 @@ pub struct Layout {
     /// 景の海のアペイリア: the message window buttons sit in a ring.
     ring: Option<Ring>,
     /// 同級生 Remake's message window buttons.
-    douk: Option<DoukBar>,
+    pub(crate) douk: Option<DoukBar>,
     /// きまぐれテンプテーション's message window buttons.
     k1: Option<crate::games::kimaten1::window::Bar>,
     /// なないろリンカネーション's message window buttons.
@@ -1258,16 +1017,6 @@ impl Ring {
     }
 }
 
-/// Whether a button of 同級生 Remake's menu is left out: the map jump
-/// shows only on the walking maps, the backlog only with a log, and the
-/// flag list button is hidden in the classic mode.
-fn douk_menu_hidden(ui: &Ui, id: i32) -> bool {
-    let walking = matches!(ui.panel, Some(crate::games::doukyuusei::Panel::Town));
-    (id == bar::MAP && !walking)
-        || (id == bar::BACKLOG && !ui.has_log)
-        || (id == bar::SCHEDULE && ui.classic)
-}
-
 /// How 同級生 Remake's status plate and menu button show (see
 /// [`Ui::chrome`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1280,15 +1029,15 @@ pub struct Chrome {
 /// skip all, auto, quick save, quick load) in screen pixels, 5 and 6
 /// (voice, close) relative to the window top; cells of `message_p.akb`,
 /// rows by state (measured under Wine).
-struct DoukBar {
+pub(crate) struct DoukBar {
     /// (bar id, click area on screen, sheet cell, cell size, row step).
-    buttons: Vec<(i32, Area, (u32, u32), (u32, u32), u32)>,
+    pub(crate) buttons: Vec<(i32, Area, (u32, u32), (u32, u32), u32)>,
     /// The bitmap fonts, for the room's hint bar, loaded when first
     /// needed.
     font: std::cell::OnceCell<Option<crate::games::doukyuusei::window::Font>>,
     /// The menu button at the top right (see
     /// [`crate::games::doukyuusei::menu`]).
-    menu: Option<crate::games::doukyuusei::menu::Menu>,
+    pub(crate) menu: Option<crate::games::doukyuusei::menu::Menu>,
 }
 
 impl DoukBar {
@@ -2236,106 +1985,6 @@ impl Layout {
         }
     }
 
-    /// What the arrow keys of a 同級生 Remake selection work from; none
-    /// when the game has no such selection up.
-    pub fn douk_key_state(&self, ui: &Ui) -> Option<crate::games::doukyuusei::keys::State> {
-        use crate::games::doukyuusei::keys::{Hover, State};
-        use crate::games::doukyuusei::menu::BUTTONS;
-        use crate::games::doukyuusei::select::{self, NEXT, PREV};
-        self.douk.as_ref()?;
-        if ui.choices.is_empty() {
-            return None;
-        }
-        let count = ui.choices.len();
-        let page = ui.choice_page.min(select::last_page(count));
-        let range = select::page_range(count, page);
-        let (mut focus, mut hover) = (-1, Hover::None);
-        match ui.hover {
-            Some(Button::Choice(i)) if range.contains(&i) => focus = (i - range.start) as i32,
-            Some(Button::ChoicePage(PREV)) => focus = 4,
-            Some(Button::ChoicePage(NEXT)) => focus = 5,
-            Some(Button::Bar(id)) => {
-                if let Some(k) = Self::douk_bottom_id(id) {
-                    hover = Hover::Bottom(k);
-                } else if let Some(k) = BUTTONS.iter().position(|&b| b == id) {
-                    hover = Hover::Menu(k as i32);
-                }
-            }
-            _ => {}
-        }
-        let mut hidden = [false; 7];
-        for (h, &id) in hidden.iter_mut().zip(BUTTONS.iter()) {
-            *h = douk_menu_hidden(ui, id);
-        }
-        Some(State {
-            focus,
-            hover,
-            bars: range.len() as i32,
-            page,
-            last_page: select::last_page(count),
-            menu_open: ui.side_menu,
-            hidden,
-        })
-    }
-
-    /// `mes_o.area` id of a message window button of 同級生 Remake.
-    fn douk_bottom_id(id: i32) -> Option<i32> {
-        Some(match id {
-            bar::SKIP => 0,
-            bar::SKIP_ALL => 1,
-            bar::AUTO => 2,
-            bar::QUICK_SAVE => 3,
-            bar::QUICK_LOAD => 4,
-            bar::VOICE => 5,
-            bar::HIDE => 6,
-            _ => return None,
-        })
-    }
-
-    /// Where the pointer goes for a key target of a 同級生 Remake
-    /// selection, if the element is there: the bars and arrows that are
-    /// shown, the bottom buttons drawn during a selection (not voice and
-    /// close, which go with the window) and the menu buttons that show.
-    pub fn douk_key_point(
-        &self,
-        ui: &Ui,
-        t: crate::games::doukyuusei::keys::Target,
-    ) -> Option<(i32, i32)> {
-        use crate::games::doukyuusei::keys::{Target, MENU_POINTS};
-        use crate::games::doukyuusei::menu::BUTTONS;
-        use crate::games::doukyuusei::select::{self, Bars, Hit};
-        let d = self.douk.as_ref()?;
-        let count = ui.choices.len();
-        let bars = Bars::on_page(&ui.choices, ui.choice_page);
-        match t {
-            Target::Bar(i) => {
-                let i = bars.range.start + usize::try_from(i).ok()?;
-                bars.range.contains(&i).then(|| bars.centre(Hit::Bar(i)))
-            }
-            Target::Prev => select::prev_shown(count, bars.page).then(|| bars.centre(Hit::Prev)),
-            Target::Next => select::next_shown(count, bars.page).then(|| bars.centre(Hit::Next)),
-            Target::Bottom(k) => {
-                let id = d
-                    .buttons
-                    .iter()
-                    .map(|b| b.0)
-                    .find(|&id| Self::douk_bottom_id(id) == Some(k))?;
-                if matches!(id, bar::VOICE | bar::HIDE) {
-                    return None;
-                }
-                let a = d.buttons.iter().find(|b| b.0 == id)?.1;
-                Some(((a.left + a.right) / 2, (a.top + a.bottom) / 2))
-            }
-            Target::Menu(k) => {
-                let k = usize::try_from(k).ok()?;
-                d.menu.as_ref()?;
-                let id = *BUTTONS.get(k)?;
-                let shown = ui.plate_up() && (k == 0 || ui.side_menu) && !douk_menu_hidden(ui, id);
-                shown.then(|| MENU_POINTS[k])
-            }
-        }
-    }
-
     /// Button under a point (screen pixels).
     pub fn hit(&self, ui: &Ui, text_shown: bool, x: i32, y: i32) -> Option<Button> {
         if let (Some(m), true) = (
@@ -2493,7 +2142,7 @@ impl Layout {
                 use crate::games::doukyuusei::menu::HIDDEN;
                 let slide = ui.menu_anim.map(|a| a.slide(ui.clock));
                 m.draw(canvas, assets, ui.side_menu, slide, dx, |id| {
-                    if douk_menu_hidden(ui, id) {
+                    if crate::games::doukyuusei::ui::douk_menu_hidden(ui, id) {
                         return HIDDEN;
                     }
                     let b = Button::Bar(id);
