@@ -45,7 +45,7 @@ CG, scene and music modes (`Game.30` to `Game.32`) are engine screens with layou
 
 ## E-mote
 
-Anneliese is an E-mote 4 model (`.psb`, header encrypted): two files per costume, `ta`/`tb` + form + outfit (what the costume screen chooses between), with `_h0007` holding faces 0 to 7 and `_h0813` faces 8 to 13. [Eluna](https://github.com/xmoezzz/eluna) (vendored in `vendor/eluna_rs`, MPL-2.0, the copy siglus_rs uses) decrypts them and runs their timelines and physics. Its sprites (textured triangles, six blend modes, stencil masks; DXT5 textures) are drawn by wgpu in the player, straight into the frame at window size, and by a small software rasterizer headless; both give the same picture. This game's key is built in; for other games the runtime searches the 2^32 keys once (a few seconds to a minute).
+Anneliese is an E-mote 4 model (`.psb`, header encrypted): two files per costume, `ta`/`tb` + form + outfit (what the costume screen chooses between), with `_h0007` holding faces 0 to 7 and `_h0813` faces 8 to 13. [Eluna](https://github.com/xmoezzz/eluna) (MPL-2.0, from the Mikage-Next/eluna fork) decrypts them and runs their timelines and physics. Its sprites (textured triangles, six blend modes, stencil masks; DXT5 textures) are drawn by wgpu in the player, straight into the frame at window size, and by a small software rasterizer headless; both give the same picture. This game's key is built in; for other games the runtime searches the 2^32 keys once (a few seconds to a minute).
 
 Two commands show her:
 
