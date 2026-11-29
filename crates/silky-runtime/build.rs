@@ -19,6 +19,28 @@ fn main() {
 /// linked statically from the prefix `tools/ffmpeg/build.sh` installs into.
 fn ffmpeg() {
     println!("cargo:rerun-if-changed=ffmpeg/shim.c");
+    // Mikage: link the app's shared FFmpeg.framework (dynamic, headers in
+    // its Headers/) instead of static libraries.
+    println!("cargo:rerun-if-env-changed=SILKY_FFMPEG_FRAMEWORK");
+    if let Some(framework) = std::env::var_os("SILKY_FFMPEG_FRAMEWORK") {
+        let framework = PathBuf::from(framework);
+        if !framework.join("Headers/libavformat").exists() {
+            panic!(
+                "SILKY_FFMPEG_FRAMEWORK={} has no Headers/libavformat",
+                framework.display()
+            );
+        }
+        cc::Build::new()
+            .file("ffmpeg/shim.c")
+            .include(framework.join("Headers"))
+            .warnings(false)
+            .opt_level(2)
+            .compile("silky_ffmpeg_shim");
+        let parent = framework.parent().expect("framework folder");
+        println!("cargo:rustc-link-search=framework={}", parent.display());
+        println!("cargo:rustc-link-lib=framework=FFmpeg");
+        return;
+    }
     let dir = match std::env::var_os("SILKY_FFMPEG_DIR") {
         Some(d) => PathBuf::from(d),
         None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ffmpeg"),

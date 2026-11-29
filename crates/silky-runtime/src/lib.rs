@@ -22,6 +22,7 @@ pub mod flag;
 pub mod games;
 mod host;
 pub mod menus;
+pub mod mikage;
 pub mod movie;
 #[cfg(feature = "ffmpeg")]
 mod movie_ff;

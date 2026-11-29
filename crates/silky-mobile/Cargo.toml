@@ -1,0 +1,36 @@
+[package]
+name = "silky-mobile"
+description = "C interface for app hosts (iOS): runs a Silky engine game into a Metal view. Header: platform/ios/include/silky_mobile.h"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+name = "silky_mobile"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "silky-mobile-run"
+path = "src/bin/silky-mobile-run.rs"
+required-features = ["runner"]
+
+[features]
+# ASF movies through FFmpeg (tools/ffmpeg/build.sh).
+ffmpeg = ["silky-runtime/ffmpeg"]
+# The headless runner `silky-mobile-run`.
+runner = []
+
+# Not the workspace default: the C interface needs `unsafe` (raw pointers from
+# the host), so it is denied here and allowed only at the FFI functions.
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+silky-format.workspace = true
+silky-runtime = { workspace = true, features = ["gpu"] }
+pollster.workspace = true
+wgpu.workspace = true
+raw-window-handle = "0.6"
+png.workspace = true

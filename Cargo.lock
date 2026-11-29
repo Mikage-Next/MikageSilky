@@ -2321,6 +2321,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "silky-mobile"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "pollster",
+ "raw-window-handle",
+ "silky-format",
+ "silky-runtime",
+ "wgpu",
+]
+
+[[package]]
 name = "silky-player"
 version = "0.1.0"
 dependencies = [
