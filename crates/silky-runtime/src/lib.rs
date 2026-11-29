@@ -10,7 +10,7 @@
 //! Engine calls the runtime does not carry out yet are counted in
 //! [`Runtime::unhandled`], never silently treated as done.
 
-pub mod archive;
+pub mod anime;
 pub mod assets;
 pub mod audio;
 pub mod canvas;
@@ -19,24 +19,22 @@ pub mod compose;
 #[cfg(feature = "emote")]
 pub mod emote;
 pub mod flag;
-pub mod game_tables;
-pub mod hmode;
+pub mod games;
 mod host;
-pub mod kimaten2;
 pub mod menus;
 pub mod movie;
-pub mod omake;
+#[cfg(feature = "ffmpeg")]
+mod movie_ff;
 pub mod render;
 pub mod save;
 pub mod scene;
 pub mod screens;
 pub mod session;
-pub mod snow;
 pub mod sprite;
+pub mod store;
 pub mod system;
 pub mod text;
 pub mod ui;
-pub mod vo;
 
 pub use assets::{Assets, Language};
 pub use host::{ActionButton, Config, Extras, Pause, Runtime, SaveState, Transition};
@@ -63,6 +61,15 @@ impl From<Error> for silky_vm::Error {
     }
 }
 
-/// Screen size of the 2026 build.
+/// Screen size of the 2026 build, and of every game but those
+/// [`screen_size`] lists.
 pub const SCREEN_WIDTH: u32 = 1280;
 pub const SCREEN_HEIGHT: u32 = 720;
+
+/// The size a game lays its screen out in.
+pub fn screen_size(title: silky_format::game::Title) -> (u32, u32) {
+    match title {
+        silky_format::game::Title::Doukyuusei => (1920, 1080),
+        _ => (SCREEN_WIDTH, SCREEN_HEIGHT),
+    }
+}

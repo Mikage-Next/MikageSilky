@@ -122,6 +122,31 @@ impl Assets {
         self.game.exists(kind, name)
     }
 
+    /// A picture in the language's version (`title_p_en.akb`), else the
+    /// plain name: the Japanese package of ふゆから、くるる。 has only
+    /// the plain names, and one of them differs (`saveload_p.akb`).
+    pub fn localized_image(&mut self, name: &str, lang: Language) -> Result<Arc<Image>> {
+        let local = localized_name(name, lang);
+        if self.exists(Kind::Layer, &local) {
+            return self.image(&local);
+        }
+        // 同級生 Remake names its Simplified Chinese pictures `_ch`.
+        if lang == Language::SimplifiedChinese {
+            let ch = match name.rsplit_once('.') {
+                Some((stem, ext)) => format!("{stem}_ch.{ext}"),
+                None => format!("{name}_ch"),
+            };
+            if self.exists(Kind::Layer, &ch) {
+                return self.image(&ch);
+            }
+        }
+        let plain = match name {
+            "save_load_p.akb" if !self.exists(Kind::Layer, name) => "saveload_p.akb",
+            _ => name,
+        };
+        self.image(plain)
+    }
+
     /// Decoded image, with `AKB+` difference images applied to their base.
     pub fn image(&mut self, name: &str) -> Result<Arc<Image>> {
         let name = with_ext(name);
@@ -220,9 +245,14 @@ impl HelpLines {
 }
 
 pub fn localized_name(name: &str, lang: Language) -> String {
+    localized_name_with(name, lang.suffix())
+}
+
+/// `x.akb` with a language suffix: `x_<suffix>.akb`.
+pub fn localized_name_with(name: &str, suffix: &str) -> String {
     match name.rsplit_once('.') {
-        Some((stem, ext)) => format!("{stem}_{}.{ext}", lang.suffix()),
-        None => format!("{name}_{}", lang.suffix()),
+        Some((stem, ext)) => format!("{stem}_{suffix}.{ext}"),
+        None => format!("{name}_{suffix}"),
     }
 }
 

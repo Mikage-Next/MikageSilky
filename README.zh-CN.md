@@ -1,39 +1,54 @@
+> [!WARNING]
+> 项目仍在开发中。目前可运行四款游戏，其他 Silky Engine 游戏尚未测试。
+
 # silky-rs
 
 [English](README.md) | 简体中文
 
-这是 Mikage 使用的 [silky-rs](https://github.com/itsCheney/silky-rs) 分支 MikageSilky。它在上游基础上支持读取汉化补丁；`mikage` 分支跟随上游 `main`。
+这是 Mikage 使用的 [silky-rs](https://github.com/itsCheney/silky-rs) 分支 MikageSilky。它在上游基础上支持读取汉化补丁文件夹（`kimaten2_chs`：GBK 脚本与重绘的名牌，作为一种语言选择），并加入 iOS 应用使用的 C 接口 `crates/silky-mobile`；`mikage` 分支跟随上游 `main`。
 
-用 Rust 重新实现的跨平台 Silky's 引擎（SILKY'S PLUS 与 elf 自 2014 年起使用的 "Silky Engine"）。它直接读取原版游戏文件，需要你自己持有游戏。
-
-首个目标游戏是《ふゆから、くるる。》2026 年国际版 1.0.1.0。第二个是《きまぐれテンプテーション2》（2024 年日文版，已打 1.02 补丁），界面已部分完成。桌面端首先支持 Windows。
+用 Rust 重新实现的跨平台 Silky's 引擎（SILKY'S PLUS 与 elf 自 2014 年起使用的 "Silky Engine"）。它直接读取原版游戏文件，需要你自己持有游戏。引擎行为取自游戏文件，必要时参考引擎的可执行文件，但运行时本身从不加载可执行文件。
 
 ## 进度
 
-还在早期。目前可用的部分：
+| 游戏 | 可用部分 | 主要缺口 |
+| --- | --- | --- |
+| 《ふゆから、くるる。》（2026 年国际版 1.0.1.0） | 全部脚本和图片可解码；英文和简繁中文下所有路线都能玩到结局；标题、对话框、选项、存档、回想、设置、鉴赏模式、视频，以及取自可执行文件的特效 | 英文文字排版和选项位置尚未与原版对照；少数特效时间为近似值 |
+| 《きまぐれテンプテーション》（日文版，带官方更新 1.04） | 标题、对话框和按钮栏、行动菜单、调查、证据和选项列表、地图、笔记、提示、E-mote 模型（同伴、立绘、CG 和与语音同步的模型）、特效、CG、场景和音乐鉴赏、Anne viewer、工作人员名单 | `Game.1001` 和 `1002` 的特效没有与原版对比；画面的少数细节是猜的（见该页）；无界面模式下用 `K1_ROUTE` 能到达所有结局 |
+| 《きまぐれテンプテーション2》（2024 年日文版，1.02 补丁） | 剧情文本、界面、行动菜单和地图、换装画面、笔记本和收藏品、鉴赏模式、E-mote 模型、H 模式（已与原版对照，包括打码马赛克） | 无界面运行时，调查环节需要在选项中选对答案 |
+| 《先輩が私の妄想にドージンする》（日文版 1.0.1.0） | 无界面模式下剧情文本可播放到结局；带可选的 `ffmpeg` 功能时可播放影片（[docs/running.zh-CN.md](docs/running.zh-CN.md#asf-影片可选)） | 界面、游戏自有命令和开场剧情的影片尚未完成 |
+| 《景の海のアペイリア》（日文版，带官方更新） | 全部脚本可解码，剧情可以运行到结局；标题、对话框、选项、注音，游戏内画面（αMAIL、DNA PC、战斗血条），攻击和法术特效，场景上方图片的动画，邮件转发画面，CG、场景和音乐鉴赏；与原版对照追踪过的路线，直到结局引擎调用都一致 | 只有一个特效与原版逐帧对照过；其余按可执行文件的代码实现 |
+| 《景の海のアペイリア ～カサブランカの騎士～》（日文版 1.0.0.0） | 两条路线和最后一章都能运行到结局；Apeiria 的各个画面和特效、新增的擦除和攻击种类 18，CG、场景和音乐鉴赏；开头部分的引擎调用与原版一致（原版会重复一次名字和语音调用） | 少数画面与原版仍有差异（推理板的擦除、返回时的 CG 页）；特效没有逐帧对照 |
+| 《なないろリンカネーション》（2014 年日文版） | 带解锁的标题菜单、带按钮的对话框、文字、说话人名字、立绘、头像窗口、CG 登记、事件图（事件动画）、结局叠加画面、制作人员名单 | 日历画面、场景影片；事件动画和制作人员名单的部分数值为近似；文字行长和等待标记动画尚未测量；立绘位置尚未与原版对照 |
+| 《同級生 Remake》（Steam 版，英文和中文） | 标题、主角房间、小时转盘、带地图跳转和地点标签的行走地图、对话和选项、旗标列表及其跳转、菜单的滑出、名字输入（含按键和粘贴）、角色选择画面、带备注的存档/读档、以 GDI 字体绘制的提示栏、回想记录、设置、鉴赏模式（相册、回忆片段、音乐、留言） | 其他地点画面；带标记的选项、设置画面的淡入和新的键盘输入尚未与原版对照；GDI 字体由前端的 TrueType 字体代替 SimHei |
+| 其他 Silky Engine 游戏 | 尚未测试；可以用共用的引擎和通用命令运行 | 每个游戏都会加入自己的引擎命令，加入之前会被报告出来（见 [docs/adding-a-game.zh-CN.md](docs/adding-a-game.zh-CN.md)） |
 
-- `.arc` 封包，包括 LZSS 压缩，以及 `Patch.xml` 或 `FileInfo.xml` 规定的覆盖顺序（`script.arc;script1.arc`：后面的封包优先）。`update.arc` 作为最新的数据封包读取。
-- 以散文件形式放在封包旁目录中的汉化补丁（`<名称>_chs`：GBK 编码的脚本和重绘的图片），作为一种语言来选择。
-- AKB 图片，包括叠加在基础图上的 `AKB+` 差分图。
-- `.MAP` 文本表（每种语言一个分区）。
-- `.MES` 脚本与 `LIBLARY.LIB`：文件头、偏移表和完整的字节码解码。日文版的文本直接写在脚本中（换行由 `text` 指令表示）。
-- `.VSD` 视频容器（内部是 MPEG-1 程序流）。
-- 脚本虚拟机：栈、变量区、函数、脚本调用和选项。引擎函数交给宿主处理。
-- 第一批引擎函数和软件渲染器：背景、事件 CG 及其差分、带表情的立绘、对话框及其名牌、头像和文本、本地化文件名、标题画面图片。
-- 引擎自绘的界面：标题菜单按钮（布局取自可执行文件，按语言区分）、对话框的按钮栏和图标（`mes_o.area`）、等待点击的指示图标，以及选项（`Game.20`）。
-- 桌面播放器：单击或回车继续，右键隐藏对话框，鼠标滚轮打开回想，Esc 关闭画面，自动和快进模式，标题菜单和选项。
-- 声音：音乐（按 WAV 文件中 `smpl` 的循环点循环）、音效和语音，由软件混音；桌面播放器通过 cpal 播放。
-- 时间与转场：定时等待（点击可跳过）、淡出到某种颜色和淡入、图片与立绘的交叉淡化、使用游戏 `NN.bin` 遮罩的规则转场、画面震动，以及等待声音播放结束。时间目前暂按 1/60 秒一帧计算。
-- 存档和读档画面，按引擎的方式绘制（`saveload.area` 及其图片）：手动存档、自动存档和快速存档三个分页，缩略图、日期、最新存档标记，覆盖存档、删除单个或全部存档，取自 `saveloadhelp.map` 的提示文字，以及带“下次不再显示”的确认对话框。出现选项时自动存档；“继续游戏”读取最新的存档。存档是本运行时自己的 JSON 文件，每个存档附一张 PNG 缩略图。
-- 回想（`backlog00.area`）：最近 300 条消息及其名牌，重播某句的语音，依次播放勾选的语音，以及跳回某条消息。
-- 设置画面（`config00.area`、`config01.area`），可从标题菜单、对话框的设置按钮或右键打开：文字速度、逐字显示及句读后的停顿、快进（仅已读文本、速度、选项后继续）、自动播放、对话框颜色和不透明度、特效速度、各类确认对话框、右键功能、语言（游戏中即可切换），以及总音量、音乐、音效、语音和每个角色语音的音量。提示文字取自 `confighelp.map` 和 `soundconfighelp.map`。
-- 标题菜单的鉴赏模式：CG 鉴赏（`cgmode.area`，九页缩略图，点击可依次浏览一组图片）、剧情回放（`scmode.area`）和音乐鉴赏（`soundmode.area`，带播放进度条）。解锁记录与设置一起保存在存档文件夹的 `system.json` 中：剧情中出现过的图片和音乐，以及读过的文本。CG、剧情和曲目的列表取自《ふゆから、くるる。》的可执行文件。
-- 视频（`.vsd`）：MPEG-1 视频和 MP2 音频由 [pl_mpeg](https://github.com/phoboslab/pl_mpeg)（MIT，位于 `crates/silky-runtime/vendor`）解码；画面跟随声音的时钟，点击可结束视频。
-- 对话框的“上一个选项”按钮（回到上一个选项前的那句话）和“下一个选项”按钮（快进到下一个选项，未读文本也会跳过）。
-- 输出分辨率与游戏的 1280 x 720 布局分开：图片按游戏原尺寸合成后一次放大，文字按输出尺寸绘制（播放器为窗口高度，`silky-run snap` 默认 1080，可用 `--height` 修改），因此文字保持清晰。点击和区域判定仍使用游戏像素。
-- 特写与立绘动作（依据引擎中的处理代码）：事件 CG 的移动和放大（`Game.12` 子命令 4、5），立绘的跳动或左右摇晃（`Game.13` 子命令 7；每步 50 毫秒为推测值）、换到另一个位置（子命令 10）以及偏离站位显示（子命令 14）。
+桌面端首先支持 Windows；macOS 和 Linux 在 CI 中可以构建并通过测试。核心 crate 也可以为 iOS 构建。各游戏的详细情况见 [docs/games.zh-CN.md](docs/games.zh-CN.md)，共用的引擎功能见 [docs/features.zh-CN.md](docs/features.zh-CN.md)。
 
-各个游戏的运行情况和尚未完成的部分见 [docs/games.zh-CN.md](docs/games.zh-CN.md)。
+## 开始使用
+
+需要 Rust 1.85 或更新版本。
+
+```sh
+cargo build --release
+cargo run --release -p silky-player -- <游戏目录>
+cargo run --release -p silky-player -- <游戏目录> --lang zh-hans
+```
+
+单击、回车或空格继续，右键隐藏对话框，鼠标滚轮打开回想，Esc 关闭画面。字体、存档等选项见 [docs/running.zh-CN.md](docs/running.zh-CN.md)；查看工具和无界面运行器见 [docs/cli.zh-CN.md](docs/cli.zh-CN.md)。
+
+## 文档
+
+- [游戏](docs/games.zh-CN.md)：各游戏的运行情况和尚未完成的部分。
+- [引擎](docs/engine.zh-CN.md)：游戏之间共用什么、各自加入什么，以及各部分的可靠程度。
+- [引擎版本](docs/builds/README.zh-CN.md)：核对过的程序版本，以及它们的引擎有哪些不同。
+- [Game 命令](docs/game-commands.zh-CN.md)：各游戏自己的引擎命令。
+- [功能](docs/features.zh-CN.md)：所有游戏共用的文件格式、虚拟机、渲染器和引擎画面。
+- [加入新游戏](docs/adding-a-game.zh-CN.md)。
+- [运行](docs/running.zh-CN.md)：桌面播放器、字体、存档，以及 GPU 或软件渲染。
+- [命令行](docs/cli.zh-CN.md)：`silky-tool` 和 `silky-run`。
+- [调用记录](docs/trace.zh-CN.md)：一次运行的引擎调用，与原版程序或另一次运行对拍。
+- [第三方参考](THIRD_PARTY.md)。
 
 ## 结构
 
@@ -41,67 +56,18 @@
 | --- | --- |
 | `silky-format` | 文件格式。不含平台相关代码。 |
 | `silky-vm` | 字节码解释器。引擎函数交给宿主处理。 |
-| `silky-runtime` | 基于场景模型的引擎函数和软件渲染器。不含平台相关代码。 |
+| `silky-runtime` | 基于场景模型的引擎函数、渲染器和引擎画面；各游戏自己的部分在 `games/` 中。不含平台相关代码。`Session` 接收输入并给出画面。 |
 | `silky-tool` | 查看游戏目录的命令行工具。 |
-| `silky-run` | 无界面运行器：记录引擎调用，或把画面保存为 PNG。 |
-| `silky-player` | 桌面播放器（winit；画面由 wgpu 在 GPU 上合成，包括 E-mote）。 |
+| `silky-run` | 无界面运行器：记录引擎调用，或把画面保存为 PNG；写出并比较调用记录。 |
+| `silky-trace` | 引擎调用记录文件及两份记录的比较。运行时不依赖它。 |
+| `silky-player` | 桌面播放器（winit、wgpu）。 |
 
-`silky-runtime::Session` 持有一个运行中的游戏（解释器、运行时、渲染器和界面），接收指针、按键和时钟输入；桌面播放器以及以后的嵌入方式只负责转发输入并显示它的画面。
-
-## silky-player
-
-```sh
-silky-player <游戏目录>                    # 游戏的第一种语言
-silky-player <游戏目录> --lang zh-hans     # 简体中文（或 1）
-silky-player <游戏目录> --font msyh.ttc --font arial.ttf
-```
-
-存档保存在 Windows 的 `%APPDATA%\silky-rs\<游戏目录名>`（macOS 为 `~/Library/Application Support/silky-rs/...`，其他系统为 `~/.local/share/silky-rs/...`），可用 `--saves <目录>` 指定其他位置。不指定 `--font` 时，播放器会先在 Windows 字体目录中查找游戏设置里使用的字体（Arial、微软雅黑、微软正黑体），再查找 macOS 和 Linux 上的常见字体。单击、回车或空格继续；右键隐藏对话框（可在设置中更改）；Esc 关闭画面或结束视频。播放器通过 wgpu（Metal、Vulkan、D3D12）在 GPU 上合成画面：运行时记录每帧要绘制的内容，由 `silky_runtime::compose` 按窗口尺寸绘制，图片、字形和 E-mote 模型都保留在 GPU 上。加 `--software`（或机器没有可用的 GPU）时改为软件绘制。
-
-## 构建
-
-需要 Rust 1.85 或更新版本。
-
-```sh
-cargo build --release
-cargo test
-```
-
-## silky-tool
-
-```sh
-silky-tool info  <游戏目录>                      # 封包与文件数量
-silky-tool check <游戏目录> [--images]           # 解码全部脚本、MAP 和图片
-silky-tool dis   <游戏目录> FK001.MES            # 反汇编脚本
-silky-tool map   <游戏目录> FK001.MAP --section 1
-silky-tool akb   <游戏目录> TITLE_BG_01.AKB title.png
-silky-tool ls      <封包.arc>
-silky-tool extract <封包.arc> <输出目录>
-```
-
-## silky-run
-
-```sh
-silky-run trace <游戏目录>                           # 启动过程，直到标题菜单
-silky-run trace <游戏目录> --result 29.110=1         # 在标题菜单选择“开始”
-silky-run trace <游戏目录> --result 29.110=1 --text-only --lang zh-hans --max-calls 50000
-silky-run trace <kimaten2 目录> --result 29.110=1 --result 29.42=1,2 --result 29.43=1 --text-only
-```
-
-```sh
-silky-run snap <游戏目录> --out snaps --font DejaVuSans.ttf --lines 0,10,50
-silky-run snap <游戏目录> --lang 1 --font msyh.ttc --lines 170
-silky-run snap <游戏目录> --lines 99999999 --path 0,1,1   # 把一条路线玩到结局
-```
-
-`snap` 用 `silky-runtime` 运行游戏，把标题画面和指定的对话行（从游戏第一行开始计数）保存为 PNG。字体不属于游戏文件，需要用 `--font` 传入一个或多个字体，按回退顺序排列；不提供字体时画面中不绘制文本。`--path` 按顺序给出前几个选项的选择（之后的选项按 `--choose`）；指定它时，游戏回到标题画面即停止运行，并且会保存每段视频结束后停留的画面。在《ふゆから、くるる。》中，`--path 1` 和 `--path 0,0` 通往两个坏结局，`--path 0,1,0` 和 `--path 0,1,1` 通往真结局，包括片尾视频和结束画面。在《きまぐれテンプテーション2》中，`--actions` 指定前几个行动菜单要选的按钮（之后的菜单轮流选择尚未完成的按钮），地图则前往第一个尚未完成的地点；前五个菜单和地图会保存为 `actionsN.png` 和 `mapN.png`。本作的调查需要在选项中选对答案，`--path` 和 `--choose` 并不知道答案，因此可能会在某个调查中绕圈。
-
-`trace` 不执行任何引擎函数，只记录每次调用及其参数。脚本会用到返回值的调用默认返回 0，可以用 `--result 类.子命令=值` 指定；给出多个值时（`29.42=1,1,2`），后续的调用依次取用，最后一个值一直保留。选项（`Game.20`）由 `--choose` 决定，从 0 开始计数（默认第一个）。`--lang` 可取 `en`、`zh-hans`、`zh-hant` 或 `ja`（0、1、2 仍表示 `.MAP` 的分区）；每个游戏只提供它有文本的语言：《ふゆから、くるる。》为英文和简繁中文，《きまぐれテンプテーション2》为日文，存在 `kimaten2_chs` 目录时另有简体中文。在《きまぐれテンプテーション2》中，`29.42` 回答行动菜单，`29.43` 回答地图。
+提交前运行 `cargo test --workspace`。
 
 ## 项目规则
 
 - 游戏数据不进入仓库：图片、脚本、声音、可执行文件和转储都不提交。测试使用在代码中构造的小文件。
-- 引擎行为从游戏自身的文件中获得，必要时阅读引擎的可执行文件。运行时既不需要也不加载可执行文件，复制保护不在本项目范围内。
+- 运行时既不需要也不加载可执行文件，复制保护不在本项目范围内。
 - 未知的操作码和引擎函数会连同参数一起报告，绝不为了让脚本继续运行而当作成功处理。
 
 ## 致谢
@@ -110,4 +76,6 @@ silky-run snap <游戏目录> --lines 99999999 --path 0,1,1   # 把一条路线�
 
 ## 许可证
 
-GPL-3.0-or-later，见 [LICENSE](LICENSE)。`vendor/eluna_rs` 和 `crates/silky-runtime/src/emote/draws.rs`（改编自 siglus_rs）为 MPL-2.0。
+GPL-3.0-or-later，见 [LICENSE](LICENSE)。`vendor/eluna_rs`（[Eluna](https://github.com/xmoezzz/eluna) 的修改版副本，见其中的 `README.silky.md`）和 `crates/silky-runtime/src/emote/draws.rs`（改编自 [siglus_rs](https://github.com/xmoezzz/siglus_rs)）为 MPL-2.0。
+
+本项目的许可证不授予原版游戏的程序、图片、声音或脚本的任何权利。

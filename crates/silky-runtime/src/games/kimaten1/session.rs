@@ -1,0 +1,304 @@
+//! きまぐれテンプテーション: the session's parts that only this game uses.
+
+use crate::session::{Session, State};
+
+use crate::ui::{bar, Button};
+use crate::Result;
+
+impl Session {
+    /// A right click on a screen that goes by the right-click setting:
+    /// buttons put away come back first; during a replay nothing else
+    /// happens (the original asks whether to return to the scene list,
+    /// which is not ported); then the setting decides.
+    pub(crate) fn k1_right_click(&mut self) -> Result<()> {
+        use crate::games::kimaten1::Click;
+        let mode = self.rt.k1_system_mode();
+        let Some(s) = self.ui.k1_menu.as_mut().or(self.ui.k1.as_mut()) else {
+            return Ok(());
+        };
+        if s.hidden() || mode == 0 {
+            // The screen hides its buttons, or brings them back.
+            let click = s.cancel();
+            return self.k1_answer(click);
+        }
+        if self.ui.k1_replay {
+            return Ok(());
+        }
+        let bar_click = |id| Click::Bar(id);
+        match mode {
+            1 => {
+                self.press(Button::Bar(bar::AUTO))?;
+                let on = self.ui.auto as i32;
+                self.rt.xml_set("/Config/AutoRead", on);
+            }
+            2 => self.k1_answer(bar_click(bar::CONFIG))?,
+            3 => self.rt.k1_flip_config("/Config/OneMes"),
+            4 if self.ui.has_saves => self.k1_answer(bar_click(bar::LOAD))?,
+            4 => self.k1_answer(bar_click(bar::CONFIG))?,
+            5 => self.k1_answer(bar_click(bar::SAVE))?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Opens the notebook as a system screen over what is up (the message,
+    /// or the screen the script waits on). Closing it returns there.
+    pub(crate) fn open_k1_notebook(&mut self) {
+        use crate::games::kimaten1::notebook::{Notebook, BOOK_FIRST, BOOK_VARS};
+        if self.ui.k1_menu.is_some() {
+            return;
+        }
+        let vars = (BOOK_FIRST..BOOK_FIRST + BOOK_VARS)
+            .map(|i| self.vm.var_b(i))
+            .collect();
+        let book = Notebook::new(&self.rt.assets, vars)
+            .map(|n| n.from_bar(self.ui.notebook, !self.ui.has_log, !self.ui.has_saves));
+        if let Ok(n) = book {
+            self.ui.k1_menu = Some(crate::games::kimaten1::Screen::Notebook(n));
+            self.ui.k1_under_since = self.ui.k1_since;
+            self.ui.k1_since = self.ui.clock;
+            self.ui.hover = None;
+            self.base = None;
+            self.frame = None;
+        }
+    }
+
+    /// Greys the system buttons of the screens that are up by what the
+    /// engine knows now; true when a button changed.
+    pub(crate) fn k1_grey_bars(&mut self) -> bool {
+        let facts = crate::games::kimaten1::BarFacts {
+            replay: self.ui.k1_replay,
+            locked: self.ui.k1_locked,
+            log: !self.log.is_empty(),
+            saves: self.ui.has_saves,
+            quick: self.ui.has_quick,
+            notebook: self.ui.notebook,
+        };
+        let mut changed = false;
+        for s in [self.ui.k1.as_mut(), self.ui.k1_menu.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            changed |= s.set_bar(&facts);
+        }
+        changed
+    }
+
+    /// Puts up the screen of きまぐれテンプテーション (or one of the game
+    /// modes of なないろリンカネーション) the runtime has ready.
+    pub(crate) fn show_k1(&mut self) {
+        self.ui.k1 = self.rt.k1.take();
+        self.k1_grey_bars();
+        self.ui.k1_menu = None;
+        self.ui.k1_since = self.ui.clock;
+        self.ui.hover = None;
+        self.ui.waiting = false;
+        self.ui.skip = false;
+        self.ui.auto = false;
+        self.skip_to_choice = false;
+        self.state = State::Choice;
+        self.base = None;
+    }
+
+    /// Carries out what a press on a screen of きまぐれテンプテーション did:
+    /// its sound, the bytes it changed, and its answer to the script.
+    pub(crate) fn k1_answer(&mut self, click: crate::games::kimaten1::Click) -> Result<()> {
+        use crate::games::kimaten1::Click;
+        // A system screen over the script's own takes the press; what it
+        // closes with is never an answer to the script.
+        if let Some(s) = &mut self.ui.k1_menu {
+            let is_book = matches!(s, crate::games::kimaten1::Screen::Notebook(_));
+            let sound = s.take_sound();
+            let voice = s.take_voice();
+            for (i, v) in s.take_bytes() {
+                self.vm.set_var_b(i, v);
+            }
+            if let Some(file) = sound {
+                let _ = self.rt.play_sound(&file);
+            }
+            self.k1_voice(voice);
+            self.frame = None;
+            match click {
+                Click::Close | Click::Result(_) => {
+                    self.ui.k1_menu = None;
+                    self.ui.k1_since = self.ui.k1_under_since;
+                    self.ui.hover = None;
+                    self.base = None;
+                }
+                Click::Bar(id) => {
+                    // The notebook's own menu buttons leave it first.
+                    if is_book {
+                        self.ui.k1_menu = None;
+                        self.ui.k1_since = self.ui.k1_under_since;
+                        self.ui.hover = None;
+                        self.base = None;
+                    }
+                    self.press(crate::ui::Button::Bar(id))?
+                }
+                Click::None => {}
+            }
+            return Ok(());
+        }
+        let Some(s) = &mut self.ui.k1 else {
+            return Ok(());
+        };
+        let sound = s.take_sound();
+        let voice = s.take_voice();
+        for (i, v) in s.take_bytes() {
+            self.vm.set_var_b(i, v);
+        }
+        for (i, v) in s.take_globals() {
+            self.vm.set_g(i, v);
+        }
+        // The viewer keeps its model in the scene, and gives it back.
+        if matches!(click, Click::Result(_) | Click::Close) {
+            s.leave_scene(&mut self.rt.scene);
+            self.base = None;
+        } else if s.sync_scene(&mut self.rt.scene) {
+            self.base = None;
+        }
+        let (music, volume) = (s.take_music(), s.take_volume());
+        match music {
+            Some(crate::games::kimaten1::omake::Music::Play(file)) => {
+                let _ = self.rt.play_music_once(&file);
+            }
+            Some(crate::games::kimaten1::omake::Music::Stop) => {
+                self.rt.stop_music();
+                if self.ui.k1.as_ref().is_some_and(|k| k.is_nanairo_mode()) {
+                    self.rt.nanairo_mode_bgm();
+                }
+            }
+            None => {}
+        }
+        if let Some(v) = volume {
+            let old = self.rt.system.settings.clone();
+            self.rt.system.settings.music = v;
+            self.settings_changed(old);
+        }
+        if let Some(file) = sound {
+            let _ = self.rt.play_sound(&file);
+        }
+        self.k1_voice(voice);
+        self.frame = None;
+        match click {
+            Click::None => {}
+            Click::Bar(id) => self.press(crate::ui::Button::Bar(id))?,
+            Click::Result(r) => {
+                // The game's own mode screens hand over to each other inside
+                // one call; the script sees only the last answer.
+                use crate::games::kimaten1::Screen as K;
+                use crate::games::nanairo::mode::{self, Mode, Next};
+                let from = match &self.ui.k1 {
+                    Some(K::NanairoMusic(_)) => Some(Mode::Music),
+                    Some(K::NanairoCg(_)) => Some(Mode::Cg),
+                    Some(K::NanairoScene(_)) => Some(Mode::Scene),
+                    _ => None,
+                };
+                let page = match &self.ui.k1 {
+                    Some(K::NanairoScene(s)) => s.page(),
+                    _ => 0,
+                };
+                let next = from.map(|m| mode::next(m, r));
+                if let (Some(m), Some(n)) = (from, next) {
+                    self.rt.nanairo_mode_left(&mut self.vm, m, page, n);
+                }
+                self.ui.k1 = None;
+                self.ui.hover = None;
+                self.base = None;
+                let mut r = r;
+                match next {
+                    Some(Next::Go(m)) => {
+                        self.rt.nanairo_open_mode(&mut self.vm, m);
+                        self.show_k1();
+                        return Ok(());
+                    }
+                    Some(Next::Leave(v)) => r = v,
+                    None => {}
+                }
+                self.rt.answer_action(&mut self.vm, r);
+                self.run()?;
+            }
+            Click::Close => {
+                self.ui.k1 = None;
+                self.ui.hover = None;
+                self.base = None;
+                self.rt.close_k1();
+                self.run()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Plays or stops the voice line a screen asked for (the notebook's
+    /// recording).
+    pub(crate) fn k1_voice(&mut self, voice: Option<crate::games::kimaten1::notebook::Voice>) {
+        use crate::games::kimaten1::notebook::Voice;
+        match voice {
+            Some(Voice::Play(file)) => {
+                let _ = self.rt.replay_voice(file);
+            }
+            Some(Voice::Stop) => self.rt.stop_sound_voice(),
+            None => {}
+        }
+    }
+
+    /// The notebook or collection; from the title menu it shows what is
+    /// kept outside a game.
+    /// きまぐれテンプテーション: the 捜査手帳 button of the extras page.
+    /// HOOK for the notebook screen, which is built apart from the title
+    /// menu: open it here.
+    pub(crate) fn kimaten1_notebook_hook(&mut self) {
+        use crate::games::kimaten1::notebook::{Notebook, BOOK_FIRST, EXTRAS_BASE, EXTRAS_VARS};
+        // The title menu's copy keeps its bytes 1000 higher; closing it
+        // leaves the extras page as it was.
+        let vars = (BOOK_FIRST..BOOK_FIRST + EXTRAS_VARS)
+            .map(|i| self.vm.var_b(EXTRAS_BASE + i))
+            .collect();
+        if let Ok(n) = Notebook::new_extras(&self.rt.assets, vars) {
+            self.ui.k1_menu = Some(crate::games::kimaten1::Screen::Notebook(n));
+            self.ui.k1_since = self.ui.clock;
+            self.ui.hover = None;
+            self.base = None;
+            self.frame = None;
+        }
+    }
+
+    /// Arrow keys on the notebook of きまぐれテンプテーション: `Some` when
+    /// one is up (the pointer moves to the element the key leads to, if
+    /// there is one).
+    pub(crate) fn k1_arrow(
+        &mut self,
+        key: crate::games::apeiria::keys::Arrow,
+    ) -> Option<Option<(i32, i32)>> {
+        if self.dialog.is_some() || self.screen.is_some() || self.veil.is_some() {
+            return None;
+        }
+        let screen = self.ui.k1_menu.as_ref().or(self.ui.k1.as_ref())?;
+        // The game's own CG, scene and music screens move the pointer too.
+        if screen.is_nanairo_mode() {
+            let at = match self.ui.hover {
+                Some(Button::Kimaten1(id)) => Some(id),
+                _ => None,
+            };
+            let to = screen.nanairo_arrow(at, key);
+            if let Some((x, y)) = to {
+                self.pointer_move(x, y);
+            }
+            return Some(to);
+        }
+        let book = screen.notebook()?;
+        // A fade in or out takes no key either.
+        if screen.blocks_input(self.ui.clock.saturating_sub(self.ui.k1_since)) {
+            return Some(None);
+        }
+        let at = match self.ui.hover {
+            Some(Button::Kimaten1(id)) => Some(id),
+            _ => None,
+        };
+        let to = book.arrow(at, key).and_then(|id| book.centre(id));
+        if let Some((x, y)) = to {
+            self.pointer_move(x, y);
+        }
+        Some(to)
+    }
+}

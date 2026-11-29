@@ -19,12 +19,12 @@ use silky_runtime::audio::Mixer;
 use silky_runtime::render::Canvas;
 use silky_runtime::save::Saves;
 use silky_runtime::text::TextRenderer;
-use silky_runtime::{Config, Language, Session, State, SCREEN_HEIGHT, SCREEN_WIDTH};
+use silky_runtime::{Config, Language, Session, State};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 #[derive(Parser)]
@@ -50,6 +50,11 @@ struct Cli {
     /// Draw and scale everything in software, without the GPU.
     #[arg(long)]
     software: bool,
+    /// Write the engine calls of the run to this trace file when the
+    /// window closes (see docs/trace.md). Each call carries the session
+    /// clock in milliseconds.
+    #[arg(long)]
+    trace: Option<PathBuf>,
 }
 
 /// `%APPDATA%\silky-rs\<game>` on Windows, `~/Library/Application
@@ -141,7 +146,14 @@ fn main() -> Result<()> {
             .unwrap_or_else(Mixer::disabled),
         ..Config::default()
     };
+    let title = game.title;
     let mut session = Session::new(game, config, text, &cli.start)?;
+    if cli.trace.is_some() {
+        // From the first call: start again with recording on.
+        session.vm.trace_start();
+        session.vm.set_trace_tick(0);
+        session.restart()?;
+    }
     match cli.saves.clone().or_else(|| default_save_dir(&cli.game)) {
         Some(dir) => session.set_saves(Saves::new(dir)),
         None => eprintln!("no folder for save files: saving is off (pass --saves)"),
@@ -154,9 +166,20 @@ fn main() -> Result<()> {
         last_tick: Instant::now(),
         cursor: (0, 0),
         wheel: 0.0,
+        held: 0,
+        fast: false,
+        ctrl: false,
+        ime: false,
         error: None,
     };
     event_loop.run_app(&mut app)?;
+    if let Some(path) = &cli.trace {
+        let mut t = silky_trace::Trace::runtime("silky-player");
+        t.game = Some(format!("{title:?}"));
+        t.calls = app.session.vm.trace_take();
+        t.write(path)
+            .with_context(|| format!("writing {}", path.display()))?;
+    }
     match app.error {
         Some(e) => Err(e),
         None => Ok(()),
@@ -246,6 +269,13 @@ struct App {
     cursor: (i32, i32),
     /// Trackpad scrolling not yet turned into wheel steps.
     wheel: f64,
+    /// Arrow keys held (同級生 Remake's walking map) and Shift or Ctrl.
+    held: u8,
+    fast: bool,
+    /// Ctrl is held (Ctrl+V pastes).
+    ctrl: bool,
+    /// The input method is on (the name entry).
+    ime: bool,
     error: Option<anyhow::Error>,
 }
 
@@ -263,9 +293,25 @@ impl App {
             return (0, 0);
         };
         let (x, y, w, h) = view.rect;
-        let gx = (p.x - x as f64) * SCREEN_WIDTH as f64 / w.max(1) as f64;
-        let gy = (p.y - y as f64) * SCREEN_HEIGHT as f64 / h.max(1) as f64;
+        let (sw, sh) = self.session.screen_size();
+        let gx = (p.x - x as f64) * sw as f64 / w.max(1) as f64;
+        let gy = (p.y - y as f64) * sh as f64 / h.max(1) as f64;
         (gx.floor() as i32, gy.floor() as i32)
+    }
+
+    /// Moves the system pointer to a place on the game screen.
+    fn warp(&mut self, (gx, gy): (i32, i32)) {
+        self.cursor = (gx, gy);
+        let Some(view) = &self.view else {
+            return;
+        };
+        let (x, y, w, h) = view.rect;
+        let (sw, sh) = self.session.screen_size();
+        let px = x as f64 + (gx as f64 + 0.5) * w as f64 / sw as f64;
+        let py = y as f64 + (gy as f64 + 0.5) * h as f64 / sh as f64;
+        let _ = view
+            .window
+            .set_cursor_position(PhysicalPosition::new(px, py));
     }
 
     fn redraw(&mut self) -> Result<()> {
@@ -299,8 +345,27 @@ impl App {
             event_loop.exit();
         }
         if let Some(v) = &self.view {
+            // English types on the keyboard; only the other languages
+            // use the input method.
+            let wants = self.session.wants_ime();
+            if wants != self.ime {
+                self.ime = wants;
+                v.window.set_ime_allowed(wants);
+            }
             v.window.request_redraw();
         }
+    }
+}
+
+/// The walking map's direction bit of an arrow key.
+fn arrow_bit(k: NamedKey) -> u8 {
+    use silky_runtime::games::doukyuusei::town::dir;
+    match k {
+        NamedKey::ArrowUp => dir::UP,
+        NamedKey::ArrowDown => dir::DOWN,
+        NamedKey::ArrowLeft => dir::LEFT,
+        NamedKey::ArrowRight => dir::RIGHT,
+        _ => 0,
     }
 }
 
@@ -311,8 +376,8 @@ impl ApplicationHandler for App {
         }
         let attrs = Window::default_attributes()
             .with_title("Silky Player")
-            .with_inner_size(LogicalSize::new(SCREEN_WIDTH, SCREEN_HEIGHT))
-            .with_min_inner_size(LogicalSize::new(SCREEN_WIDTH / 4, SCREEN_HEIGHT / 4));
+            .with_inner_size(LogicalSize::new(1280, 720))
+            .with_min_inner_size(LogicalSize::new(320, 180));
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => return self.fail(event_loop, e),
@@ -368,15 +433,15 @@ impl ApplicationHandler for App {
                 self.cursor = self.to_game(position);
                 let (x, y) = self.cursor;
                 self.session.pointer_move(x, y);
+                if let Some(v) = &self.view {
+                    v.window.set_cursor_visible(!self.session.own_cursor());
+                }
                 self.after_input(event_loop, Ok(()));
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let (x, y) = self.cursor;
                 let r = match (button, state) {
-                    (MouseButton::Left, ElementState::Pressed) => {
-                        self.session.pointer_down(x, y);
-                        Ok(())
-                    }
+                    (MouseButton::Left, ElementState::Pressed) => self.session.pointer_down(x, y),
                     (MouseButton::Left, ElementState::Released) => self.session.pointer_up(x, y),
                     (MouseButton::Right, ElementState::Released) => self.session.secondary_click(),
                     _ => Ok(()),
@@ -390,16 +455,95 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::PixelDelta(p) => p.y,
                 };
                 if self.wheel.abs() >= 40.0 {
-                    self.session.wheel(self.wheel > 0.0);
+                    let r = self.session.wheel(self.wheel > 0.0);
                     self.wheel = 0.0;
-                    self.after_input(event_loop, Ok(()));
+                    self.after_input(event_loop, r);
+                }
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                self.session.preedit("");
+                self.session.text_input(&text);
+                self.after_input(event_loop, Ok(()));
+            }
+            WindowEvent::Ime(Ime::Preedit(text, _)) => {
+                self.session.preedit(&text);
+                self.after_input(event_loop, Ok(()));
+            }
+            WindowEvent::Ime(Ime::Disabled) => {
+                self.session.preedit("");
+                self.after_input(event_loop, Ok(()));
+            }
+            WindowEvent::ModifiersChanged(m) => {
+                self.ctrl = m.state().control_key();
+                self.fast = m.state().shift_key() || m.state().control_key();
+                self.session.set_held_keys(self.held, self.fast);
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+                if let Key::Named(k) = event.logical_key {
+                    self.held &= !arrow_bit(k);
+                    self.session.set_held_keys(self.held, self.fast);
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if let Key::Named(k) = event.logical_key {
+                    self.held |= arrow_bit(k);
+                    self.session.set_held_keys(self.held, self.fast);
+                }
+                // Ctrl+V pastes on the screens that take text, once per
+                // press; the runtime has no clipboard code.
+                if self.ctrl
+                    && !event.repeat
+                    && event.physical_key == PhysicalKey::Code(KeyCode::KeyV)
+                {
+                    if self.session.wants_text() {
+                        if let Some(text) = clipboard_text() {
+                            self.session.paste(&text);
+                        }
+                    }
+                    self.after_input(event_loop, Ok(()));
+                    return;
+                }
+                // Keypad 0 cancels a dialog, as Escape does; its digit
+                // still goes on to the text path.
+                if event.physical_key == PhysicalKey::Code(KeyCode::Numpad0) && !event.repeat {
+                    let r = self.session.numpad0();
+                    if r.is_err() {
+                        return self.after_input(event_loop, r);
+                    }
+                }
                 let r = match event.logical_key {
-                    Key::Named(NamedKey::Enter | NamedKey::Space) => self.session.proceed(),
-                    Key::Named(NamedKey::Escape) => self.session.back().map(|_| ()),
-                    _ => Ok(()),
+                    Key::Named(NamedKey::Enter) => self.session.enter(),
+                    Key::Named(NamedKey::Space) => self.session.proceed(),
+                    Key::Named(NamedKey::Escape) => self.session.escape(),
+                    Key::Named(NamedKey::Delete) => self.session.delete_key(),
+                    Key::Named(NamedKey::Backspace) if !self.session.wants_text() => {
+                        self.session.backspace_key()
+                    }
+                    Key::Named(
+                        k @ (NamedKey::ArrowUp
+                        | NamedKey::ArrowDown
+                        | NamedKey::ArrowLeft
+                        | NamedKey::ArrowRight),
+                    ) => {
+                        use silky_runtime::games::apeiria::keys::Arrow;
+                        let a = match k {
+                            NamedKey::ArrowUp => Arrow::Up,
+                            NamedKey::ArrowDown => Arrow::Down,
+                            NamedKey::ArrowLeft => Arrow::Left,
+                            _ => Arrow::Right,
+                        };
+                        self.session.arrow(a).map(|to| {
+                            if let Some(p) = to {
+                                self.warp(p);
+                            }
+                        })
+                    }
+                    _ => {
+                        if let Some(t) = &event.text {
+                            self.session.text_input(t);
+                        }
+                        Ok(())
+                    }
                 };
                 self.after_input(event_loop, r);
             }
@@ -425,9 +569,15 @@ impl ApplicationHandler for App {
     }
 }
 
+/// The clipboard's text, if it holds any.
+fn clipboard_text() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get_text().ok()
+}
+
 /// The largest 16:9 rectangle centred in a window.
 fn letterbox(w: u32, h: u32) -> (u32, u32, u32, u32) {
-    let (sw, sh) = (SCREEN_WIDTH as u64, SCREEN_HEIGHT as u64);
+    // Every game's screen is 16:9.
+    let (sw, sh) = (16u64, 9u64);
     let (fw, fh) = if w as u64 * sh > h as u64 * sw {
         ((h as u64 * sw / sh) as u32, h)
     } else {

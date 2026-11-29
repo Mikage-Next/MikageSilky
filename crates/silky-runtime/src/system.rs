@@ -26,6 +26,37 @@ pub enum RightClick {
 /// characters (voice files `va*`..`vi*`) and everyone else.
 pub const VOICE_GROUPS: usize = 10;
 
+/// Voice groups kept in the settings: the most a game has (同級生 Remake's
+/// fourteen characters and everyone else).
+pub const VOICE_GROUP_SLOTS: usize = 15;
+
+/// Reads a list of voice groups of any length (older settings kept ten),
+/// filling the rest with `fill`.
+fn groups<'de, D, T>(d: D, fill: T) -> std::result::Result<[T; VOICE_GROUP_SLOTS], D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de> + Copy,
+{
+    let v: Vec<T> = serde::Deserialize::deserialize(d)?;
+    let mut out = [fill; VOICE_GROUP_SLOTS];
+    for (o, x) in out.iter_mut().zip(v) {
+        *o = x;
+    }
+    Ok(out)
+}
+
+fn groups_on<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<[bool; VOICE_GROUP_SLOTS], D::Error> {
+    groups(d, true)
+}
+
+fn groups_volume<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<[f32; VOICE_GROUP_SLOTS], D::Error> {
+    groups(d, 1.0)
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -48,6 +79,10 @@ pub struct Settings {
     pub window_opacity: f32,
     /// Kept for the settings screen; the window never moves here.
     pub fixed_window: bool,
+    /// きまぐれテンプテーション2's bar pin (`/Config/MenuLock/Enable`): the
+    /// buttons stay up; else they slide away while the pointer is above
+    /// them.
+    pub menu_lock: bool,
     /// Screen effect speed: 0 normal, 1 fast, 2 off.
     pub effect_speed: u8,
     /// Ask before: title, quit, scene select, backlog jump, save, load,
@@ -64,13 +99,23 @@ pub struct Settings {
     pub effects: f32,
     pub voice_on: bool,
     pub voice: f32,
-    pub voice_group_on: [bool; VOICE_GROUPS],
-    pub voice_group: [f32; VOICE_GROUPS],
+    #[serde(deserialize_with = "groups_on")]
+    pub voice_group_on: [bool; VOICE_GROUP_SLOTS],
+    #[serde(deserialize_with = "groups_volume")]
+    pub voice_group: [f32; VOICE_GROUP_SLOTS],
     /// A click cuts the voice of the message.
     pub cut_voice: bool,
     /// Animated E-mote characters (きまぐれテンプテーション2); kept for the
     /// settings screen, E-mote is not drawn yet.
     pub emote_animation: bool,
+    /// 同級生 Remake: classic rather than easy mode; kept for the settings
+    /// screen.
+    pub classic_mode: bool,
+    /// 同級生 Remake: walking speed on the maps (slow, normal, fast); kept
+    /// for the settings screen.
+    pub map_speed: u8,
+    /// 同級生 Remake: ask before jumping to an event of the flag list.
+    pub confirm_event: bool,
 }
 
 impl Default for Settings {
@@ -89,6 +134,7 @@ impl Default for Settings {
             window_color: [0.0, 0.0, 0.0],
             window_opacity: 0.5,
             fixed_window: false,
+            menu_lock: true,
             effect_speed: 0,
             confirm: [true; 9],
             right_click: RightClick::HideWindow,
@@ -101,15 +147,63 @@ impl Default for Settings {
             effects: 0.8,
             voice_on: true,
             voice: 1.0,
-            voice_group_on: [true; VOICE_GROUPS],
-            voice_group: [1.0; VOICE_GROUPS],
+            voice_group_on: [true; VOICE_GROUP_SLOTS],
+            voice_group: [1.0; VOICE_GROUP_SLOTS],
             cut_voice: true,
             emote_animation: true,
+            classic_mode: false,
+            map_speed: 1,
+            confirm_event: true,
         }
     }
 }
 
 impl Settings {
+    /// Defaults of a game: 景の海のアペイリア's own configuration starts
+    /// the window dark blue (red 0, green 25, blue 46 of 100) and 30 %
+    /// transparent; the programs of the other games start it 40 %
+    /// transparent (`/Config/MesWnd/Alpha` reads 40 when not set).
+    pub fn for_title(title: silky_format::game::Title) -> Self {
+        let mut s = Self::default();
+        if title.is_apeiria() {
+            s.window_color = [0.0, 0.25, 0.46];
+            s.window_opacity = 0.7;
+        } else if title == silky_format::game::Title::Doukyuusei {
+            // The message band's own opacity (161 of 255) and the other
+            // defaults of its settings screen, as a new install shows them
+            // under Wine.
+            s.window_opacity = 161.0 / 255.0;
+            s.text_speed = 0.8;
+            s.punctuation_pause = true;
+            s.keep_auto_after_choices = true;
+            s.keep_skip_after_choices = true;
+            s.fixed_window = true;
+            s.music = 0.55;
+            s.effects = 0.7;
+            s.cut_voice = false;
+        } else if title == silky_format::game::Title::Doujin {
+            // The program's own defaults for the message window: text speed
+            // 50 of 100 and the pause after stop marks on (auto speed is
+            // 50 of 100 too, as everywhere).
+            s.window_opacity = 0.6;
+            s.text_speed = 0.5;
+            s.punctuation_pause = true;
+        } else if title == silky_format::game::Title::Nanairo {
+            // なないろリンカネーション's own configuration: the colour and
+            // transparency of a new install, each of 268.
+            use crate::games::nanairo::window::{ALPHA, COLOUR, SCALE};
+            s.window_color = COLOUR.map(|c| c as f32 / SCALE as f32);
+            s.window_opacity = (SCALE - ALPHA) as f32 / SCALE as f32;
+            // The music volume of a new install is 200 on a bar of 267.
+            s.music = 200.0 / 267.0;
+            // The effect volume starts at the bar's end (267 of 267).
+            s.effects = 1.0;
+        } else {
+            s.window_opacity = 0.6;
+        }
+        s
+    }
+
     /// Milliseconds per character of text.
     pub fn char_ms(&self) -> u64 {
         (5.0 + (1.0 - self.text_speed.clamp(0.0, 1.0)) * 75.0) as u64
@@ -120,10 +214,17 @@ impl Settings {
         (20.0 + (1.0 - self.skip_speed.clamp(0.0, 1.0)) * 200.0) as u64
     }
 
-    /// Auto mode: time per message and per character.
-    pub fn auto_ms(&self, chars: u64) -> u64 {
-        let slow = 1.0 - self.auto_speed.clamp(0.0, 1.0);
-        (600.0 + slow * 2400.0) as u64 + chars * (20.0 + slow * 80.0) as u64
+    /// Auto mode: how long a message stays, counted from when it comes up
+    /// (from the executable): 500 ms, plus `(1 - speed) * 250` ms for each
+    /// two bytes of its Shift-JIS text after the first.
+    pub fn auto_ms(&self, text: &str) -> u64 {
+        let per = ((1.0 - self.auto_speed.clamp(0.0, 1.0)) * 250.0).round() as u64;
+        let bytes: u64 = text
+            .chars()
+            .filter(|&c| c != '\n')
+            .map(|c| if c.is_ascii() { 1 } else { 2 })
+            .sum();
+        500 + bytes.saturating_sub(1) / 2 * per
     }
 
     /// Factor on transition times.
@@ -146,6 +247,18 @@ impl Settings {
             (Some(b'v'), Some(c @ b'a'..=b'i')) => (c - b'a') as usize,
             _ => VOICE_GROUPS - 1,
         }
+    }
+
+    /// Voice group in 同級生 Remake: the first letter names the speaker.
+    /// The sound page's fourteen characters have the letters of their
+    /// sample voices (`v9998.ogg` and on, listed in the executable in page
+    /// order); every other letter is the last group.
+    pub fn voice_group_of_doukyuusei(file: &str) -> usize {
+        const LETTERS: &[u8] = b"vlpmqtgneuojcd";
+        file.as_bytes()
+            .first()
+            .and_then(|c| LETTERS.iter().position(|l| *l == c.to_ascii_lowercase()))
+            .unwrap_or(VOICE_GROUP_SLOTS - 1)
     }
 
     /// Voice group in きまぐれテンプテーション2 (`k2a0001.ogg`): the third
@@ -177,8 +290,10 @@ pub struct SystemData {
     pub music: BTreeSet<String>,
     /// Lines read, as `table:index`.
     pub read: BTreeSet<String>,
-    /// Byte variables from [`GLOBAL_BYTES`] on, which きまぐれテンプテーション2
-    /// keeps across games (notebook and collection copies, clear flags).
+    /// Byte variables kept across games, the ranges of
+    /// [`crate::ui::Layout::global_bytes`] one after another
+    /// (きまぐれテンプテーション2: notebook and collection copies, clear
+    /// flags; 同級生 Remake: ending, album, memory reel and music flags).
     pub global_bytes: Vec<u8>,
     /// Flag files by number (ふゆから、くるる。, see [`crate::flag`]).
     pub flags: BTreeMap<i32, FlagFile>,
@@ -192,12 +307,21 @@ impl SystemData {
         dir.join("system.json")
     }
 
-    /// Reads `system.json` from a save folder; defaults if there is none.
-    pub fn load(dir: &Path) -> Self {
+    /// Defaults for a game.
+    pub fn for_title(title: silky_format::game::Title) -> Self {
+        Self {
+            settings: Settings::for_title(title),
+            ..Self::default()
+        }
+    }
+
+    /// Reads `system.json` from a save folder; the game's defaults if there
+    /// is none.
+    pub fn load(dir: &Path, title: silky_format::game::Title) -> Self {
         std::fs::read(Self::path(dir))
             .ok()
             .and_then(|d| serde_json::from_slice(&d).ok())
-            .unwrap_or_default()
+            .unwrap_or_else(|| Self::for_title(title))
     }
 
     pub fn store(&self, dir: &Path) -> Result<()> {
@@ -225,12 +349,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nanairo_music_volume_starts_at_200_of_267() {
+        let s = Settings::for_title(silky_format::game::Title::Nanairo);
+        assert_eq!((s.music * 267.0).round() as i32, 200);
+        assert_eq!(s.effects, 1.0);
+    }
+
+    #[test]
     fn voice_groups() {
         assert_eq!(Settings::voice_group_of("va0001.ogg"), 0);
         assert_eq!(Settings::voice_group_of("VI0040.ogg"), 8);
         assert_eq!(Settings::voice_group_of("vk0145a.ogg"), 9);
         assert_eq!(Settings::voice_group_of_kimaten2("K2E0001.OGG"), 7);
         assert_eq!(Settings::voice_group_of_kimaten2("k2x0001.ogg"), 8);
+        assert_eq!(Settings::voice_group_of_doukyuusei("V0029.OGG"), 0);
+        assert_eq!(Settings::voice_group_of_doukyuusei("d9998.ogg"), 13);
+        assert_eq!(Settings::voice_group_of_doukyuusei("X0001.ogg"), 14);
+        assert_eq!(Settings::voice_group_of_doukyuusei("i9998.ogg"), 14);
     }
 
     #[test]

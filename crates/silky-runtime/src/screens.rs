@@ -11,7 +11,7 @@ use std::sync::Arc;
 use silky_format::akb::Image;
 use silky_format::area::{self, Area};
 
-use crate::assets::{localized_name, Assets, HelpLines, Language};
+use crate::assets::{Assets, HelpLines, Language};
 use crate::render::Canvas;
 use crate::save::{self, Kind};
 use crate::text::TextRenderer;
@@ -63,6 +63,9 @@ pub mod dialog_ids {
     pub const NO: i32 = 1;
     /// "Do not ask again".
     pub const DONT_ASK: i32 = 256;
+    /// 同級生 Remake: the save comment's clear button (the program's
+    /// id; no rectangle of the shipped data carries it).
+    pub const CLEAR: i32 = 0x200;
 }
 
 /// Questions of the dialog sheet, top to bottom.
@@ -76,6 +79,8 @@ pub mod question {
     pub const DELETE_ALL: usize = 6;
     pub const JUMP: usize = 7;
     pub const SCENE_SELECT: usize = 8;
+    /// 同級生 Remake's flag list: jump to an event.
+    pub const FLAG_JUMP: usize = 9;
     /// きまぐれテンプテーション2: unlock all CG, scenes, music (two lines
     /// each under a "!注意!" line).
     pub const UNLOCK: usize = 10;
@@ -258,8 +263,17 @@ const LOG_JUMP: Cells = Cells::new(212, 0, 60, 62, 62);
 const LOG_ARROW: Cells = Cells::new(274, 0, 52, 53, 54);
 const LOG_PAGE: Cells = Cells::new(328, 0, 75, 75, 76);
 const LOG_BACK: Cells = Cells::new(468, 0, 88, 91, 91);
+/// Star scroll thumbs: normal, hover, pressed, disabled.
+const LOG_STAR: Cells = Cells::new(401, 0, 67, 76, 77);
+const SAVE_STAR: Cells = Cells::new(498, 0, 67, 76, 77);
+/// ふゆから、くるる。's `save_load_p`: large digits 0 to 9, 18 pixels
+/// apart, and the colour of a save's title.
+const BIG_DIGITS: (u32, u32, u32, u32) = (653, 737, 18, 25);
+const TITLE_ORANGE: [u8; 4] = [255, 132, 0, 255];
 const LOG_TEXT_SIZE: f32 = 21.0;
 const LOG_LINE: f32 = 32.0;
+const LOG_STAR_TEXT_SIZE: f32 = 24.0;
+const LOG_STAR_LINE: f32 = 28.0;
 const NAMEPLATE: (u32, u32) = (376, 56);
 
 /// Look of the yes/no dialog.
@@ -291,7 +305,7 @@ const FUYUKURU_DIALOG: DialogStyle = DialogStyle {
     box_pos: (382, 221),
     question: (700, 3, 780, 31),
     question_pitch: 36,
-    question_center: 640,
+    question_center: 620,
     question_y: 251,
 };
 
@@ -320,6 +334,66 @@ const K2_UNLOCK_NOTE: (u32, u32) = (361, 29);
 const K2_UNLOCK_NOTE_Y: i32 = 236;
 const K2_UNLOCK_TEXT: (u32, u32, u32, u32) = (830, 643, 590, 51);
 const K2_UNLOCK_TEXT_POS: (i32, i32) = (421, 266);
+
+/// 景の海のアペイリア's `dialog_p.akb`: the plain box (the sheet's second
+/// box, with a black bar, is not used), a strip per question at a fixed
+/// place, and the buttons and check box at their areas' corners.
+const AP_DIALOG_SHEET: &str = "dialog_p.akb";
+const AP_DIALOG_SHADE: [u8; 4] = [0, 0, 0, 127];
+const AP_DIALOG_BOX: (u32, u32, u32, u32) = (565, 0, 498, 212);
+const AP_DIALOG_BOX_AT: (i32, i32) = (391, 254);
+const AP_DIALOG_QUESTION: (u32, u32, u32, u32) = (205, 0, 360, 40);
+const AP_DIALOG_QUESTION_AT: (i32, i32) = (460, 301);
+const AP_DIALOG_YES: Cells = Cells::new(0, 0, 94, 51, 51);
+const AP_DIALOG_NO: Cells = Cells::new(94, 0, 94, 51, 51);
+/// Rows: empty, hover, pressed, ticked.
+const AP_DIALOG_CHECK: Cells = Cells::new(188, 0, 17, 19, 19);
+
+/// Strip of the sheet for a question: save, load, title, quit, delete,
+/// overwrite, delete all, scene list. None for the others.
+fn apeiria_question_row(q: usize) -> Option<u32> {
+    Some(match q {
+        question::SAVE => 0,
+        question::LOAD => 1,
+        question::TITLE => 2,
+        question::QUIT => 3,
+        question::DELETE => 4,
+        question::OVERWRITE => 5,
+        question::DELETE_ALL => 6,
+        question::SCENE_SELECT => 7,
+        _ => return None,
+    })
+}
+
+fn draw_apeiria_dialog(
+    canvas: &mut Canvas,
+    assets: &mut Assets,
+    ui: &Ui,
+    d: &Dialog,
+    areas: &[Area],
+) -> Result<()> {
+    use dialog_ids::*;
+    let sheet = assets.image(AP_DIALOG_SHEET)?;
+    canvas.fill(0, 0, canvas.width, canvas.height, AP_DIALOG_SHADE);
+    let (bx, by) = AP_DIALOG_BOX_AT;
+    canvas.draw_part(&sheet, AP_DIALOG_BOX, bx, by, false, 255);
+    if let Some(row) = apeiria_question_row(d.action.question()) {
+        let (x, y, w, h) = AP_DIALOG_QUESTION;
+        let (qx, qy) = AP_DIALOG_QUESTION_AT;
+        canvas.draw_part(&sheet, (x, y + h * row, w, h), qx, qy, false, 255);
+    }
+    for a in areas {
+        let st = ui.state(Button::Dialog(a.id), true, false) as u32;
+        let (cells, row) = match a.id {
+            YES => (AP_DIALOG_YES, st.min(2)),
+            NO => (AP_DIALOG_NO, st.min(2)),
+            DONT_ASK => (AP_DIALOG_CHECK, if d.dont_ask { 3 } else { st.min(2) }),
+            _ => continue,
+        };
+        canvas.draw_part(&sheet, cells.part(row), a.left, a.top, false, 255);
+    }
+    Ok(())
+}
 
 /// The save screen is for saving or for loading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -418,6 +492,8 @@ pub struct LogEntry {
     pub speaker: Option<i32>,
     /// Speaker given by name (きまぐれテンプテーション2).
     pub speaker_name: Option<String>,
+    /// The speaker is the hero (同級生 Remake).
+    pub speaker_hero: bool,
     pub text: String,
     pub voice: Option<String>,
     /// Game state at this message, to go back to it.
@@ -428,9 +504,17 @@ pub struct LogEntry {
 pub struct Backlog {
     /// First entry shown.
     pub top: usize,
+    /// Empty rows above the first entry (同級生 Remake shows a short log
+    /// at the bottom).
+    pub pad: usize,
 }
 
 impl Backlog {
+    /// The entry shown in a row.
+    pub fn entry(&self, row: usize) -> Option<usize> {
+        (self.top + row).checked_sub(self.pad)
+    }
+
     pub fn max_top(len: usize) -> usize {
         len.saturating_sub(LOG_ROWS)
     }
@@ -452,8 +536,17 @@ pub enum Action {
     Jump(usize),
     Title,
     Quit,
+    /// 同級生 Remake's flag list: jump to the event of a cell. Not done:
+    /// asking changes nothing.
+    FlagJump,
     /// Replay a scene of the scene mode.
     Scene(usize),
+    /// 景の海のアペイリア: leave the scene being replayed for the scene
+    /// list.
+    ReplayReturn,
+    /// 先輩が私の妄想にドージンする: leave the replay from the doujinshi
+    /// screen, asked as the return to the title.
+    ComicReturn,
     /// きまぐれテンプテーション2: mark everything of an extras screen seen.
     Unlock(crate::Extras),
 }
@@ -467,9 +560,10 @@ impl Action {
             Action::Delete(_) => question::DELETE,
             Action::DeleteAll => question::DELETE_ALL,
             Action::Jump(_) => question::JUMP,
-            Action::Title => question::TITLE,
+            Action::Title | Action::ComicReturn => question::TITLE,
             Action::Quit => question::QUIT,
-            Action::Scene(_) => question::SCENE_SELECT,
+            Action::FlagJump => question::FLAG_JUMP,
+            Action::Scene(_) | Action::ReplayReturn => question::SCENE_SELECT,
             Action::Unlock(k) => question::UNLOCK + *k as usize,
         }
     }
@@ -477,8 +571,42 @@ impl Action {
 
 pub struct Dialog {
     pub action: Action,
+    /// Saving to an empty place (同級生 Remake asks a different question
+    /// then than for overwriting).
+    pub fresh: bool,
     /// "Do not ask again" ticked.
     pub dont_ask: bool,
+    /// 同級生 Remake: the element that was clicked to open the dialog; it
+    /// stays drawn pressed, with its hint, under the dialog.
+    pub opener: Option<Button>,
+    /// 同級生 Remake: the save dialog takes a comment.
+    pub commenting: bool,
+    /// The comment typed so far.
+    pub comment: String,
+    /// The input method's composition, shown after the comment.
+    pub preedit: String,
+    /// The session clock (ms) when the dialog came up.
+    pub opened: u64,
+    /// Passes of its fade-in (0 for none).
+    pub fade: u32,
+    /// The comment caret is shown.
+    pub caret: bool,
+}
+
+impl Dialog {
+    /// Opacity of the dialog layer at `clock`: 0 to 255 linear over its
+    /// fade passes.
+    pub fn alpha(&self, clock: u64) -> u8 {
+        crate::games::doukyuusei::system::fade_alpha(
+            crate::games::doukyuusei::menu::passes(self.opened, clock),
+            self.fade,
+        )
+    }
+
+    /// Whether the fade-in still changes the picture at `clock`.
+    pub fn fading(&self, clock: u64) -> bool {
+        crate::games::doukyuusei::menu::passes(self.opened, clock) <= self.fade && self.fade > 0
+    }
 }
 
 /// An engine screen that is up.
@@ -488,9 +616,14 @@ pub enum Screen {
     Settings(crate::menus::SettingsScreen),
     Extras(crate::menus::ExtrasScreen),
     /// きまぐれテンプテーション2's notebook and collection.
-    Archive(crate::archive::ArchiveScreen),
+    Archive(crate::games::kimaten2::archive::ArchiveScreen),
     /// きまぐれテンプテーション2's costume screen.
-    Costume(crate::archive::CostumeScreen),
+    Costume(crate::games::kimaten2::archive::CostumeScreen),
+    /// 同級生 Remake's save and load screen.
+    DoukSave(crate::games::doukyuusei::system::SaveScreen),
+    DoukConfig(crate::games::doukyuusei::config::ConfigScreen),
+    /// 同級生 Remake's flag list and calendar.
+    DoukFlag(crate::games::doukyuusei::flaglist::FlagScreen),
 }
 
 /// Layouts of the screens, loaded once per game.
@@ -499,9 +632,20 @@ pub struct Screens {
     save_load: Vec<Area>,
     backlog: Vec<Area>,
     dialog: Vec<Area>,
+    /// 同級生 Remake: `savenote.area`, the save dialog with its comment
+    /// field.
+    savenote: Vec<Area>,
     help: Option<HelpLines>,
     /// きまぐれテンプテーション2: its own backlog look.
     kimaten2: bool,
+    /// ふゆから、くるる。: star scroll thumbs.
+    stars: bool,
+    /// 同級生 Remake: its own dialog.
+    douk: bool,
+    /// 景の海のアペイリア: its own dialog.
+    apeiria: bool,
+    /// なないろリンカネーション: its own dialog.
+    nanairo: bool,
 }
 
 pub(crate) fn area_file(assets: &Assets, name: &str) -> Vec<Area> {
@@ -542,18 +686,47 @@ impl Screens {
                 backlog[voice].id += log_ids::VOICE;
             }
         }
+        let douk = assets.game().title == silky_format::game::Title::Doukyuusei;
+        let nanairo = assets.game().title == silky_format::game::Title::Nanairo;
+        if douk {
+            // 同級生 Remake's back button.
+            for a in &mut backlog {
+                if a.id == 3840 {
+                    a.id = log_ids::BACK;
+                }
+            }
+        }
         Self {
             language,
             save_load: area_file(assets, "saveload.area"),
             backlog,
-            dialog: area_file(assets, "dialog.area"),
+            dialog: {
+                let mut areas = area_file(assets, "dialog.area");
+                // The third area of なないろリンカネーション's dialog is its
+                // "do not show next time" check box.
+                if nanairo {
+                    for a in areas.iter_mut().filter(|a| a.id == 3) {
+                        a.id = dialog_ids::DONT_ASK;
+                    }
+                }
+                areas
+            },
+            savenote: if douk {
+                area_file(assets, "savenote.area")
+            } else {
+                Vec::new()
+            },
             kimaten2: assets.game().title == silky_format::game::Title::Kimaten2,
+            stars: assets.game().title == silky_format::game::Title::Fuyukuru,
+            douk,
+            apeiria: assets.game().title.is_apeiria(),
+            nanairo,
             help: HelpLines::load(assets, "saveloadhelp"),
         }
     }
 
     fn sheet(&self, assets: &mut Assets, name: &str) -> Result<Arc<Image>> {
-        assets.image(&localized_name(name, self.language))
+        assets.localized_image(name, self.language)
     }
 
     fn save_style(&self) -> &'static SaveStyle {
@@ -634,6 +807,9 @@ impl Screens {
                     .draw(canvas, &sheet, state(id, s.mode == Mode::Load), a),
                 DELETE_ALL => sl.delete_all.draw(canvas, &sheet, state(id, false), a),
                 BACK => sl.back.draw(canvas, &sheet, state(id, false), a),
+                // ふゆから、くるる。 leaves out the arrows and thumb while
+                // there is nothing to scroll.
+                UP | DOWN if self.stars && s.max_scroll() == 0 => {}
                 UP => sl.arrow.draw(canvas, &sheet, state(id, false), a),
                 DOWN => sl.arrow.draw(canvas, &sheet, 4 + state(id, false), a),
                 TAB_MANUAL => {
@@ -641,6 +817,8 @@ impl Screens {
                     let st = state(id, s.tab == Kind::Manual);
                     sl.tab_manual.draw(canvas, &sheet, base + st, a)
                 }
+                // ふゆから、くるる。 shows them only when loading.
+                TAB_AUTO | TAB_QUICK if self.stars && s.mode == Mode::Save => {}
                 TAB_AUTO => sl
                     .tab_other
                     .draw(canvas, &sheet, state(id, s.tab == Kind::Auto), a),
@@ -663,6 +841,52 @@ impl Screens {
             match item {
                 Item::Create => {
                     canvas.draw_part(&sheet, sl.row.part(st), x, y, false, 255);
+                }
+                Item::Slot(r) if self.stars => {
+                    let cell = if r.newest { 6 } else { 3 } + st;
+                    canvas.draw_part(&sheet, sl.row.part(cell), x, y, false, 255);
+                    if let Some(t) = &r.thumb {
+                        canvas.draw(t, x + ROW_THUMB.0, y + ROW_THUMB.1, false);
+                    }
+                    // Under Wine: the number in the large digits after
+                    // the NEW mark, the time to the second in the small
+                    // ones, the title in orange in the black field.
+                    let lx = x + if r.newest { sl.label_x.1 } else { sl.label_x.0 } as i32 + 1;
+                    let number = format!("{:03}", r.number);
+                    let mut nx = lx;
+                    for d in number.bytes() {
+                        let i = (d - b'0') as u32;
+                        let (bx, by, bw, bh) = BIG_DIGITS;
+                        canvas.draw_part(&sheet, (bx + bw * i, by, bw, bh), nx, y + 10, false, 255);
+                        nx += bw as i32;
+                    }
+                    let date = format_time_seconds(r.saved_at);
+                    let left = nx + 21;
+                    draw_digits(
+                        canvas,
+                        &sheet,
+                        sl,
+                        &date,
+                        left + digits_width(sl, &date),
+                        y + 18,
+                    );
+                    if let Some(tr) = text {
+                        let label = self.slot_label(r);
+                        tr.with_wide_advance(28.0 / 20.0, |tr| {
+                            tr.draw_plain(
+                                canvas,
+                                &label,
+                                x as f32 + 159.0,
+                                y as f32 + 65.0,
+                                20.0,
+                                TITLE_ORANGE,
+                            )
+                        });
+                    }
+                    if let Some(a) = area(&self.save_load, DELETE + row as i32) {
+                        sl.delete
+                            .draw(canvas, &sheet, state(DELETE + row as i32, false), a);
+                    }
                 }
                 Item::Slot(r) => {
                     let cell = if r.newest { 6 } else { 3 } + st;
@@ -705,6 +929,12 @@ impl Screens {
                     let max = s.max_scroll().max(1);
                     draw_gem_thumb(canvas, &sheet, gem, sl.track, s.scroll, max, pressed, hover);
                 }
+                None if self.stars => {
+                    if s.max_scroll() > 0 {
+                        let max = s.max_scroll();
+                        draw_star_thumb(canvas, &sheet, SAVE_STAR, sl.track, s.scroll, max);
+                    }
+                }
                 None => draw_scroll_thumb(canvas, sl.track, s.scroll, s.len(), SAVE_ROWS),
             }
         }
@@ -730,6 +960,9 @@ impl Screens {
         pos: (f32, f32),
         ink: [u8; 4],
     ) {
+        if self.stars {
+            return draw_fuyukuru_help(tr, canvas, line);
+        }
         match self.kimaten2 {
             true => tr.draw_outlined(canvas, line, pos.0, pos.1, HELP_SIZE, ink, K2_INK),
             false => tr.draw_plain(canvas, line, pos.0, pos.1, HELP_SIZE, ink),
@@ -797,7 +1030,7 @@ impl Screens {
             _ => None,
         };
         if let Some((i, needs_voice)) = entry {
-            let e = log.get(b.top + i as usize)?;
+            let e = log.get(b.entry(i as usize)?)?;
             if needs_voice && e.voice.is_none() {
                 return None;
             }
@@ -854,7 +1087,7 @@ impl Screens {
                 break;
             };
             if let Some(a) = area(&self.backlog, TEXT + i) {
-                let mut baseline = a.top as f32 + 40.0;
+                let mut baseline = a.top as f32 + if self.stars { 38.0 } else { 40.0 };
                 if let Some(row) = e.speaker {
                     let (w, h) = NAMEPLATE;
                     let plate = Arc::new(inked(&nameplate, (0, h * row as u32, w, h)));
@@ -862,21 +1095,27 @@ impl Screens {
                     baseline = a.top as f32 + h as f32 + 30.0;
                 }
                 if let Some(tr) = text {
+                    // ふゆから、くるる。 (under Wine, English): the message
+                    // text's cells, white with a black edge, lines 28 apart.
+                    let (size, pitch) = match self.stars {
+                        true => (LOG_STAR_TEXT_SIZE, LOG_STAR_LINE),
+                        false => (LOG_TEXT_SIZE, LOG_LINE),
+                    };
                     let width = a.width() as f32 - 24.0;
-                    let lines = tr.wrap(&e.text, LOG_TEXT_SIZE, width);
+                    let lines = tr.wrap(&e.text, size, width);
                     for line in lines.iter().take(4) {
                         if baseline > a.bottom as f32 {
                             break;
                         }
-                        tr.draw_plain(
-                            canvas,
-                            line,
-                            a.left as f32 + 12.0,
-                            baseline,
-                            LOG_TEXT_SIZE,
-                            INK,
-                        );
-                        baseline += LOG_LINE;
+                        let x = a.left as f32 + if self.stars { 15.0 } else { 12.0 };
+                        if self.stars {
+                            let white = [255, 255, 255, 255];
+                            let edge = [0, 0, 0, 255];
+                            tr.draw_outlined(canvas, line, x, baseline, size, white, edge);
+                        } else {
+                            tr.draw_plain(canvas, line, x, baseline, size, INK);
+                        }
+                        baseline += pitch;
                     }
                 }
             }
@@ -897,11 +1136,23 @@ impl Screens {
                 LOG_JUMP.draw(canvas, &sheet, state(JUMP + i, false), a);
             }
         }
-        draw_scroll_thumb(canvas, self.log_track(), b.top, log.len(), LOG_ROWS);
+        if self.stars {
+            let max = log.len().saturating_sub(LOG_ROWS).max(1);
+            draw_star_thumb(canvas, &sheet, LOG_STAR, self.log_track(), b.top, max);
+        } else {
+            draw_scroll_thumb(canvas, self.log_track(), b.top, log.len(), LOG_ROWS);
+        }
         Ok(())
     }
 
+    pub fn backlog_areas(&self) -> &[Area] {
+        &self.backlog
+    }
+
     fn log_track(&self) -> (i32, i32, i32, i32) {
+        if self.douk {
+            return crate::games::doukyuusei::log::TRACK;
+        }
         match self.kimaten2 {
             true => K_LOG_TRACK,
             false => LOG_TRACK,
@@ -1021,11 +1272,23 @@ impl Screens {
 
     pub fn hit_dialog(&self, d: &Dialog, x: i32, y: i32) -> Option<Button> {
         let unlock = matches!(d.action, Action::Unlock(_));
-        self.dialog
+        self.dialog_areas(d)
             .iter()
             .filter(|a| !(unlock && a.id == dialog_ids::DONT_ASK))
             .find(|a| a.contains(x, y))
             .map(|a| Button::Dialog(a.id))
+    }
+
+    /// The hot spots of a dialog, in the order the program tests them. The
+    /// save dialog's comment field has its own file, whose fourth
+    /// rectangle (the clear button) carries the id of the confirm button
+    /// in the game's data, so a click there confirms.
+    pub fn dialog_areas(&self, d: &Dialog) -> &[Area] {
+        if self.douk && d.commenting && !self.savenote.is_empty() {
+            &self.savenote
+        } else {
+            &self.dialog
+        }
     }
 
     pub fn draw_dialog(
@@ -1034,8 +1297,35 @@ impl Screens {
         assets: &mut Assets,
         ui: &Ui,
         d: &Dialog,
+        font: Option<&crate::games::doukyuusei::window::Font>,
     ) -> Result<()> {
         use dialog_ids::*;
+        if self.douk {
+            let sheet = self.sheet(assets, "dialog_p.akb")?;
+            let state = |id| ui.state(Button::Dialog(id), true, false) as u32;
+            crate::games::doukyuusei::system::draw_dialog(
+                canvas,
+                &sheet,
+                d,
+                self.dialog_areas(d),
+                state,
+                (d.alpha(ui.clock), font),
+            );
+            return Ok(());
+        }
+        if self.apeiria {
+            return draw_apeiria_dialog(canvas, assets, ui, d, &self.dialog);
+        }
+        if self.nanairo {
+            return crate::games::nanairo::dialog::draw(
+                canvas,
+                assets,
+                ui,
+                &d.action,
+                d.dont_ask,
+                &self.dialog,
+            );
+        }
         canvas.fill(0, 0, canvas.width, canvas.height, [0, 0, 0, 110]);
         let ds = match self.kimaten2 {
             true => &KIMATEN2_DIALOG,
@@ -1141,7 +1431,35 @@ fn draw_row_cell(
 }
 
 /// Draws a date in the small digits of the sheet, right-aligned at `right`.
-fn draw_digits(canvas: &mut Canvas, sheet: &Arc<Image>, sl: &SaveStyle, s: &str, right: i32, y: i32) {
+/// A help line of ふゆから、くるる。 (under Wine): white with a black
+/// edge in 26-pixel cells (13 for a letter).
+pub(crate) fn draw_fuyukuru_help(tr: &TextRenderer, canvas: &mut Canvas, line: &str) {
+    let size = 20.0;
+    tr.with_wide_advance(26.0 / size, |tr| {
+        tr.draw_outlined(canvas, line, 89.0, 690.0, size, [255; 4], [0, 0, 0, 255])
+    });
+}
+
+/// Width of a time drawn with [`draw_digits`].
+fn digits_width(sl: &SaveStyle, s: &str) -> i32 {
+    s.chars()
+        .map(|c| match c {
+            '/' => sl.slash.1 as i32,
+            ':' => sl.colon.1 as i32,
+            '0'..='9' => sl.digits.1 as i32,
+            _ => 6,
+        })
+        .sum()
+}
+
+fn draw_digits(
+    canvas: &mut Canvas,
+    sheet: &Arc<Image>,
+    sl: &SaveStyle,
+    s: &str,
+    right: i32,
+    y: i32,
+) {
     let cell = |c: char| -> Option<(u32, u32)> {
         match c {
             '/' => Some(sl.slash),
@@ -1195,6 +1513,22 @@ pub(crate) fn draw_gem_thumb(
     };
     let left = x + (w - gem.w as i32) / 2;
     canvas.draw_part(sheet, gem.part(row), left, top, false, 255);
+}
+
+/// A star thumb (ふゆから、くるる。, under Wine): its centre runs from the
+/// top of the track to ten pixels above its bottom.
+pub(crate) fn draw_star_thumb(
+    canvas: &mut Canvas,
+    sheet: &Arc<Image>,
+    star: Cells,
+    track: (i32, i32, i32, i32),
+    pos: usize,
+    max: usize,
+) {
+    let (x, y, w, h) = track;
+    let half = star.h as i32 / 2;
+    let track = (x, y - half, w, h - 10 + star.h as i32);
+    draw_gem_thumb(canvas, sheet, star, track, pos, max, false, false);
 }
 
 pub(crate) fn draw_scroll_thumb(
@@ -1269,6 +1603,15 @@ pub(crate) fn format_number(f: &str, n: u32) -> String {
 }
 
 /// Local date and time, as `2026/11/06 12:34`.
+/// Time as ふゆから、くるる。 shows it on a save: 26/11/16 04:25:41.
+fn format_time_seconds(secs: u64) -> String {
+    use chrono::{Local, TimeZone};
+    match Local.timestamp_opt(secs as i64, 0).single() {
+        Some(t) => t.format("%y/%m/%d %H:%M:%S").to_string(),
+        None => String::new(),
+    }
+}
+
 fn format_time(secs: u64) -> String {
     use chrono::{Local, TimeZone};
     match Local.timestamp_opt(secs as i64, 0).single() {
@@ -1280,6 +1623,66 @@ fn format_time(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_comment_dialog_follows_the_area_ids_of_its_data() {
+        let a = |id, left, top, right, bottom| Area {
+            id,
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // SAVENOTE.AREA as shipped: the clear button's rectangle has the
+        // confirm button's id.
+        let savenote = vec![
+            a(0, 718, 545, 940, 618),
+            a(1, 979, 545, 1201, 618),
+            a(256, 1025, 622, 1073, 670),
+            a(0, 1159, 483, 1207, 531),
+        ];
+        let s = Screens {
+            language: Language::English,
+            save_load: Vec::new(),
+            backlog: Vec::new(),
+            dialog: vec![a(0, 718, 545, 940, 618), a(1, 979, 545, 1201, 618)],
+            savenote,
+            help: None,
+            kimaten2: false,
+            stars: false,
+            douk: true,
+            apeiria: false,
+            nanairo: false,
+        };
+        let d = |commenting| Dialog {
+            action: Action::Save(None),
+            fresh: true,
+            dont_ask: false,
+            opener: None,
+            commenting,
+            comment: String::new(),
+            preedit: String::new(),
+            opened: 0,
+            fade: 0,
+            caret: true,
+        };
+        // A click on the clear rectangle confirms; no rectangle has 0x200.
+        assert_eq!(
+            s.hit_dialog(&d(true), 1180, 500),
+            Some(Button::Dialog(dialog_ids::YES))
+        );
+        assert!(!s
+            .dialog_areas(&d(true))
+            .iter()
+            .any(|a| a.id == dialog_ids::CLEAR));
+        assert_eq!(
+            s.hit_dialog(&d(true), 1030, 630),
+            Some(Button::Dialog(dialog_ids::DONT_ASK))
+        );
+        // Other dialogs use `dialog.area`.
+        assert_eq!(s.hit_dialog(&d(false), 1180, 500), None);
+        assert_eq!(s.hit_dialog(&d(false), 1030, 630), None);
+    }
 
     #[test]
     fn help_numbers() {

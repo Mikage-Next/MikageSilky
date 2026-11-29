@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use silky_format::akb::Image;
 
-use crate::assets::{localized_name, Assets, Language};
-use crate::kimaten2;
+use crate::assets::{Assets, Language};
+use crate::games::{kimaten1, kimaten2, nanairo};
 use crate::scene::Scene;
 use crate::text::TextRenderer;
-use crate::{Result, SCREEN_HEIGHT, SCREEN_WIDTH};
+use crate::{screen_size, Result};
 use silky_format::game::Title;
 
 pub use crate::canvas::Canvas;
@@ -29,29 +29,38 @@ fn slot_layout(slot: i32) -> (f32, i32) {
     }
 }
 
-/// Message window, measured on screenshots of the original (Windows,
-/// Chinese text). `message_p.akb` holds a dark band (rows 0..220) and a
-/// paper texture (rows 220..440); both are drawn at the window position
-/// at half opacity.
+/// Message window, measured under Wine. `message_p.akb` holds a dark band
+/// (rows 0..220) drawn at the window opacity and a paper texture (rows
+/// 220..440) drawn over it in full, both at the window position.
 const WINDOW_BAND: (u32, u32, u32, u32) = (0, 0, 1280, 220);
 const WINDOW_TEXTURE: (u32, u32, u32, u32) = (0, 220, 1280, 220);
 const WINDOW_TOP: i32 = 500;
-const WINDOW_OPACITY: u8 = 128;
+const WINDOW_OPACITY: u8 = 153;
+/// 景の海のアペイリア: the window is a gradient band (rows 212..424 of
+/// `message_p.akb`, the alpha mask the executable fills with the window
+/// colour) at the bottom of the screen, under faint lines (rows 0..212).
+const APEIRIA_WINDOW_BAND: (u32, u32, u32, u32) = (0, 212, 1280, 212);
+const APEIRIA_WINDOW_TEXTURE: (u32, u32, u32, u32) = (0, 0, 1280, 212);
+const APEIRIA_WINDOW_TOP: i32 = 508;
 /// Nameplate: row `n` of `nameplate_<lang>.akb` is a 376 x 56 plate.
 const NAMEPLATE_SIZE: (u32, u32) = (376, 56);
 const NAMEPLATE_POS: (i32, i32) = (264, 500);
 /// Window portrait: body (with face) scaled to 40 % with its top left here.
 const PORTRAIT_SCALE: f32 = 0.4;
 const PORTRAIT_POS: (f32, f32) = (-288.0, 320.0);
-/// Text: left edge and first baseline measured; Chinese characters sit on
-/// a fixed 26.5 px pitch at a 21 px size. Width and line pitch are
-/// provisional (no two-line sample yet).
-const TEXT_LEFT: f32 = 282.0;
-const TEXT_BASELINE: f32 = 578.0;
-const TEXT_WIDTH: f32 = 800.0;
-const TEXT_LINE: f32 = 34.0;
-const TEXT_SIZE: f32 = 21.0;
-const TEXT_WIDE_ADVANCE: f32 = 26.5 / TEXT_SIZE;
+
+/// Edge of the message text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextEdge {
+    /// A soft shadow (not measured).
+    Soft,
+    /// Bold, over a solid black shadow two pixels to the lower right
+    /// (ふゆから、くるる。 under Wine).
+    Drop,
+    /// Bold, with a black edge all round (きまぐれテンプテーション2 under
+    /// Wine).
+    Outline,
+}
 
 /// Where the message text goes.
 #[derive(Debug, Clone, Copy)]
@@ -64,22 +73,108 @@ pub struct TextLayout {
     pub size: f32,
     /// Pen advance of CJK characters, as a multiple of the size.
     pub wide_advance: f32,
+    /// How the engine edges the text, in place of the soft shadow.
+    pub edge: TextEdge,
+    /// Every character takes a cell, a half one if not wide, in every
+    /// language.
+    pub cells: bool,
 }
 
 impl TextLayout {
-    pub fn for_title(title: Title) -> Self {
+    pub fn for_title(title: Title, language: Language) -> Self {
         match title {
-            Title::Fuyukuru => Self {
-                left: TEXT_LEFT,
-                baseline: TEXT_BASELINE,
-                width: TEXT_WIDTH,
-                line: TEXT_LINE,
-                size: TEXT_SIZE,
-                wide_advance: TEXT_WIDE_ADVANCE,
+            // Under Wine, the 2021 package in Japanese and the download in
+            // English and Chinese: Font.0(28, 28) cells (14 pixels for a
+            // letter), glyphs about 24 pixels tall from x = 285 with their
+            // kana rows at 565..585, lines 36 apart (English and Chinese
+            // sit 8 pixels higher, lines 28 apart), a solid black shadow
+            // two pixels to the lower right. A line holds at most 61
+            // letters (854 pixels; the English text under Wine).
+            // 同級生 Remake draws its text in bitmap fonts instead (see
+            // `games::doukyuusei::window`).
+            Title::Fuyukuru | Title::Unknown | Title::Doukyuusei => Self {
+                left: 282.0,
+                baseline: if language == Language::Japanese {
+                    585.0
+                } else {
+                    577.0
+                },
+                width: 61.0 * 14.0,
+                line: if language == Language::Japanese {
+                    36.0
+                } else {
+                    28.0
+                },
+                size: 24.0,
+                wide_advance: 28.0 / 24.0,
+                edge: TextEdge::Drop,
+                cells: true,
             },
-            // Measured on PC screenshots of the Chinese patch: 24 pixel
-            // glyphs every 28 pixels from x = 180, lines 36 pixels apart.
-            // The line length is not measured yet.
+            // 先輩が私の妄想にドージンする: measured under Wine, 28 pixel
+            // cells from x = 180, lines 36 apart, a line of 33 cells
+            // (the shared layout's rows and shadow).
+            Title::Doujin => Self {
+                left: crate::games::doujin::window::TEXT_LEFT,
+                baseline: if language == Language::Japanese {
+                    585.0
+                } else {
+                    577.0
+                },
+                width: crate::games::doujin::window::TEXT_WIDTH,
+                line: if language == Language::Japanese {
+                    36.0
+                } else {
+                    28.0
+                },
+                size: 24.0,
+                wide_advance: 28.0 / 24.0,
+                edge: TextEdge::Drop,
+                cells: true,
+            },
+            // きまぐれテンプテーション: the text box starts at x = 280, 28
+            // pixel cells, lines 36 apart (the executable's box); the first
+            // line's kana rows sit at 582..602 under Wine.
+            Title::Kimaten1 => Self {
+                left: kimaten1::window::TEXT_LEFT,
+                baseline: kimaten1::window::TEXT_BASELINE,
+                width: kimaten1::window::TEXT_WIDTH,
+                line: kimaten1::window::TEXT_LINE,
+                size: 24.0,
+                wide_advance: kimaten1::window::TEXT_CELL / 24.0,
+                edge: TextEdge::Outline,
+                cells: true,
+            },
+            // なないろリンカネーション: measured under Wine, 28 pixel cells
+            // from x = 258, the first line's glyphs on rows 618..637 and
+            // lines 32 apart; a line holds 31 cells (the executable's box).
+            Title::Nanairo => Self {
+                left: nanairo::window::TEXT_LEFT,
+                baseline: nanairo::window::TEXT_BASELINE,
+                width: nanairo::window::TEXT_WIDTH,
+                line: nanairo::window::TEXT_LINE,
+                size: 24.0,
+                wide_advance: nanairo::window::TEXT_CELL / 24.0,
+                edge: TextEdge::Outline,
+                cells: true,
+            },
+            // Measured under Wine: glyphs about 24 pixels tall every 28.3
+            // pixels (Font.0(28, 28) sets 28-pixel cells) from x = 152
+            // (the full-width space that starts most lines ends at 180),
+            // lines 41 apart. The line length is not measured yet.
+            Title::Apeiria | Title::Casablanca => Self {
+                left: 152.0,
+                baseline: 601.0,
+                width: 26.0 * 28.3,
+                line: 41.0,
+                size: 24.0,
+                wide_advance: 28.3 / 24.0,
+                edge: TextEdge::Outline,
+                cells: false,
+            },
+            // Measured on PC screenshots of the Chinese patch and under
+            // Wine: 24 pixel glyphs every 28 pixels from x = 180, lines 36
+            // pixels apart, bold with a black edge. The line length is not
+            // measured yet.
             Title::Kimaten2 => Self {
                 left: kimaten2::window::TEXT_LEFT,
                 baseline: kimaten2::window::TEXT_BASELINE,
@@ -87,15 +182,20 @@ impl TextLayout {
                 line: 36.0,
                 size: 24.0,
                 wide_advance: 28.0 / 24.0,
+                edge: TextEdge::Outline,
+                cells: false,
             },
         }
     }
 }
 
 pub struct Renderer {
-    text: Option<TextRenderer>,
+    pub(crate) text: Option<TextRenderer>,
     language: Language,
-    characters: HashMap<(String, Option<String>), Arc<Image>>,
+    characters: HashMap<(String, Option<String>, Option<String>), Arc<Image>>,
+    /// 景の海のアペイリア: alpha masks of `message_p.akb` filled with the
+    /// window colour, by sheet part and colour.
+    tinted: HashMap<((u32, u32, u32, u32), [u8; 3]), Arc<Image>>,
     /// Message window colour (RGB, 0..1) and opacity (settings).
     pub window: ([f32; 3], f32),
     /// Output pixels per game pixel, for text (see [`Canvas::present`]).
@@ -103,7 +203,7 @@ pub struct Renderer {
     /// Frames are recorded for a GPU compositor instead of drawn.
     pub record: bool,
     /// Game whose message window is drawn.
-    title: Title,
+    pub(crate) title: Title,
     pub text_layout: TextLayout,
     /// Name plate rows by speaker name (きまぐれテンプテーション2), for the
     /// language they were made for.
@@ -119,21 +219,37 @@ pub struct Renderer {
     #[cfg(feature = "emote")]
     emote_gpu: Option<crate::emote::Gpu>,
     /// Snow while the scene has it.
-    snow: Option<crate::snow::Snow>,
+    snow: Option<crate::games::fuyukuru::snow::Snow>,
+    /// 景の海のアペイリア: the picture on the hologram panel, by its
+    /// state.
+    pub(crate) holo: Option<(crate::games::apeiria::holo::Holo, Arc<Image>)>,
+    /// Rule pictures of the hologram's wipe laid over the panel, by rule
+    /// and the panel's place.
+    rules: std::collections::HashMap<(u32, i32, i32), Option<Arc<Vec<u8>>>>,
+    /// Pictures with their opacity scaled, by name and opacity.
+    pub(crate) faded: HashMap<(String, u8), Arc<Image>>,
+    /// 景の海のアペイリア: pictures its effects made.
+    pub(crate) effects: crate::games::apeiria::effects::Drawn,
+    /// 同級生 Remake: its bitmap fonts, loaded with the first message.
+    douk_font: Option<crate::games::doukyuusei::window::Font>,
 }
 
 impl Renderer {
     /// `text` is `None` to leave out message text (no font available).
     pub fn new(text: Option<TextRenderer>, language: Language) -> Self {
+        if let Some(tr) = &text {
+            crate::games::doukyuusei::window::set_fallback(tr.faces());
+        }
         let mut r = Self {
             text,
             language,
             characters: HashMap::new(),
+            tinted: HashMap::new(),
             window: ([0.0; 3], WINDOW_OPACITY as f32 / 255.0),
             scale: 1.0,
             record: false,
             title: Title::Fuyukuru,
-            text_layout: TextLayout::for_title(Title::Fuyukuru),
+            text_layout: TextLayout::for_title(Title::Fuyukuru, Language::English),
             speaker_rows: None,
             #[cfg(feature = "emote")]
             emote: Default::default(),
@@ -142,6 +258,11 @@ impl Renderer {
             #[cfg(feature = "emote")]
             emote_gpu: None,
             snow: None,
+            holo: None,
+            rules: std::collections::HashMap::new(),
+            faded: HashMap::new(),
+            effects: Default::default(),
+            douk_font: None,
         };
         r.set_language(language);
         r
@@ -150,16 +271,20 @@ impl Renderer {
     /// An empty (black) frame: drawn, or recorded for a compositor.
     pub fn canvas(&self) -> Canvas {
         if self.record {
-            Canvas::recording(SCREEN_WIDTH, SCREEN_HEIGHT, self.scale)
+            Canvas::recording(self.size().0, self.size().1, self.scale)
         } else {
-            Canvas::with_scale(SCREEN_WIDTH, SCREEN_HEIGHT, self.scale)
+            Canvas::with_scale(self.size().0, self.size().1, self.scale)
         }
     }
 
     /// Draws the message window of this game.
+    /// The game's screen size.
+    pub fn size(&self) -> (u32, u32) {
+        screen_size(self.title)
+    }
+
     pub fn set_title(&mut self, title: Title) {
         self.title = title;
-        self.text_layout = TextLayout::for_title(title);
         self.set_language(self.language);
     }
 
@@ -170,26 +295,51 @@ impl Renderer {
         body: &str,
         face: Option<&str>,
     ) -> Result<Arc<Image>> {
+        self.character_with(assets, body, face, None)
+    }
+
+    /// Body with its expression and a second picture over that drawn on,
+    /// cached.
+    fn character_with(
+        &mut self,
+        assets: &mut Assets,
+        body: &str,
+        face: Option<&str>,
+        cheeks: Option<&str>,
+    ) -> Result<Arc<Image>> {
         let key = (
             body.to_ascii_lowercase(),
             face.map(|f| f.to_ascii_lowercase()),
+            cheeks.map(|f| f.to_ascii_lowercase()),
         );
         if let Some(img) = self.characters.get(&key) {
             return Ok(img.clone());
         }
         let body = assets.image(body)?;
-        let img = match face {
-            Some(face) => {
-                let face = assets.image(face)?;
-                let mut canvas = Canvas::from_rgba(body.width, body.height, body.rgba.clone());
-                overlay_rgba(&mut canvas, &face);
-                Arc::new(Image {
-                    width: canvas.width,
-                    height: canvas.height,
-                    rgba: canvas.rgba,
-                })
+        let tops: Vec<&str> = face.into_iter().chain(cheeks).collect();
+        let img = if tops.is_empty() {
+            body
+        } else {
+            let mut canvas = Canvas::from_rgba(body.width, body.height, body.rgba.clone());
+            let faces = usize::from(face.is_some());
+            for (i, top) in tops.into_iter().enumerate() {
+                let rows = (i < faces && self.title == Title::Nanairo)
+                    .then(|| nanairo::stage::face_rows(assets, top))
+                    .flatten();
+                let top = assets.image(top)?;
+                if let Some(rows) = rows {
+                    nanairo::stage::put_face(&mut canvas.rgba, canvas.width, &top, rows);
+                } else if i >= faces && self.title == Title::Doujin {
+                    crate::games::doujin::window::overlay_keep_alpha(&mut canvas, &top);
+                } else {
+                    overlay_rgba(&mut canvas, &top);
+                }
             }
-            None => body,
+            Arc::new(Image {
+                width: canvas.width,
+                height: canvas.height,
+                rgba: canvas.rgba,
+            })
         };
         if self.characters.len() > 32 {
             self.characters.clear();
@@ -205,14 +355,17 @@ impl Renderer {
     /// Switches the language of nameplates and text spacing.
     pub fn set_language(&mut self, language: Language) {
         self.language = language;
+        self.text_layout = TextLayout::for_title(self.title, language);
         let wide = self.text_layout.wide_advance;
         if let Some(t) = &mut self.text {
-            t.set_wide_advance((language != Language::English).then_some(wide));
+            let cells = self.text_layout.cells;
+            t.set_wide_advance((cells || language != Language::English).then_some(wide));
+            t.set_half_cells(cells);
         }
     }
 
     /// Name plate row of a speaker given by name.
-    fn speaker_row(&mut self, assets: &Assets, name: &str) -> Option<usize> {
+    pub(crate) fn speaker_row(&mut self, assets: &Assets, name: &str) -> Option<usize> {
         if self
             .speaker_rows
             .as_ref()
@@ -233,54 +386,15 @@ impl Renderer {
         self.draw_text_at(canvas, scene, limit, scene.shake);
     }
 
-    /// The message window of きまぐれテンプテーション2: the band of
-    /// `message_p.akb` and the speaker's row of `name_p.akb` (a name not in
-    /// its list is written as text).
-    fn kimaten2_window(
-        &mut self,
-        canvas: &mut Canvas,
-        scene: &Scene,
-        assets: &mut Assets,
-    ) -> Result<()> {
-        use kimaten2::window;
-        let parts = assets.image("message_p.akb")?;
-        let (color, opacity) = self.window;
-        let alpha = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
-        canvas.draw_part(&parts, (0, 0, 1280, 300), 0, window::TOP, false, alpha);
-        if color != [0.0; 3] {
-            let rgb = color.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
-            canvas.fill(
-                0,
-                window::TOP + 30,
-                1280,
-                215,
-                [rgb[0], rgb[1], rgb[2], alpha / 2],
-            );
+    /// Draws one line of message text with the title's edge.
+    fn draw_edged(&self, tr: &TextRenderer, canvas: &mut Canvas, line: &str, x: f32, y: f32) {
+        let l = self.text_layout;
+        let white = [255, 255, 255, 255];
+        match l.edge {
+            TextEdge::Soft => tr.draw_line(canvas, line, x, y, l.size, white),
+            TextEdge::Drop => tr.draw_dropped(canvas, line, x, y, l.size, white),
+            TextEdge::Outline => tr.draw_bold_outlined(canvas, line, x, y, l.size, white),
         }
-        if let Some(name) = &scene.speaker_name {
-            let (x, y) = window::NAME;
-            let (w, h) = window::NAME_SIZE;
-            match self.speaker_row(assets, name) {
-                Some(row) => {
-                    let sheet = assets.image("name_p.akb")?;
-                    canvas.draw_part(&sheet, (0, h * row as u32, w, h), x, y, false, 255);
-                }
-                None => {
-                    if let Some(tr) = &self.text {
-                        let size = self.text_layout.size * 0.9;
-                        tr.draw_line(
-                            canvas,
-                            name,
-                            x as f32 + 24.0,
-                            y as f32 + h as f32 - 10.0,
-                            size,
-                            [255, 255, 255, 255],
-                        );
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 
     fn draw_text_at(
@@ -290,20 +404,50 @@ impl Renderer {
         limit: Option<usize>,
         shift: (i32, i32),
     ) {
+        if let (Some(text), Some(font)) = (&scene.text, &self.douk_font) {
+            font.draw_text(canvas, text, limit, shift);
+            return;
+        }
         let (Some(text), Some(tr)) = (&scene.text, &self.text) else {
             return;
         };
         let l = self.text_layout;
+        let (plain, rubies) = silky_vm::split_ruby(text);
         let mut left = limit.unwrap_or(usize::MAX);
-        for (i, line) in tr.wrap(text, l.size, l.width).iter().enumerate() {
+        // Each line with the number of plain characters before it (a line
+        // break counts as one).
+        let mut lines = Vec::new();
+        let mut at = 0;
+        for para in plain.split('\n') {
+            for line in tr.wrap(para, l.size, l.width) {
+                let n = line.chars().count();
+                lines.push((at, line));
+                at += n;
+            }
+            at += 1;
+        }
+        for (i, (start, line)) in lines.iter().enumerate() {
+            let start = *start;
             if left == 0 {
                 break;
             }
+            let count = line.chars().count();
             let shown: String = line.chars().take(left).collect();
-            left = left.saturating_sub(line.chars().count());
             let y = l.baseline + l.line * i as f32 + shift.1 as f32;
             let x = l.left + shift.0 as f32;
-            tr.draw_line(canvas, &shown, x, y, l.size, [255, 255, 255, 255]);
+            self.draw_edged(tr, canvas, &shown, x, y);
+            // A ruby starts above its text, at half the size, once that
+            // text is shown; the script centres it with spaces.
+            for (at, ruby) in &rubies {
+                let Some(k) = at.checked_sub(start).filter(|&k| k <= count && k < left) else {
+                    continue;
+                };
+                let before: String = line.chars().take(k).collect();
+                let rx = x + tr.width(&before, l.size);
+                let size = l.size / 2.0;
+                tr.draw_line(canvas, ruby, rx, y - l.size, size, [255, 255, 255, 255]);
+            }
+            left = left.saturating_sub(count);
         }
     }
 
@@ -313,23 +457,43 @@ impl Renderer {
     /// the visible ones, back to front, with the screen position of their
     /// top left corners.
     #[cfg(feature = "emote")]
-    fn draw_emotes(&mut self, canvas: &mut Canvas, scene: &Scene, assets: &Assets) {
+    fn draw_emotes(
+        &mut self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        assets: &mut Assets,
+        lo: &mut i32,
+    ) {
         if canvas.ops().is_none() {
-            for (img, x, y) in self.emote_images(scene, assets) {
-                canvas.draw(&img, x.round() as i32, y.round() as i32, false);
+            for (key, img, x, y) in self.emote_images(scene, assets) {
+                self.k1_low(canvas, scene, assets, lo, k1_depth(key));
+                let dx = emote_shift(scene, key) as f32;
+                draw_faded(canvas, &img, x + dx, y, emote_fx(scene, key));
             }
             return;
         }
         // A compositor draws the models itself.
         self.open_emotes(scene, assets);
         for (key, emote) in emote_order(scene) {
+            if !self.emote.contains_key(&key) {
+                continue;
+            }
+            self.k1_low(canvas, scene, assets, lo, k1_depth(key));
             let Some(stage) = self.emote.get_mut(&key) else {
                 continue;
             };
             stage.apply(emote);
             if emote.visible {
                 if let Some(frame) = stage.frame() {
-                    canvas.draw_model(&frame);
+                    match emote_fx(scene, key) {
+                        None => canvas.draw_model(&frame),
+                        Some(fx) => {
+                            if let Some((img, x, y)) = frame.rasterize() {
+                                let dx = emote_shift(scene, key) as f32;
+                                draw_faded(canvas, &Arc::new(img), x + dx, y, Some(fx));
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -358,7 +522,7 @@ impl Renderer {
     }
 
     #[cfg(feature = "emote")]
-    fn emote_images(&mut self, scene: &Scene, assets: &Assets) -> Vec<(Arc<Image>, f32, f32)> {
+    fn emote_images(&mut self, scene: &Scene, assets: &Assets) -> Vec<(i32, Arc<Image>, f32, f32)> {
         self.open_emotes(scene, assets);
         let wanted = emote_order(scene);
         #[cfg(feature = "gpu")]
@@ -372,7 +536,11 @@ impl Renderer {
             };
             stage.apply(emote);
             if emote.visible {
-                out.extend(stage.image(self.emote_gpu.as_mut()));
+                out.extend(
+                    stage
+                        .image(self.emote_gpu.as_mut())
+                        .map(|(img, x, y)| (key, img, x, y)),
+                );
             }
         }
         out
@@ -426,6 +594,13 @@ impl Renderer {
         }
     }
 
+    /// Whether a sprite layer lies under the standing characters:
+    /// なないろリンカネーション shows its backgrounds and pictures in sprite
+    /// 2, below the figures.
+    fn layer_under_characters(&self, id: i32) -> bool {
+        self.title == Title::Nanairo && id <= nanairo::BACKGROUND_SPRITE
+    }
+
     pub fn render(&mut self, scene: &Scene, assets: &mut Assets) -> Result<Canvas> {
         self.render_scene(scene, assets, true)
     }
@@ -460,36 +635,319 @@ impl Renderer {
     /// redraws what lies above it.
     pub fn render_under(&mut self, scene: &Scene, assets: &mut Assets) -> Result<Canvas> {
         let mut canvas = self.canvas();
+        if let (None, Some(town)) = (&scene.background, &scene.town) {
+            town.draw(&mut canvas, assets, self.language)?;
+        }
         if let Some(bg) = &scene.background {
             let img = assets.image(bg)?;
-            let x = (SCREEN_WIDTH as i32 - img.width as i32) / 2 + scene.background_offset.0;
-            let y = (SCREEN_HEIGHT as i32 - img.height as i32) / 2 + scene.background_offset.1;
+            let (w, h) = self.size();
+            let x = (w as i32 - img.width as i32) / 2 + scene.background_offset.0;
+            let y = (h as i32 - img.height as i32) / 2 + scene.background_offset.1;
             match scene.background_zoom {
                 0 | 100 => canvas.draw(&img, x, y, false),
                 z if z > 100 => canvas.draw_zoomed(&img, x as f32, y as f32, z as f32 / 100.0),
                 z => canvas.draw_scaled(&img, x as f32, y as f32, z as f32 / 100.0),
             }
         }
+        // 景の海のアペイリア: what the effects drew into the background.
+        for paint in &scene.panels.painted {
+            use crate::games::apeiria::panels::Paint;
+            match paint {
+                Paint::Fill(c) => {
+                    let rgba = [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255];
+                    canvas.fill(0, 0, canvas.width, canvas.height, rgba);
+                }
+                Paint::Picture(name) => canvas.draw(&assets.image(name)?, 0, 0, false),
+            }
+        }
         for name in scene.overlays.values() {
             let img = assets.image(name)?;
             canvas.draw(&img, 0, 0, true);
         }
+        // 同級生 Remake: picture objects over the background. While one is
+        // up, the Anime cells are drawn onto it instead.
+        for p in scene.pictures.values() {
+            let alpha = (p.alpha.clamp(0, 100) * 255 / 100) as u8;
+            for name in std::iter::once(&p.name).chain(&p.face) {
+                let img = assets.image(name)?;
+                let (w, h) = (img.width, img.height);
+                canvas.draw_part(&img, (0, 0, w, h), 0, 0, false, alpha);
+            }
+        }
+        // Cells of the Anime class, drawn into the background (or the
+        // picture object); most put what lay under them back first.
+        for cell in &scene.anime.shown {
+            let (_, _, w, h) = cell.part;
+            if cell.restore && !scene.pictures.is_empty() {
+                for p in scene.pictures.values() {
+                    for name in std::iter::once(&p.name).chain(&p.face) {
+                        let img = assets.image(name)?;
+                        if cell.x >= 0 && cell.y >= 0 {
+                            let part = (cell.x as u32, cell.y as u32, w, h);
+                            canvas.draw_part(&img, part, cell.x, cell.y, false, 255);
+                        }
+                    }
+                }
+            } else if cell.restore {
+                if let (Some(bg), 0 | 100) = (&scene.background, scene.background_zoom) {
+                    let img = assets.image(bg)?;
+                    let (sw, sh) = self.size();
+                    let bx = (sw as i32 - img.width as i32) / 2 + scene.background_offset.0;
+                    let by = (sh as i32 - img.height as i32) / 2 + scene.background_offset.1;
+                    let (sx, sy) = (cell.x - bx, cell.y - by);
+                    if sx >= 0 && sy >= 0 {
+                        canvas.draw_part(
+                            &img,
+                            (sx as u32, sy as u32, w, h),
+                            cell.x,
+                            cell.y,
+                            false,
+                            255,
+                        );
+                    }
+                }
+            }
+            let sheet = assets.image(&cell.sheet)?;
+            canvas.draw_part(&sheet, cell.part, cell.x, cell.y, false, 255);
+        }
 
+        // 同級生 Remake: the train of Misa's scenes.
+        if let Some(train) = &scene.train {
+            train.draw(&mut canvas, assets)?;
+        }
+        // 同級生 Remake: the petal and the colour picture of the intro.
+        if let Some(intro) = &scene.intro {
+            intro.draw(&mut canvas, assets)?;
+        }
+
+        // 景の海のアペイリア: the conclusions list is drawn into the
+        // background it was drawn on.
+        if let Some((bg, cells)) = &scene.panels.conclusions {
+            if scene.background.as_deref() == Some(bg.as_str()) {
+                use crate::games::apeiria::panels::*;
+                let sheet = assets.image(CONCLUSIONS_SHEET)?;
+                let (w, h) = CONCLUSION_CELL;
+                for (k, &v) in cells.iter().enumerate() {
+                    // Casablanca counts its cells from 1.
+                    let v = if self.title == silky_format::game::Title::Casablanca {
+                        v.saturating_sub(1)
+                    } else {
+                        v
+                    };
+                    let part = (v as u32 / 100 * w, v as u32 % 100 * h, w, h);
+                    let (x, y) = CONCLUSIONS_AT;
+                    canvas.draw_part(&sheet, part, x, y + k as i32 * h as i32, false, 255);
+                }
+            }
+        }
+        if let Some((bg, cell, text, page)) = &scene.panels.note {
+            if scene.background.as_deref() == Some(bg.as_str()) {
+                use crate::games::apeiria::panels::*;
+                let sheet = assets.image(CONCLUSIONS_SHEET)?;
+                let (x0, w, h) = NOTE_CELL;
+                let c = (*cell).max(0) as u32;
+                let part = (x0 + c / 8 * w, c % 8 * h, w, h);
+                canvas.draw_part(&sheet, part, NOTE_CELL_AT.0, NOTE_CELL_AT.1, false, 255);
+                if let Some(tr) = self.text.as_ref() {
+                    tr.with_wide_advance(1.0, |tr| {
+                        let lines: Vec<String> = text
+                            .split("\\n")
+                            .flat_map(|l| {
+                                let w = tr.wrap(l, 14.0, 276.0);
+                                if w.is_empty() {
+                                    vec![String::new()]
+                                } else {
+                                    w
+                                }
+                            })
+                            .collect();
+                        let (_, vh) = NOTE_VIEW;
+                        let height = 20 + 16 * lines.len() as i32;
+                        let mut scroll = page.max(&0) * vh;
+                        if height < scroll + vh {
+                            scroll = (height - 256).max(0).min(scroll);
+                        }
+                        for (k, line) in lines.iter().enumerate() {
+                            let top = 20 + 16 * k as i32 - scroll;
+                            if top < 0 || top + 16 > vh {
+                                continue;
+                            }
+                            let (x, y) = (NOTE_AT.0 + 20, NOTE_AT.1 + top + 12);
+                            tr.draw_plain(
+                                &mut canvas,
+                                line,
+                                x as f32,
+                                y as f32,
+                                14.0,
+                                [0, 0, 0, 255],
+                            );
+                        }
+                    });
+                }
+            }
+        }
+        // 景の海のアペイリア: the DNA PC's monitor and the hologram panel
+        // lie under the characters.
+        if scene.panels.monitor {
+            let img = assets.image(crate::games::apeiria::panels::MONITOR)?;
+            canvas.draw(&img, 0, 0, false);
+        }
+        if let Some(holo) = scene.holo.as_ref().filter(|h| h.shown) {
+            self.draw_holo(&mut canvas, holo, assets)?;
+        }
         // Characters: canvas scaled by size percent, centred on the slot's
         // position; the top edge follows the engine's formula
         // 300 - 700 * scale, which keeps faces in view at larger sizes.
+        for (id, name) in &scene.layers {
+            if self.layer_under_characters(*id) {
+                draw_layer(&mut canvas, scene, assets, *id, name)?;
+            }
+        }
+        // なないろリンカネーション: the pictures laid over the background;
+        // pure green in them is clear.
+        if self.title == Title::Nanairo {
+            for name in scene.cg.on_screen() {
+                let img = assets.image(name)?;
+                canvas.draw(&img, 0, 0, true);
+            }
+        }
+        // なないろリンカネーション: the glow behind the figures.
+        if self.title == Title::Nanairo && !scene.effects.sprites.is_empty() {
+            self.effects
+                .draw_where(&mut canvas, &scene.effects, assets, |s| {
+                    crate::games::nanairo::figures::is_under(s)
+                        || crate::games::nanairo::video::is_background(s)
+                });
+        }
         let mut chars: Vec<_> = scene.characters.iter().collect();
-        chars.sort_by_key(|(slot, _)| slot_layout(**slot).1);
+        chars.sort_by_key(|(slot, _)| scene.figures.depth(**slot).unwrap_or(slot_layout(**slot).1));
         for (slot, c) in chars {
-            let img = self.character(assets, &c.body, c.face.as_deref())?;
+            let img =
+                self.character_with(assets, &c.body, c.face.as_deref(), c.cheeks.as_deref())?;
+            // A character put up at a lower opacity.
+            let img = if c.alpha < 255 {
+                let mut rgba = img.rgba.clone();
+                for px in rgba.chunks_exact_mut(4) {
+                    px[3] = (px[3] as i32 * c.alpha / 255) as u8;
+                }
+                Arc::new(Image {
+                    width: img.width,
+                    height: img.height,
+                    rgba,
+                })
+            } else {
+                img
+            };
             let s = c.scale as f32 / 100.0;
             let jolt = scene.jolts.get(slot).copied().unwrap_or_default();
-            let x = SCREEN_WIDTH as f32 / 2.0 + slot_layout(*slot).0 - img.width as f32 * s / 2.0
+            let (dx, top) = if self.title.is_apeiria() {
+                crate::games::apeiria::characters::place(*slot, &c.body, s)
+            } else {
+                (slot_layout(*slot).0, 300.0 - 700.0 * s)
+            };
+            let x = self.size().0 as f32 / 2.0 + dx - img.width as f32 * s / 2.0
                 + (c.offset.0 + jolt.0) as f32;
-            let y = 300.0 - 700.0 * s + (c.offset.1 + jolt.1) as f32;
+            let y = top + (c.offset.1 + jolt.1) as f32;
             canvas.draw_scaled(&img, x, y, s);
         }
+        if self.title.is_apeiria() {
+            self.draw_panels(&mut canvas, &scene.panels, assets)?;
+        }
         Ok(canvas)
+    }
+
+    /// The opacity a picture has of its own, one byte per pixel: what
+    /// `draw` puts on a canvas, read from drawing it over black and over
+    /// white.
+    pub(crate) fn own_opacity(
+        w: u32,
+        h: u32,
+        mut draw: impl FnMut(&mut Canvas) -> Result<()>,
+    ) -> Result<Vec<u8>> {
+        let mut over = |bg: u8| -> Result<Canvas> {
+            let mut c = Canvas::new(w, h);
+            c.fill(0, 0, w, h, [bg, bg, bg, 255]);
+            draw(&mut c)?;
+            Ok(c)
+        };
+        let (dark, light) = (over(0)?, over(255)?);
+        Ok((0..(w * h) as usize)
+            .map(|i| {
+                let d: i32 = (0..3)
+                    .map(|k| light.rgba[i * 4 + k] as i32 - dark.rgba[i * 4 + k] as i32)
+                    .sum();
+                (255 - d / 3).clamp(0, 255) as u8
+            })
+            .collect())
+    }
+
+    /// A rule picture the size of a panel, from the top left corner of
+    /// its file, laid over the panel at `at` on a screen-size mask that
+    /// is 255 elsewhere.
+    pub(crate) fn rule_mask(
+        &mut self,
+        assets: &mut Assets,
+        rule: u32,
+        at: (i32, i32),
+        size: (u32, u32),
+        canvas: &Canvas,
+    ) -> Option<Arc<Vec<u8>>> {
+        let (px, py) = at;
+        let (w, h) = size;
+        self.rules
+            .entry((rule, px, py))
+            .or_insert_with(|| {
+                let data = assets.data(&format!("{rule:02}.bin")).ok()?;
+                let (sw, sh) = (canvas.width as i32, canvas.height as i32);
+                let mut m = vec![255u8; (sw * sh) as usize];
+                for y in 0..h as i32 {
+                    for x in 0..w as i32 {
+                        let (dx, dy) = (px + x, py + y);
+                        if dx < 0 || dy < 0 || dx >= sw || dy >= sh {
+                            continue;
+                        }
+                        if let Some(&v) = data.get((y * 1280 + x) as usize) {
+                            m[(dy * sw + dx) as usize] = v;
+                        }
+                    }
+                }
+                Some(Arc::new(m))
+            })
+            .clone()
+    }
+
+    /// A part of `parts` as an alpha mask filled with `rgb` (景の海の
+    /// アペイリア's window and name plate); the window opacity is applied
+    /// when it is drawn.
+    pub(crate) fn tinted(
+        &mut self,
+        parts: &Image,
+        part: (u32, u32, u32, u32),
+        rgb: [u8; 3],
+    ) -> Arc<Image> {
+        if let Some(img) = self.tinted.get(&(part, rgb)) {
+            return img.clone();
+        }
+        let (l, t, w, h) = part;
+        let w = w.min(parts.width.saturating_sub(l));
+        let h = h.min(parts.height.saturating_sub(t));
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in t..t + h {
+            for x in l..l + w {
+                let a = parts.rgba[((y * parts.width + x) * 4 + 3) as usize];
+                rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], a]);
+            }
+        }
+        let img = Arc::new(Image {
+            width: w,
+            height: h,
+            rgba,
+        });
+        if self.tinted.len() > 16 {
+            self.tinted.clear();
+        }
+        self.tinted.insert((part, rgb), img.clone());
+        img
     }
 
     /// Draws the E-mote pictures and everything above them (layers,
@@ -502,16 +960,31 @@ impl Renderer {
         window: bool,
         text: bool,
     ) -> Result<Canvas> {
+        let mut lo = i32::MIN;
         #[cfg(feature = "emote")]
-        self.draw_emotes(&mut canvas, scene, assets);
+        self.draw_emotes(&mut canvas, scene, assets, &mut lo);
+        self.k1_low(&mut canvas, scene, assets, &mut lo, kimaten1::fx::LOW + 1);
 
-        for name in scene.layers.values() {
-            let img = assets.image(name)?;
-            canvas.draw(&img, 0, 0, false);
+        for (id, name) in &scene.layers {
+            if self.layer_under_characters(*id) {
+                continue;
+            }
+            draw_layer(&mut canvas, scene, assets, *id, name)?;
         }
         if let Some((c, a)) = scene.dim {
             let rgba = [(c >> 16) as u8, (c >> 8) as u8, c as u8, a];
             canvas.fill(0, 0, canvas.width, canvas.height, rgba);
+        }
+        if !scene.effects.sprites.is_empty() {
+            let k1 = self.title == Title::Kimaten1;
+            let nanairo = self.title == Title::Nanairo;
+            self.effects
+                .draw_where(&mut canvas, &scene.effects, assets, |s| {
+                    !(k1 && kimaten1::fx::is_low(s))
+                        && !(nanairo
+                            && (crate::games::nanairo::figures::is_under(s)
+                                || crate::games::nanairo::video::is_background(s)))
+                });
         }
         if scene.snow {
             self.snow
@@ -520,34 +993,173 @@ impl Renderer {
         }
         if let Some(z) = scene.zoom.filter(|&z| z > 100) {
             let z = z as f32 / 100.0;
-            let (w, h) = (SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32);
+            let (w, h) = (self.size().0 as f32, self.size().1 as f32);
             canvas.zoom_whole(z, -w * (z - 1.0) / 2.0, -h * (z - 1.0) / 2.0);
         }
 
-        if scene.text.is_some() && window && self.title == Title::Kimaten2 {
+        if let Some(mail) = &scene.mail {
+            use crate::games::apeiria::mail::{Mail, WIPE_RULE};
+            match mail.anim {
+                None => mail.draw(&mut canvas, assets, self.text.as_ref())?,
+                // It wipes in over what is drawn so far.
+                Some(a) if a.opening => {
+                    let from = canvas.clone();
+                    mail.draw(&mut canvas, assets, self.text.as_ref())?;
+                    let (at, size) = Mail::panel();
+                    let mask = self.rule_mask(assets, WIPE_RULE, at, size, &canvas);
+                    // The rule wipe of a sprite: the
+                    // panel's own opacity is capped by `level - r`.
+                    let own = Self::own_opacity(canvas.width, canvas.height, |c| {
+                        mail.draw(c, assets, None)
+                    })?;
+                    canvas = Canvas::blend_capped(
+                        &from,
+                        &canvas,
+                        a.level(),
+                        mask.as_deref().map(Vec::as_slice),
+                        &own,
+                    );
+                }
+                // It shrinks about its middle as it draws itself.
+                Some(_) => mail.draw(&mut canvas, assets, self.text.as_ref())?,
+            }
+            if let Some(lights) = &mail.lights {
+                Self::draw_lights(&mut canvas, lights, assets)?;
+            }
+        }
+        if let Some(ms) = &scene.mail_select {
+            ms.draw(&mut canvas, assets)?;
+        }
+        if scene.text.is_some() && window && self.title == Title::Doukyuusei {
+            let (color, opacity) = self.window;
+            let rgb = color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+            let parts = assets.image("message_p.akb")?;
+            let band = self.tinted(&parts, crate::games::doukyuusei::window::BAND, rgb);
+            let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+            if self.douk_font.is_none() {
+                self.douk_font = Some(crate::games::doukyuusei::window::Font::load(assets)?);
+            }
+            let font = self.douk_font.as_ref().unwrap();
+            let speaker = scene.speaker_name.as_deref();
+            crate::games::doukyuusei::window::draw_window(
+                &mut canvas,
+                assets,
+                font,
+                (&band, alpha),
+                speaker,
+                scene.speaker_hero,
+                scene.speaker_icon,
+            )?;
+            if text {
+                self.draw_text_at(&mut canvas, scene, None, (0, 0));
+            }
+        } else if self.title == Title::Nanairo
+            && ((scene.text.is_some() && window)
+                || crate::games::nanairo::effects::window_fading(&scene.effects).is_some())
+        {
+            use crate::games::nanairo::window;
+            // The mask filled with the window colour, at the window's
+            // opacity (times the fade's while the window goes away).
+            let (color, opacity) = self.window;
+            let opacity = opacity
+                * crate::games::nanairo::effects::window_fading(&scene.effects)
+                    .map_or(1.0, |a| a as f32 / 255.0);
+            let rgb = color.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+            let parts = assets.image(window::SHEET)?;
+            let band = self.tinted(&parts, window::BAND, rgb);
+            let alpha = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
+            let part = (0, 0, band.width, band.height);
+            canvas.draw_part(&band, part, 0, window::TOP, false, alpha);
+            crate::games::nanairo::stage::draw(&mut canvas, assets, scene, self.text())?;
+            if text {
+                self.draw_text_at(&mut canvas, scene, None, (0, 0));
+            }
+        } else if scene.text.is_some() && window && self.title == Title::Kimaten2 {
             self.kimaten2_window(&mut canvas, scene, assets)?;
             if text {
                 self.draw_text_at(&mut canvas, scene, None, (0, 0));
+            }
+        } else if scene.text.is_some() && window && self.title == Title::Kimaten1 {
+            let parts = assets.image("message_p.akb")?;
+            let (color, opacity) = self.window;
+            let alpha = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
+            let rgb = color.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+            kimaten1::window::draw_band(&mut canvas, &parts, rgb, alpha);
+            if text {
+                self.draw_text_at(&mut canvas, scene, None, (0, 0));
+                // The speaker's name is a line of its own above the text.
+                if let (Some(name), Some(tr)) = (&scene.speaker_name, &self.text) {
+                    let l = self.text_layout;
+                    let y = l.baseline - l.line;
+                    self.draw_edged(tr, &mut canvas, name, l.left, y);
+                }
             }
         } else if scene.text.is_some() && window {
             let parts = assets.image("message_p.akb")?;
             let (color, opacity) = self.window;
             let alpha = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
-            for part in [WINDOW_BAND, WINDOW_TEXTURE] {
-                canvas.draw_part(&parts, part, 0, WINDOW_TOP, false, alpha);
+            if self.title.is_apeiria() {
+                // The band's alpha masks the window colour; the texture
+                // goes over it at the same opacity.
+                let top = APEIRIA_WINDOW_TOP;
+                let rgb = color.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+                let band = self.tinted(&parts, APEIRIA_WINDOW_BAND, rgb);
+                let part = (0, 0, band.width, band.height);
+                canvas.draw_part(&band, part, 0, top, false, alpha);
+                canvas.draw_part(&parts, APEIRIA_WINDOW_TEXTURE, 0, top, false, alpha);
+                if let (true, Some((body, face))) = (scene.portrait_visible, &scene.portrait) {
+                    let img = self.character_with(
+                        assets,
+                        body,
+                        face.as_deref(),
+                        scene.portrait_cheeks.as_deref(),
+                    )?;
+                    let (x, y, s) = crate::games::apeiria::characters::PORTRAIT;
+                    let crop = crate::games::apeiria::characters::portrait_window(body);
+                    let img = crate::games::apeiria::holo::cut(&img, crop, 255);
+                    canvas.draw_scaled(&img, x, y, s);
+                }
+                // The plate makes room for a portrait from when one is set
+                // (Game.10 subs 6 and 13) until it goes (sub 11).
+                let plate_x = if scene.portrait.is_some() { 210 } else { 47 };
+                if let Some(name) = &scene.speaker_name {
+                    self.apeiria_name_plate(&mut canvas, &parts, name, rgb, alpha, plate_x);
+                }
+            } else {
+                canvas.draw_part(&parts, WINDOW_BAND, 0, WINDOW_TOP, false, alpha);
+                // The doujin game's window is the shaded band alone.
+                if self.title != Title::Doujin {
+                    canvas.draw_part(&parts, WINDOW_TEXTURE, 0, WINDOW_TOP, false, 255);
+                }
             }
-            if color != [0.0; 3] {
+            if color != [0.0; 3] && !self.title.is_apeiria() {
                 let rgb = color.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
                 let (_, _, w, h) = WINDOW_BAND;
                 canvas.fill(0, WINDOW_TOP, w, h, [rgb[0], rgb[1], rgb[2], alpha / 2]);
             }
-            if let (true, Some((body, face))) = (scene.portrait_visible, &scene.portrait) {
+            let portrait = scene.portrait.as_ref().filter(|_| !self.title.is_apeiria());
+            if let (true, Some((body, face))) = (scene.portrait_visible, portrait) {
                 let img = self.character(assets, body, face.as_deref())?;
-                let (x, y) = PORTRAIT_POS;
-                canvas.draw_scaled(&img, x, y, PORTRAIT_SCALE);
+                if self.title == Title::Doujin {
+                    crate::games::doujin::window::draw_portrait(&mut canvas, &img, 0);
+                } else {
+                    let (x, y) = PORTRAIT_POS;
+                    canvas.draw_scaled(&img, x, y, PORTRAIT_SCALE);
+                }
+            }
+            if let (true, Some((body, face)), Title::Doujin) =
+                (scene.portrait2_visible, &scene.portrait2, self.title)
+            {
+                let img = self.character_with(
+                    assets,
+                    body,
+                    face.as_deref(),
+                    scene.portrait2_over.as_deref(),
+                )?;
+                crate::games::doujin::window::draw_portrait(&mut canvas, &img, 1);
             }
             if let Some(row) = scene.speaker {
-                let sheet = assets.image(&localized_name("nameplate.akb", self.language))?;
+                let sheet = assets.localized_image("nameplate.akb", self.language)?;
                 let (w, h) = NAMEPLATE_SIZE;
                 let (x, y) = NAMEPLATE_POS;
                 canvas.draw_part(&sheet, (0, h * row as u32, w, h), x, y, false, 255);
@@ -555,7 +1167,24 @@ impl Renderer {
             if text {
                 // Shaken with the rest below.
                 self.draw_text_at(&mut canvas, scene, None, (0, 0));
+                if let (Title::Doujin, Some(name), Some(tr)) =
+                    (self.title, &scene.speaker_name, &self.text)
+                {
+                    use crate::games::doujin::window::{NAME_BASELINE, NAME_LEFT, NAME_SIZE};
+                    let white = [255, 255, 255, 255];
+                    let (x, y, z) = (NAME_LEFT, NAME_BASELINE, NAME_SIZE);
+                    match self.text_layout.edge {
+                        TextEdge::Soft => tr.draw_line(&mut canvas, name, x, y, z, white),
+                        TextEdge::Drop => tr.draw_dropped(&mut canvas, name, x, y, z, white),
+                        TextEdge::Outline => {
+                            tr.draw_bold_outlined(&mut canvas, name, x, y, z, white)
+                        }
+                    }
+                }
             }
+        }
+        if let Some(comic) = &scene.comic {
+            comic.draw(&mut canvas, assets, self.text());
         }
         if let Some(c) = scene.cover {
             let rgb = [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255];
@@ -574,7 +1203,7 @@ impl Renderer {
 }
 
 /// Alpha-composites `top` over `canvas` (same size).
-fn overlay_rgba(canvas: &mut Canvas, top: &Image) {
+pub(crate) fn overlay_rgba(canvas: &mut Canvas, top: &Image) {
     let n = (canvas.width.min(top.width) * canvas.height.min(top.height)) as usize;
     if top.width != canvas.width {
         return;
@@ -587,12 +1216,26 @@ fn overlay_rgba(canvas: &mut Canvas, top: &Image) {
         }
         let d = &mut canvas.rgba[i * 4..i * 4 + 4];
         let da = d[3] as u32;
-        let out_a = a + da * (255 - a) / 255;
+        // Weights over 255 so that the colour is an exact mean of the
+        // two (no overshoot when the alpha is small).
+        let den = a * 255 + da * (255 - a);
         for k in 0..3 {
-            let v = (s[k] as u32 * a + d[k] as u32 * da * (255 - a) / 255) / out_a.max(1);
-            d[k] = v as u8;
+            let num = s[k] as u32 * a * 255 + d[k] as u32 * da * (255 - a);
+            d[k] = (num / den.max(1)) as u8;
         }
+        let out_a = den / 255;
         d[3] = out_a as u8;
+    }
+}
+
+/// Depth of the model under a key in きまぐれテンプテーション: slot 0 is at
+/// 3, the slots behind it lower, the companion above them.
+#[cfg(feature = "emote")]
+fn k1_depth(key: i32) -> i32 {
+    if key == COMPANION {
+        kimaten1::fx::LOW + 1
+    } else {
+        3 - key.clamp(0, 3)
     }
 }
 
@@ -601,22 +1244,113 @@ fn overlay_rgba(canvas: &mut Canvas, top: &Image) {
 const COMPANION: i32 = i32::MIN;
 
 /// The scene's E-mote pictures back to front: standing models from the
-/// last slot to slot 0 (0x4577a0 gives slot 0 the highest order), then the
+/// last slot to slot 0 (the engine gives slot 0 the highest order), then the
 /// companion.
 #[cfg(feature = "emote")]
 fn emote_order(scene: &Scene) -> Vec<(i32, &crate::scene::Emote)> {
-    scene
-        .emotes
-        .iter()
-        .rev()
-        .map(|(k, e)| (*k, e))
-        .chain(scene.emote.iter().map(|e| (COMPANION, e)))
+    // The models that are going lie behind the others.
+    crate::games::kimaten1::effects::ghosts(scene)
+        .chain(
+            scene
+                .emotes
+                .iter()
+                .rev()
+                .map(|(k, e)| (*k, e))
+                .chain(scene.emote.iter().map(|e| (COMPANION, e))),
+        )
         .collect()
+}
+
+/// Draws a sprite layer, or the window of a taller or wider picture that
+/// its view shows.
+fn draw_layer(
+    canvas: &mut Canvas,
+    scene: &Scene,
+    assets: &mut Assets,
+    id: i32,
+    name: &str,
+) -> Result<()> {
+    let img = assets.image(name)?;
+    let (vx, vy) = scene.layer_offset(id);
+    if (vx, vy) == (0, 0) {
+        canvas.draw(&img, 0, 0, false);
+    } else {
+        let (x, y) = ((-vx).max(0), (-vy).max(0));
+        let part = (
+            vx.max(0) as u32,
+            vy.max(0) as u32,
+            canvas.width.saturating_sub(x as u32),
+            canvas.height.saturating_sub(y as u32),
+        );
+        canvas.draw_part(&img, part, x, y, false, 255);
+    }
+    Ok(())
+}
+
+/// How the model drawn under `key` fades or whitens, if it does; a model
+/// that is gone (opacity 0) is not drawn.
+#[cfg(feature = "emote")]
+fn emote_fx(scene: &Scene, key: i32) -> Option<(u8, u8)> {
+    crate::games::kimaten1::effects::emote_fx(scene, key)
+}
+
+/// How far the model drawn under `key` is moved sideways, in pixels.
+#[cfg(feature = "emote")]
+fn emote_shift(scene: &Scene, key: i32) -> i32 {
+    crate::games::kimaten1::effects::emote_shift(scene, key)
+}
+
+/// Draws a model picture at `opacity` with the model's colour byte (`None`:
+/// as it is). The engine multiplies each colour channel by twice the byte
+/// over 255, so 0x80 leaves the model as it is and 0xff doubles it, up to
+/// white; the opacity is not touched by it.
+#[cfg(feature = "emote")]
+fn draw_faded(canvas: &mut Canvas, img: &Arc<Image>, x: f32, y: f32, fx: Option<(u8, u8)>) {
+    let (x, y) = (x.round() as i32, y.round() as i32);
+    let Some((alpha, byte)) = fx else {
+        canvas.draw(img, x, y, false);
+        return;
+    };
+    if alpha == 0 {
+        return;
+    }
+    let img = if byte == 0x80 {
+        img.clone()
+    } else {
+        let mut t = (**img).clone();
+        for px in t.rgba.chunks_exact_mut(4) {
+            for c in &mut px[..3] {
+                *c = model_colour(*c, byte);
+            }
+        }
+        Arc::new(t)
+    };
+    canvas.draw_part(&img, (0, 0, img.width, img.height), x, y, false, alpha);
+}
+
+/// One colour channel of a model picture under the model's colour byte.
+#[cfg(feature = "emote")]
+fn model_colour(c: u8, byte: u8) -> u8 {
+    ((c as u32 * byte as u32 * 2 + 127) / 255).min(255) as u8
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two faint layers of one colour stay that colour (the sum of the
+    /// weighted colours is not allowed to wrap round).
+    #[test]
+    fn overlay_of_faint_pixels_keeps_the_colour() {
+        let mut canvas = Canvas::from_rgba(1, 1, vec![42, 255, 137, 1]);
+        let top = Image {
+            width: 1,
+            height: 1,
+            rgba: vec![42, 255, 137, 1],
+        };
+        overlay_rgba(&mut canvas, &top);
+        assert_eq!(&canvas.rgba[..3], &[42, 255, 137]);
+    }
 
     fn solid(w: u32, h: u32, px: [u8; 4]) -> Image {
         Image {

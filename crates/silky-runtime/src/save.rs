@@ -53,6 +53,9 @@ pub struct SaveFile {
     pub saved_at: u64,
     /// The message shown when saving, for a save list.
     pub text: Option<String>,
+    /// 同級生 Remake: the comment the player typed for a manual save.
+    #[serde(default)]
+    pub comment: String,
     pub state: SaveState,
 }
 
@@ -60,11 +63,22 @@ pub struct SaveFile {
 #[derive(Debug, Clone)]
 pub struct Saves {
     dir: PathBuf,
+    /// Auto saves kept before the oldest is replaced.
+    auto_slots: u32,
 }
 
 impl Saves {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            auto_slots: AUTO_SLOTS,
+        }
+    }
+
+    /// Keeps `n` auto saves instead of the usual [`AUTO_SLOTS`].
+    pub fn with_auto_slots(mut self, n: u32) -> Self {
+        self.auto_slots = n.max(1);
+        self
     }
 
     /// The save folder.
@@ -82,12 +96,24 @@ impl Saves {
 
     /// Writes a save, with a thumbnail if one is given.
     pub fn write(&self, slot: &str, state: SaveState, thumb: Option<&Image>) -> Result<()> {
+        self.write_with_comment(slot, state, thumb, String::new())
+    }
+
+    /// As [`Saves::write`], keeping a comment with the save.
+    pub fn write_with_comment(
+        &self,
+        slot: &str,
+        state: SaveState,
+        thumb: Option<&Image>,
+        comment: String,
+    ) -> Result<()> {
         let file = SaveFile {
             version: VERSION,
             saved_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
             text: state.scene.text.clone(),
+            comment,
             state,
         };
         std::fs::create_dir_all(&self.dir).map_err(io_error(&self.dir))?;
@@ -183,7 +209,7 @@ impl Saves {
     /// The auto save slot to write next: a free one, else the oldest.
     pub fn next_auto_slot(&self) -> String {
         let used = self.list_kind(Kind::Auto);
-        (1..=AUTO_SLOTS)
+        (1..=self.auto_slots)
             .map(|n| format!("auto{n:02}"))
             .find(|s| !used.contains(s))
             .or_else(|| used.last().cloned())
@@ -193,7 +219,12 @@ impl Saves {
 
 /// Shrinks a frame to a thumbnail by averaging blocks of pixels.
 pub fn thumbnail(rgba: &[u8], width: u32, height: u32) -> Image {
-    let (tw, th) = THUMB_SIZE;
+    thumbnail_sized(rgba, width, height, THUMB_SIZE)
+}
+
+/// Shrinks a frame to a thumbnail of the given size.
+pub fn thumbnail_sized(rgba: &[u8], width: u32, height: u32, size: (u32, u32)) -> Image {
+    let (tw, th) = size;
     let mut out = vec![0u8; (tw * th * 4) as usize];
     for ty in 0..th {
         let (y0, y1) = (
@@ -265,4 +296,42 @@ fn decode_png(data: &[u8]) -> Option<Image> {
 
 fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
     move |e| Error::Invalid(format!("{}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("silky-save-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn auto_slots_fill_then_replace_the_oldest() {
+        let dir = folder("auto");
+        let saves = Saves::new(&dir).with_auto_slots(3);
+        assert_eq!(saves.next_auto_slot(), "auto01");
+        for (i, n) in ["auto01", "auto02", "auto03"].iter().enumerate() {
+            let path = dir.join(format!("{n}.json"));
+            std::fs::write(&path, b"{}").unwrap();
+            let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i as u64);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        }
+        // All three are used: the oldest goes.
+        assert_eq!(saves.next_auto_slot(), "auto01");
+        // A longer history has room left.
+        assert_eq!(
+            Saves::new(&dir).with_auto_slots(5).next_auto_slot(),
+            "auto04"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

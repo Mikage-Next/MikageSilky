@@ -31,6 +31,7 @@ use eluna::{
 use silky_format::akb::Image;
 
 pub use raster::Placement;
+pub(crate) use raster::HALF_PICTURE;
 use raster::{Target, Texture};
 
 /// Keys of the games' E-mote files, tried before a key search.
@@ -71,7 +72,7 @@ pub fn find_key(sample: &[u8], cache: Option<&Path>) -> Option<u32> {
 
 /// The main one-shots of きまぐれテンプテーション2's `hg` models (`…１ショット`)
 /// say a `lastTime` of 3 ticks while their frames run to 50 or 55; the
-/// game waits for them to end (0x48bda0), so they end at their last frame.
+/// game waits for them to end, so they end at their last frame.
 fn one_shots_to_last_frame(mut timelines: Vec<EmoteTimeline>) -> Vec<EmoteTimeline> {
     for t in &mut timelines {
         if t.is_difference || t.loop_begin_ticks >= 0.0 {
@@ -117,6 +118,9 @@ pub struct ModelFrame {
     pub(crate) textures: std::sync::Arc<HashMap<u32, Texture>>,
     pub scale: f32,
     pub origin: (f32, f32),
+    /// Top left corner of the game's picture of the model, from the
+    /// origin in game pixels (see [`Placement::picture`]).
+    pub picture: (f32, f32),
     /// Model-space bounds of the draws (x0, y0, x1, y1).
     pub bounds: [f32; 4],
 }
@@ -134,6 +138,7 @@ impl ModelFrame {
             scale: s,
             dx: -left,
             dy: -top,
+            picture: self.picture,
         };
         let mut target = Target::new(width, height);
         target.draw_all(&self.draws, &self.textures, at);
@@ -297,8 +302,7 @@ impl Model {
         }
     }
 
-    /// Main timeline `index` after `previous`, cut at once (0x452ac0 with
-    /// its last value set).
+    /// Main timeline `index` after `previous`, cut at once.
     fn cut_main(&mut self, index: usize, previous: Option<usize>) {
         if let Some(old) = previous.and_then(|i| self.main.get(i)).cloned() {
             self.player.stop_timeline(&old);
@@ -340,7 +344,7 @@ impl Model {
 
     /// The model as it stands, placed at `origin` with `scale` game
     /// pixels per model unit.
-    pub fn frame(&self, scale: f32, origin: (f32, f32)) -> Option<ModelFrame> {
+    pub fn frame(&self, scale: f32, origin: (f32, f32), picture: (f32, f32)) -> Option<ModelFrame> {
         let draws = draws::plan(self.player.scene(), |i| self.textures.contains_key(&i));
         let bounds = draws_bounds(&draws)?;
         Some(ModelFrame {
@@ -349,6 +353,7 @@ impl Model {
             textures: self.textures.clone(),
             scale,
             origin,
+            picture,
             bounds,
         })
     }
@@ -356,7 +361,12 @@ impl Model {
     /// Draws the model into a new image: model point (x, y) lands on
     /// (x * scale - left, y * scale - top) of the image, where (left, top)
     /// is returned with it.
-    pub fn render(&self, scale: f32, gpu: Option<&mut Gpu>) -> Option<(Image, f32, f32)> {
+    pub fn render(
+        &self,
+        scale: f32,
+        picture: (f32, f32),
+        gpu: Option<&mut Gpu>,
+    ) -> Option<(Image, f32, f32)> {
         let scene = self.player.scene();
         let draws = draws::plan(scene, |i| self.textures.contains_key(&i));
         let [x0, y0, x1, y1] = draws_bounds(&draws)?;
@@ -367,6 +377,7 @@ impl Model {
             scale,
             dx: -left,
             dy: -top,
+            picture,
         };
         #[cfg(feature = "gpu")]
         if let Some(gpu) = gpu {
@@ -426,6 +437,26 @@ impl Character {
         })
     }
 
+    /// A CG model: one file, no second one.
+    pub fn open_one(file: &[u8], key: u32, level: u32) -> Result<Self, String> {
+        Ok(Self {
+            models: vec![Model::open(file, key, level)?],
+            active: 0,
+            pose: None,
+            face: None,
+            extra: None,
+            sub: None,
+        })
+    }
+
+    /// きまぐれテンプテーション `Game.48(n, 1)`: face `n` of a CG model is
+    /// difference timeline `n`; the one before stops.
+    pub fn set_cg_face(&mut self, n: usize) {
+        let previous = self.face;
+        self.models[0].play_diff(n, previous);
+        self.face = Some(n);
+    }
+
     /// `Game.10(extra, face, 7)`: faces 0 to 7 are on the first model,
     /// 8 to 13 on the second (which lists face 0, then 8 to 13). The extra
     /// timeline is counted from the one after the faces in each model's
@@ -471,7 +502,7 @@ impl Character {
 
     // H mode (command 49). Both files of an `hg` model hold the same
     // timelines; the game shows one of them (file 1 in dream mode) and
-    // plays most timelines on both (0x457d70, 0x45a760).
+    // plays most timelines on both.
 
     /// Main timeline `index` on both models; `cut` stops the one before
     /// instead of fading it out.
@@ -488,7 +519,22 @@ impl Character {
         self.show(file);
     }
 
-    /// Stops the main timeline (0x457fe0).
+    /// What the engine plays when it loads an H scene model: difference
+    /// timelines 28, 0 and 13 (`f00`), 18 too in the second outfit, then
+    /// main timeline 0. These reset the parts the model shows to its plain
+    /// waiting picture.
+    pub fn scene_start(&mut self, outfit: bool) {
+        for index in [28, 0, 13] {
+            self.h_diff(index, 0);
+        }
+        if outfit {
+            self.h_diff(18, 0);
+        }
+        self.h_main(0, 0, false);
+        self.h_pass();
+    }
+
+    /// Stops the main timeline.
     pub fn h_stop_main(&mut self) {
         if let Some(p) = self.pose.take() {
             for m in &mut self.models {
@@ -505,7 +551,7 @@ impl Character {
         self.show(file);
     }
 
-    /// Stops difference timeline `index` on both models (0x457ec0).
+    /// Stops difference timeline `index` on both models.
     pub fn h_stop_diff(&mut self, index: usize) {
         for m in &mut self.models {
             if let Some(name) = m.diff.get(index).cloned() {
@@ -514,7 +560,22 @@ impl Character {
         }
     }
 
-    /// Face 0 to 13 (0x458630): 0 to 6 on the first file, 7 to 13 on the
+    /// Applies the timelines just set at once on both files (the
+    /// driver's `Pass`).
+    pub fn h_pass(&mut self) {
+        for m in &mut self.models {
+            let _ = m.player.pass();
+        }
+    }
+
+    /// Snaps what runs on every model to its end (the driver's `Skip`).
+    pub fn skip_all(&mut self) {
+        for m in &mut self.models {
+            m.player.skip();
+        }
+    }
+
+    /// Face 0 to 13: 0 to 6 on the first file, 7 to 13 on the
     /// second, each the difference timelines `f00` (13) down to `f06` (7).
     pub fn h_face(&mut self, face: usize) {
         let file = usize::from(face >= 7);
@@ -525,7 +586,7 @@ impl Character {
         self.show(file);
     }
 
-    /// Whether the shown model plays a main timeline (0x48bda0).
+    /// Whether the shown model plays a main timeline.
     pub fn main_playing(&self) -> bool {
         self.models
             .get(self.active)
@@ -556,12 +617,17 @@ impl Character {
         self.models.iter().map(|m| m.id)
     }
 
-    pub fn render(&self, scale: f32, gpu: Option<&mut Gpu>) -> Option<(Image, f32, f32)> {
-        self.models.get(self.active)?.render(scale, gpu)
+    pub fn render(
+        &self,
+        scale: f32,
+        picture: (f32, f32),
+        gpu: Option<&mut Gpu>,
+    ) -> Option<(Image, f32, f32)> {
+        self.models.get(self.active)?.render(scale, picture, gpu)
     }
 
-    pub fn frame(&self, scale: f32, origin: (f32, f32)) -> Option<ModelFrame> {
-        self.models.get(self.active)?.frame(scale, origin)
+    pub fn frame(&self, scale: f32, origin: (f32, f32), picture: (f32, f32)) -> Option<ModelFrame> {
+        self.models.get(self.active)?.frame(scale, origin, picture)
     }
 }
 
@@ -731,6 +797,8 @@ pub struct Stage {
     /// Milliseconds of animation not yet run.
     pending: f32,
     talk: f32,
+    /// A main timeline waiting for the one playing to end.
+    queued: Option<usize>,
 }
 
 impl Stage {
@@ -740,20 +808,29 @@ impl Stage {
         read: impl Fn(&str) -> Option<Vec<u8>>,
     ) -> Result<Self, String> {
         let a = read(&emote.files[0]).ok_or_else(|| format!("{} not found", emote.files[0]))?;
-        let b = read(&emote.files[1]).ok_or_else(|| format!("{} not found", emote.files[1]))?;
         let key = find_key(&a, None).ok_or("no E-mote key opens the file")?;
-        let character = Character::open([&a, &b], key, 1)?;
+        let character = if emote.cg {
+            Character::open_one(&a, key, 1)?
+        } else {
+            let b = read(&emote.files[1]).ok_or_else(|| format!("{} not found", emote.files[1]))?;
+            Character::open([&a, &b], key, 1)?
+        };
         let mut stage = Self {
             character,
             applied: crate::scene::Emote {
                 files: emote.files.clone(),
+                cg: emote.cg,
                 ..Default::default()
             },
             image: None,
             frame: None,
             pending: 0.0,
             talk: 0.0,
+            queued: None,
         };
+        if emote.place.is_some_and(|p| p.scene) {
+            stage.character.scene_start(emote.outfit);
+        }
         stage.apply(emote);
         // Settle the first pose before it is shown.
         let _ = stage.character.progress(500.0);
@@ -772,8 +849,12 @@ impl Stage {
     pub fn apply(&mut self, emote: &crate::scene::Emote) {
         if emote.face != self.applied.face {
             if let Some((face, extra)) = emote.face {
-                self.character
-                    .set_face(face.clamp(0, 13) as usize, extra.max(0) as usize);
+                if emote.cg {
+                    self.character.set_cg_face(face.max(0) as usize);
+                } else {
+                    self.character
+                        .set_face(face.clamp(0, 13) as usize, extra.max(0) as usize);
+                }
             }
         }
         if emote.sub != self.applied.sub {
@@ -781,10 +862,20 @@ impl Stage {
                 self.character.set_sub(n.max(0) as usize);
             }
         }
-        if emote.pose != self.applied.pose {
+        if emote.pose != self.applied.pose || emote.pose_seq != self.applied.pose_seq {
             if let Some(n) = emote.pose {
+                if emote.cut {
+                    self.character.h_stop_main();
+                }
                 self.character.set_pose(n.max(0) as usize);
             }
+        }
+        if emote.skip_seq != self.applied.skip_seq {
+            self.character.skip_all();
+        }
+        if emote.next_pose != self.applied.next_pose {
+            self.queued = emote.next_pose.map(|n| n.max(0) as usize);
+            self.play_queued();
         }
         if *emote != self.applied {
             self.forget();
@@ -808,8 +899,19 @@ impl Stage {
         if self.character.progress(step).is_err() {
             return false;
         }
+        self.play_queued();
         self.forget();
         true
+    }
+
+    /// Starts the queued main timeline when none plays.
+    fn play_queued(&mut self) {
+        if self.character.main_playing() {
+            return;
+        }
+        if let Some(n) = self.queued.take() {
+            self.character.set_pose(n);
+        }
     }
 
     /// The models, for H mode; the picture is drawn again.
@@ -833,7 +935,9 @@ impl Stage {
         if self.frame.is_none() {
             let place = self.applied.place.unwrap_or(crate::scene::Place::COMPANION);
             let (x, y) = place.origin();
-            let f = self.character.frame(place.scale as f32 / 100.0, (x, y))?;
+            let f = self
+                .character
+                .frame(place.scale as f32 / 100.0, (x, y), place.picture())?;
             self.frame = Some(std::sync::Arc::new(f));
         }
         self.frame.clone()
@@ -844,7 +948,9 @@ impl Stage {
         if self.image.is_none() {
             let place = self.applied.place.unwrap_or(crate::scene::Place::COMPANION);
             let (x, y) = place.origin();
-            let (img, left, top) = self.character.render(place.scale as f32 / 100.0, gpu)?;
+            let (img, left, top) =
+                self.character
+                    .render(place.scale as f32 / 100.0, place.picture(), gpu)?;
             self.image = Some((std::sync::Arc::new(img), x + left, y + top));
         }
         self.image.clone()

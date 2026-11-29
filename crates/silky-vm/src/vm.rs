@@ -3,12 +3,38 @@ use std::sync::Arc;
 
 use silky_format::mes::{self, Operand, Profile, Script};
 
+use crate::trace::{call_name, Arg, Call, Recorder};
 use crate::value::Value;
 
 /// Variable index of the current message number (set by `message`).
 pub const VAR_MESSAGE: usize = 52;
 /// Variable index of the current selection message number (`smessage`).
 pub const VAR_SELECT_MESSAGE: usize = 54;
+
+/// Marks a ruby in message text: `RUBY_START` ruby `RUBY_END`, placed where
+/// the text it belongs to starts. The ruby keeps the spaces the script
+/// gives it to centre it.
+pub const RUBY_START: char = '\u{1}';
+pub const RUBY_END: char = '\u{2}';
+
+/// Message text without its rubies, and each ruby with the number of
+/// characters of plain text before it.
+pub fn split_ruby(text: &str) -> (String, Vec<(usize, String)>) {
+    let mut plain = String::new();
+    let mut rubies = Vec::new();
+    let mut count = 0;
+    let mut rest = text;
+    while let Some(i) = rest.find(RUBY_START) {
+        plain.push_str(&rest[..i]);
+        count += rest[..i].chars().count();
+        let after = &rest[i + RUBY_START.len_utf8()..];
+        let end = after.find(RUBY_END).unwrap_or(after.len());
+        rubies.push((count, after[..end].to_string()));
+        rest = after.get(end + RUBY_END.len_utf8()..).unwrap_or("");
+    }
+    plain.push_str(rest);
+    (plain, rubies)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -147,6 +173,13 @@ pub struct Snapshot {
     source: SourcePos,
 }
 
+impl Snapshot {
+    /// A G variable as it was, for a save list.
+    pub fn var_g(&self, index: usize) -> Value {
+        self.g.get(index).cloned().unwrap_or_default()
+    }
+}
+
 pub struct Vm {
     profile: Profile,
     current: Option<Arc<Loaded>>,
@@ -154,6 +187,10 @@ pub struct Vm {
     stack: Vec<Value>,
     /// Stack depth at the last statement boundary (debug opcode).
     statement_base: usize,
+    /// Where the message text pushed since the last engine call starts on
+    /// the stack. Scripts built with debug lines put the text on the line
+    /// before the call that shows it; the text stays part of that call.
+    text_base: Option<usize>,
     pub bytes: Vec<u8>,
     pub words: Vec<u16>,
     /// Raw area, read as 8, 16 or 32 bit elements.
@@ -172,9 +209,17 @@ pub struct Vm {
     pub steps: u64,
     /// Set by `text 0`: the next string continues the one on the stack.
     line_break: bool,
+    /// Set by `text 1`: the strings up to the next `ret` are the ruby of
+    /// the text that follows. Holds the ruby so far.
+    ruby: Option<String>,
+    /// Set when a ruby ends: the next string continues the one on the
+    /// stack, on the same line.
+    join: bool,
     /// Strings the option bodies left (Japanese builds put each label
     /// there, as `option @x; push.cs "label"; ret`), in option order.
     pub option_labels: Vec<String>,
+    /// Calls recorded for a trace, while one is on.
+    trace: Option<Recorder>,
 }
 
 impl Vm {
@@ -185,6 +230,7 @@ impl Vm {
             pc: 0,
             stack: Vec::new(),
             statement_base: 0,
+            text_base: None,
             bytes: Vec::new(),
             words: Vec::new(),
             raw: Vec::new(),
@@ -198,8 +244,65 @@ impl Vm {
             source: SourcePos::default(),
             steps: 0,
             line_break: false,
+            ruby: None,
+            join: false,
             option_labels: Vec::new(),
+            trace: None,
         }
+    }
+
+    // ---- trace ----------------------------------------------------------
+
+    /// Starts recording calls (see [`crate::trace`]), dropping any recorded
+    /// so far.
+    pub fn trace_start(&mut self) {
+        self.trace = Some(Recorder::default());
+    }
+
+    /// Whether calls are being recorded.
+    pub fn tracing(&self) -> bool {
+        self.trace.is_some()
+    }
+
+    /// Takes the calls recorded so far; recording goes on.
+    pub fn trace_take(&mut self) -> Vec<Call> {
+        self.trace
+            .as_mut()
+            .map(|t| std::mem::take(&mut t.calls))
+            .unwrap_or_default()
+    }
+
+    /// Takes over the trace of `old`, for a host that replaces its
+    /// interpreter (a restart) and keeps recording.
+    pub fn trace_continue(&mut self, old: &mut Vm) {
+        self.trace = old.trace.take();
+    }
+
+    /// Frame count written with the calls from now on.
+    pub fn set_trace_tick(&mut self, tick: u64) {
+        if let Some(t) = &mut self.trace {
+            t.tick = Some(tick);
+        }
+    }
+
+    /// Records a call while a trace is on; returns its index.
+    fn record(
+        &mut self,
+        script: Option<&str>,
+        pc: u32,
+        call: String,
+        args: Vec<Arg>,
+    ) -> Option<usize> {
+        let t = self.trace.as_mut()?;
+        t.calls.push(Call {
+            tick: t.tick,
+            script: script.map(str::to_string),
+            pc: script.map(|_| pc),
+            call,
+            args,
+            result: None,
+        });
+        Some(t.calls.len() - 1)
     }
 
     // ---- scripts and control flow -------------------------------------
@@ -230,9 +333,12 @@ impl Vm {
     pub fn restart_at(&mut self, name: &str, script: Script) {
         self.stack.clear();
         self.statement_base = 0;
+        self.text_base = None;
         self.locals.clear();
         self.contexts.clear();
         self.line_break = false;
+        self.ruby = None;
+        self.join = false;
         self.option_labels.clear();
         self.jump_script(name, script);
     }
@@ -333,6 +439,7 @@ impl Vm {
         self.pc = snap.pc;
         self.stack = snap.stack;
         self.statement_base = snap.statement_base;
+        self.text_base = None;
         self.bytes = snap.bytes;
         self.words = snap.words;
         self.raw = snap.raw;
@@ -378,6 +485,15 @@ impl Vm {
             return Err(Error::NoOption(index));
         };
         let cur = self.current.clone().ok_or(Error::NoScript)?;
+        if self.trace.is_some() {
+            let pc = self.pc;
+            self.record(
+                Some(&cur.name),
+                pc,
+                "choose".into(),
+                vec![Arg::Int(index as i32)],
+            );
+        }
         self.contexts.push(Context {
             script: cur,
             pc: self.pc,
@@ -491,11 +607,28 @@ impl Vm {
 
     fn step(&mut self, host: &mut dyn Host) -> Result<Option<Stop>> {
         let cur = self.current.clone().ok_or(Error::NoScript)?;
+        let at = self.pc;
         let (ins, next) = mes::decode_at(&cur.script.code, self.pc, self.profile)?;
         let op = ins.opcode;
         self.steps += 1;
         self.pc = next;
         match op {
+            // Inside a ruby, `ret` ends it: the ruby goes into the text at
+            // this point, between RUBY_START and RUBY_END.
+            0x00 if self.ruby.is_some() => {
+                let ruby = self.ruby.take().unwrap_or_default();
+                let mark = format!("{RUBY_START}{ruby}{RUBY_END}");
+                match self.stack.last_mut() {
+                    Some(Value::Str(top)) => top.push_str(&mark),
+                    _ => {
+                        if self.text_base.is_none() {
+                            self.text_base = Some(self.stack.len());
+                        }
+                        self.stack.push(Value::Str(mark));
+                    }
+                }
+                self.join = true;
+            }
             0x00 => return Ok(self.restore(false)),
             0x01 => return Ok(self.restore(true)),
             0x02..=0x09 => {
@@ -508,15 +641,27 @@ impl Vm {
                     unreachable!()
                 };
                 let text = cur.script.decode(b);
-                // After `text 0`, the line goes on the string before it.
-                match (self.line_break, self.stack.last_mut()) {
-                    (true, Some(Value::Str(top))) => {
+                if let Some(ruby) = &mut self.ruby {
+                    ruby.push_str(&text);
+                    return Ok(None);
+                }
+                // After `text 0`, the line goes on the string before it;
+                // after a ruby, the text it belongs to follows.
+                match (self.line_break, self.join, self.stack.last_mut()) {
+                    (true, _, Some(Value::Str(top))) => {
                         top.push('\n');
                         top.push_str(&text);
                     }
-                    _ => self.stack.push(Value::Str(text)),
+                    (_, true, Some(Value::Str(top))) => top.push_str(&text),
+                    _ => {
+                        if op == 0x0a && self.text_base.is_none() {
+                            self.text_base = Some(self.stack.len());
+                        }
+                        self.stack.push(Value::Str(text));
+                    }
                 }
                 self.line_break = false;
+                self.join = false;
             }
             0x0c..=0x13 => {
                 let i = self.pop_index()?;
@@ -564,7 +709,33 @@ impl Vm {
             }
             0x18 => {
                 let class = self.pop_int()?;
-                if host.native(self, class)? == Flow::Yield {
+                let traced = if self.trace.is_some() {
+                    let base = self.statement_base.min(self.stack.len());
+                    let mut args: Vec<Arg> = self.stack[base..].iter().map(Arg::from).collect();
+                    let sub = match args.last() {
+                        Some(Arg::Int(sub)) => Some(*sub),
+                        _ => None,
+                    };
+                    if sub.is_some() {
+                        args.pop();
+                    }
+                    self.record(Some(&cur.name), at, call_name(class, sub), args)
+                        .map(|i| (i, base))
+                } else {
+                    None
+                };
+                self.text_base = None;
+                let flow = host.native(self, class)?;
+                // A value left where the statement was is the call's result.
+                if let Some((i, base)) = traced {
+                    if self.stack.len() == base + 1 {
+                        let result = Arg::from(&self.stack[base]);
+                        if let Some(t) = &mut self.trace {
+                            t.calls[i].result = Some(result);
+                        }
+                    }
+                }
+                if flow == Flow::Yield {
                     return Ok(Some(Stop::Yield));
                 }
             }
@@ -572,6 +743,8 @@ impl Vm {
                 let Operand::Message(n) = ins.operand else {
                     unreachable!()
                 };
+                let name = if op == 0x19 { "message" } else { "smessage" };
+                self.record(Some(&cur.name), at, name.into(), vec![Arg::Int(n as i32)]);
                 let flow = if op == 0x19 {
                     self.set_g(VAR_MESSAGE, n as i32);
                     host.message(self, n)?
@@ -588,13 +761,27 @@ impl Vm {
                 self.options.push((next, v));
                 self.pc = target(&ins);
                 if !self.option_follows(&cur) {
+                    if self.trace.is_some() {
+                        let values = self.options.iter().map(|o| Arg::from(&o.1)).collect();
+                        self.record(Some(&cur.name), at, "options".into(), values);
+                    }
                     return Ok(Some(Stop::Options));
                 }
             }
             // Message text control. Sub 0 breaks the line: the engine adds
             // a newline to the message being built from the strings.
+            // Sub 1 starts a ruby (see `ruby`).
             0x1c => match ins.operand {
                 Operand::U8(0) => self.line_break = true,
+                Operand::U8(1) => {
+                    if self.line_break {
+                        if let Some(Value::Str(top)) = self.stack.last_mut() {
+                            top.push('\n');
+                        }
+                        self.line_break = false;
+                    }
+                    self.ruby = Some(String::new());
+                }
                 _ => return Err(Error::Unsupported(op)),
             },
             0x32 => {
@@ -625,16 +812,28 @@ impl Vm {
                     module.as_str().unwrap_or_default().to_string(),
                     line,
                 ));
-                self.statement_base = self.stack.len();
+                self.statement_base = self.statement_start();
             }
             0xff => {
                 self.source.line = self.pop_int()?;
                 self.source.call = None;
-                self.statement_base = self.stack.len();
+                self.statement_base = self.statement_start();
             }
             _ => return Err(Error::Unsupported(op)),
         }
         Ok(None)
+    }
+
+    /// Where a statement starts at a debug opcode: here, or at message text
+    /// still waiting for its engine call.
+    fn statement_start(&mut self) -> usize {
+        match self.text_base {
+            Some(b) if b < self.stack.len() => b,
+            _ => {
+                self.text_base = None;
+                self.stack.len()
+            }
+        }
     }
 
     /// `ret` / `fret`: back to the last saved context.
@@ -651,14 +850,19 @@ impl Vm {
                 self.option_labels.push(label.clone());
             }
         }
+        let top = self.stack.pop();
         self.stack.clear();
         self.statement_base = 0;
+        self.text_base = None;
         self.options.clear();
         match self.contexts.pop() {
             Some(ctx) => {
                 if ctx.kind == ContextKind::Function && !function {
-                    // A plain `ret` inside a function body still leaves it.
+                    // A plain `ret` inside a function body still leaves it,
+                    // with the value on top as the function's result
+                    // (`push 4; ret` in 同級生 Remake's library).
                     self.locals.pop();
+                    self.stack.extend(top);
                 }
                 self.current = Some(ctx.script);
                 self.pc = ctx.pc;
@@ -818,6 +1022,16 @@ fn binary(op: u8, a: Value, b: Value) -> Result<Value> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn ruby_marks_split_off_with_their_place() {
+        let text = format!("ab{RUBY_START}xy{RUBY_END}cd");
+        assert_eq!(
+            split_ruby(&text),
+            ("abcd".to_string(), vec![(2, "xy".to_string())])
+        );
+        assert_eq!(split_ruby("plain"), ("plain".to_string(), vec![]));
+    }
+
     /// Small assembler for tests.
     #[derive(Default)]
     struct Asm(Vec<u8>);
@@ -953,6 +1167,82 @@ mod tests {
         code[o2u + 1..o2u + 5].copy_from_slice(&end.to_be_bytes());
 
         (code, end)
+    }
+
+    #[test]
+    fn trace_records_calls_messages_and_options() {
+        use crate::trace::{Arg, Call};
+        // Game.24("x") returns 7; line 1; Sprite.1(3, "BG")
+        let s = Asm::default()
+            .push_s("x")
+            .push(24)
+            .push(29)
+            .op(0x18)
+            .push(1)
+            .op(0xff)
+            .push(3)
+            .push_s("BG")
+            .push(1)
+            .push(19)
+            .op(0x18)
+            .op(0x00)
+            .script();
+        struct H;
+        impl Host for H {
+            fn native(&mut self, vm: &mut Vm, class: i32) -> Result<Flow> {
+                vm.pop_statement();
+                if class == 29 {
+                    vm.push(7);
+                }
+                Ok(Flow::Continue)
+            }
+        }
+        let mut vm = Vm::new(Profile::default());
+        vm.jump_script("T.MES", s);
+        vm.trace_start();
+        vm.set_trace_tick(4);
+        assert_eq!(vm.run(&mut H, 100).unwrap(), Stop::Ended);
+        let calls = vm.trace_take();
+        assert_eq!(
+            calls[0],
+            Call {
+                tick: Some(4),
+                script: Some("T.MES".into()),
+                pc: Some(13),
+                call: "Game.24".into(),
+                args: vec![Arg::Str("x".into())],
+                result: Some(Arg::Int(7)),
+            }
+        );
+        assert_eq!(calls[1].call, "Sprite.1");
+        assert_eq!(calls[1].args, [Arg::Int(3), Arg::Str("BG".into())]);
+        assert_eq!(calls[1].result, None);
+        assert_eq!(calls.len(), 2);
+
+        // message 5, the options, the host's choice, then Shake.
+        let (code, _) = option_code();
+        let mut vm = Vm::new(Profile::default());
+        vm.jump_script("O.MES", Asm(code).script());
+        vm.trace_start();
+        let mut log = Log::default();
+        assert_eq!(vm.run(&mut log, 100).unwrap(), Stop::Yield);
+        assert_eq!(vm.run(&mut log, 100).unwrap(), Stop::Options);
+        vm.choose(1).unwrap();
+        vm.run(&mut log, 100).unwrap();
+        let names: Vec<_> = vm
+            .trace_take()
+            .into_iter()
+            .map(|c| (c.call, c.args))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("message".to_string(), vec![Arg::Int(5)]),
+                ("options".to_string(), vec![Arg::Int(0), Arg::Int(1)]),
+                ("choose".to_string(), vec![Arg::Int(1)]),
+                ("Shake".to_string(), vec![]),
+            ]
+        );
     }
 
     #[test]

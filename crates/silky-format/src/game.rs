@@ -5,8 +5,13 @@
 //! `<ScriptArchive><File>Script.arc;Script1.arc</File></ScriptArchive>`.
 //! Later archives are newer and win when both hold the same name. Without
 //! either file, the usual names (`script.arc`, then `script1.arc`) are used.
-//! `update.arc`, which the engine also opens, is read as the newest data
-//! archive (it holds E-mote motions added by patches).
+//! The "eomaia" engine has neither file. It lists the archives in
+//! `updateInfo.json` (else `systeminfo.json`) under `GameFile`, per kind
+//! (`script`, `image`, `data`, `music`, `effect`, `voice`, `media`), newest
+//! first.
+//! `update.arc`, which the engine also opens, is read as the newest
+//! archive of every kind: it holds E-mote motions added by patches, and in
+//! 同級生 Remake newer scripts, text tables and pictures.
 //!
 //! Fan translations may ship loose files in a folder next to the archives,
 //! e.g. `kimaten2_chs/` with GBK scripts and redrawn images. Such a folder is
@@ -18,6 +23,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::arc::{Archive, Entry};
+use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::mes::Script;
 
@@ -98,20 +104,53 @@ impl ArchiveSet {
 /// commands (native class 29), so the runtime needs to know which.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Title {
-    /// ふゆから、くるる。 (2018 international build).
+    /// ふゆから、くるる。
     Fuyukuru,
-    /// きまぐれテンプテーション2 (2024).
+    /// きまぐれテンプテーション.
+    Kimaten1,
+    /// きまぐれテンプテーション2.
     Kimaten2,
+    /// 景の海のアペイリア.
+    Apeiria,
+    /// 景の海のアペイリア ～カサブランカの騎士～, its fan disc. Its program
+    /// is built from the same code as Apeiria's, so it runs on Apeiria's
+    /// module with its own extras tables.
+    Casablanca,
+    /// 同級生 Remake.
+    Doukyuusei,
+    /// なないろリンカネーション.
+    Nanairo,
+    /// 先輩が私の妄想にドージンする.
+    Doujin,
+    /// A game not known yet: it gets the shared engine and the common
+    /// `Game` commands only.
+    Unknown,
 }
 
 impl Title {
-    /// From the program file in the folder; ふゆから、くるる。 otherwise.
-    fn detect(root: &Path) -> Self {
-        if find_file(root, "kimaten2.exe").is_some() {
-            Title::Kimaten2
-        } else {
-            Title::Fuyukuru
+    /// 景の海のアペイリア or its fan disc: the games that share Apeiria's
+    /// `Game` commands and screens.
+    pub fn is_apeiria(self) -> bool {
+        matches!(self, Title::Apeiria | Title::Casablanca)
+    }
+
+    /// From the name of the program file in the folder, with that file.
+    fn detect(root: &Path) -> (Self, Option<PathBuf>) {
+        for (exe, title) in [
+            ("kimaten2.exe", Title::Kimaten2),
+            ("kimaten.exe", Title::Kimaten1),
+            ("apeiria.exe", Title::Apeiria),
+            ("casablanca.exe", Title::Casablanca),
+            ("fuyukuru.exe", Title::Fuyukuru),
+            ("doukyuusei.exe", Title::Doukyuusei),
+            ("nanairo.exe", Title::Nanairo),
+            ("doujin.exe", Title::Doujin),
+        ] {
+            if let Some(path) = find_file(root, exe) {
+                return (title, Some(path));
+            }
         }
+        (Title::Unknown, None)
     }
 }
 
@@ -166,6 +205,9 @@ pub struct Game {
     /// Index of the translation in use.
     active: Option<usize>,
     pub title: Title,
+    /// The engine build of the folder's program.
+    pub engine: Engine,
+    update: bool,
 }
 
 impl Game {
@@ -176,18 +218,27 @@ impl Game {
             .map(fs::read)
             .transpose()?;
         let patch = patch.map(|b| crate::decode_cp932(&b));
+        let json = if patch.is_some() {
+            None
+        } else {
+            find_file(&root, "updateInfo.json")
+                .or_else(|| find_file(&root, "systeminfo.json"))
+                .map(fs::read)
+                .transpose()?
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+        };
         let mut sets = Vec::new();
         for kind in Kind::ALL {
-            let names = match &patch {
-                Some(xml) => archive_names(xml, kind),
-                None => vec![
+            let names = match (&patch, &json) {
+                (Some(xml), _) => archive_names(xml, kind),
+                (None, Some(json)) => json_archive_names(json, kind),
+                (None, None) => vec![
                     format!("{}.arc", kind.name()),
                     format!("{}1.arc", kind.name()),
                 ],
             };
             let mut archives = Vec::new();
-            let update = (kind == Kind::Data).then(|| "update.arc".to_string());
-            for name in names.into_iter().chain(update) {
+            for name in names.into_iter().chain(["update.arc".to_string()]) {
                 if let Some(path) = find_file(&root, &name) {
                     archives.push(Archive::open(path)?);
                 }
@@ -207,9 +258,13 @@ impl Game {
             .filter_map(|p| Translation::open(&p))
             .collect();
         translations.sort_by(|a, b| a.tag.cmp(&b.tag));
-        let title = Title::detect(&root);
+        let (title, exe) = Title::detect(&root);
+        let engine = Engine::of(exe.as_deref());
+        let update = find_file(&root, "update.arc").is_some();
         Ok(Self {
+            update,
             title,
+            engine,
             root,
             sets,
             translations,
@@ -235,6 +290,14 @@ impl Game {
 
     pub fn translation(&self) -> Option<&Translation> {
         self.active.map(|i| &self.translations[i])
+    }
+
+
+    /// Whether `update.arc` is in the folder (and so read as the newest
+    /// archive). 同級生 Remake takes the update archive's variants of its
+    /// pictures from this, not from the file list.
+    pub fn has_update_archive(&self) -> bool {
+        self.update
     }
 
     /// A file, from the translation in use if it has one.
@@ -299,6 +362,33 @@ pub fn archive_names(xml: &str, kind: Kind) -> Vec<String> {
     names
 }
 
+/// Archive file names of one kind from `updateInfo.json` or
+/// `systeminfo.json`, oldest first (the file lists the newest first).
+pub fn json_archive_names(json: &str, kind: Kind) -> Vec<String> {
+    let key = match kind {
+        Kind::Script => "script",
+        Kind::Layer => "image",
+        Kind::Data => "data",
+        Kind::Music => "music",
+        Kind::Effect => "effect",
+        Kind::Voice => "voice",
+        Kind::Movie => "media",
+    };
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(json.trim_start_matches('\u{feff}'))
+    else {
+        return Vec::new();
+    };
+    match &root["GameFile"][key]["Archive"] {
+        serde_json::Value::String(name) => vec![name.clone()],
+        serde_json::Value::Array(list) => list
+            .iter()
+            .rev()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Finds a file in `dir` ignoring ASCII case (the games come from Windows).
 fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
     let exact = dir.join(name);
@@ -331,6 +421,25 @@ mod tests {
         );
         assert_eq!(archive_names(xml, Kind::Layer), ["layer.arc"]);
         assert!(archive_names(xml, Kind::Voice).is_empty());
+    }
+
+    #[test]
+    fn reads_update_info() {
+        let json = r#"{"GameFile": {
+            "script": {"Archive": ["script1.arc", "script.arc"], "Enable": true},
+            "image": {"Archive": ["image1.arc", "image.arc"]},
+            "media": {"Archive": "media.arc"}}}"#;
+        assert_eq!(
+            json_archive_names(json, Kind::Script),
+            ["script.arc", "script1.arc"]
+        );
+        assert_eq!(
+            json_archive_names(json, Kind::Layer),
+            ["image.arc", "image1.arc"]
+        );
+        assert_eq!(json_archive_names(json, Kind::Movie), ["media.arc"]);
+        assert!(json_archive_names(json, Kind::Voice).is_empty());
+        assert!(json_archive_names("not json", Kind::Data).is_empty());
     }
 
     #[test]

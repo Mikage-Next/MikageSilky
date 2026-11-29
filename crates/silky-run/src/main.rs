@@ -55,6 +55,9 @@ enum Command {
         /// return 0.
         #[arg(long = "result", value_parser = parse_result)]
         results: Vec<((i32, i32), Vec<i32>)>,
+        /// Also write the calls to this trace file (see docs/trace.md).
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// Run the game headless with the runtime and save frames as PNG: the
     /// title screen and the chosen message lines.
@@ -88,6 +91,11 @@ enum Command {
         /// comes back to the title (an ending).
         #[arg(long, value_delimiter = ',')]
         path: Vec<usize>,
+        /// Result the title menu returns (default 1, start): 257 on the
+        /// 先輩が私の妄想にドージンする extras page opens the doujinshi, 258 to 260
+        /// the other modes.
+        #[arg(long)]
+        title: Option<i32>,
         /// きまぐれテンプテーション2: buttons to take at the first action
         /// menus, counted from 0, comma separated. Later menus take the
         /// buttons without a pink tick in turn. The first five menus and
@@ -98,11 +106,77 @@ enum Command {
         /// 1280 x 720; pictures are scaled up and text is drawn at this size.
         #[arg(long, default_value_t = 1080)]
         height: u32,
+        /// Milliseconds the pictures over the scene (effects, panels)
+        /// play on before a chosen line is saved, as if the player waited
+        /// there. The run itself goes on as without it.
+        #[arg(long, default_value_t = 0)]
+        settle: u64,
+        /// Also save a frame every this many milliseconds through each
+        /// timed wait (an effect playing) on the way to a chosen line, to
+        /// compare an effect's course with the original's. 0: none.
+        #[arg(long, default_value_t = 0)]
+        wait_frames: u64,
+        /// Preset value of the original's configuration, `PATH=VALUE`, as
+        /// if a script had written it: `--xml /Config/Movie/Play=0` turns
+        /// the movies off. Repeat for more values.
+        #[arg(long = "xml", value_name = "PATH=VALUE", value_parser = parse_xml)]
+        xml: Vec<(String, i32)>,
         /// How frames are drawn: `cpu` directly, `record` as the draw
         /// lists a GPU compositor gets, played back in software (to check
         /// them against `cpu`), `gpu` by that compositor (feature `gpu`).
         #[arg(long, default_value = "cpu")]
         renderer: String,
+        /// Write the engine calls of the run to this trace file (see
+        /// docs/trace.md).
+        #[arg(long)]
+        trace: Option<PathBuf>,
+    },
+    /// Compare two trace files and show where they part. Exits with 1 when
+    /// they differ.
+    Diff {
+        /// The trace taken as right (the original program, or a run known
+        /// to be good).
+        expected: PathBuf,
+        /// The trace checked against it.
+        actual: PathBuf,
+        /// Fields left out, comma separated: tick, script, pc, args,
+        /// result. Against the original program, usually `tick,pc`.
+        #[arg(long, default_value = "")]
+        ignore: String,
+        /// Compare only these calls: classes (Sprite), calls (Game.24) or
+        /// kinds (message), comma separated.
+        #[arg(long, value_delimiter = ',')]
+        only: Vec<String>,
+        /// Leave these calls out (same patterns as --only).
+        #[arg(long, value_delimiter = ',')]
+        skip: Vec<String>,
+        /// Start each trace at its first call that matches, as `message`,
+        /// `message:120` or `Script.0:FK001.MES` (call:first argument).
+        #[arg(long)]
+        from: Option<String>,
+        /// Calls shown before each divergence.
+        #[arg(long, default_value_t = 3)]
+        context: usize,
+        /// Divergences to show before stopping.
+        #[arg(long, default_value_t = 1)]
+        max: usize,
+        /// How many calls of each trace to align at a divergence to find
+        /// where they agree again.
+        #[arg(long, default_value_t = 200)]
+        window: usize,
+        /// Calls shown of each side of a divergence.
+        #[arg(long, default_value_t = 12)]
+        show: usize,
+        /// Keep loops that repeat (waiting for a sound or a fade) as they
+        /// ran, instead of counting each repeated block once.
+        #[arg(long)]
+        no_squash: bool,
+        /// An expected call matches an actual one of the same name when
+        /// its arguments end with the actual's: the original leaves the
+        /// values a handler did not take on the stack, and its later calls
+        /// carry them in front.
+        #[arg(long)]
+        leftovers: bool,
     },
 }
 
@@ -117,6 +191,7 @@ fn main() -> Result<()> {
             text_only,
             push_le,
             results,
+            out,
         } => {
             let mut game = Game::open(&game)
                 .with_context(|| format!("cannot open game folder {}", game.display()))?;
@@ -133,6 +208,7 @@ fn main() -> Result<()> {
                 max_calls,
                 text_only,
                 results: results.into_iter().collect(),
+                out,
             };
             trace(game, profile, &start, options)
         }
@@ -144,33 +220,255 @@ fn main() -> Result<()> {
             font,
             choose,
             path,
+            title: title_choice,
             actions,
             height,
+            settle,
+            wait_frames,
+            xml,
             renderer,
+            trace,
         } => {
             let game = Game::open(&game)
                 .with_context(|| format!("cannot open game folder {}", game.display()))?;
             let language = pick_language(&silky_runtime::assets::languages(&game), lang)?;
             let picks = Picks {
+                title: title_choice,
                 choose,
                 path,
                 actions,
                 renderer,
+                settle,
+                wait_frames,
+                xml,
             };
-            snap(game, &out, &lines, language, &font, &picks, height)
+            let mut vm = Vm::new(Profile::default());
+            if trace.is_some() {
+                vm.trace_start();
+            }
+            let title = game.title;
+            let result = snap(&mut vm, game, &out, &lines, language, &font, &picks, height);
+            // The trace is written even when the run stops on an error: the
+            // calls up to it are what shows the cause.
+            if let Some(path) = trace {
+                write_trace(&mut vm, "silky-run snap", title, &path)?;
+            }
+            result
+        }
+        Command::Diff {
+            expected,
+            actual,
+            ignore,
+            only,
+            skip,
+            from,
+            context,
+            max,
+            window,
+            show,
+            no_squash,
+            leftovers,
+        } => {
+            let read = |p: &PathBuf| {
+                silky_trace::Trace::read(p).with_context(|| format!("reading {}", p.display()))
+            };
+            let (e, a) = (read(&expected)?, read(&actual)?);
+            let projection = silky_trace::Projection {
+                ignore: silky_trace::Fields::parse(&ignore).map_err(anyhow::Error::msg)?,
+                only,
+                skip,
+                from,
+                squash: !no_squash,
+                leftovers,
+            };
+            let walk = silky_trace::Walk {
+                context,
+                max: max.max(1),
+                window,
+                show,
+            };
+            let report = silky_trace::diff(&e.calls, &a.calls, &projection, walk);
+            print!("{report}");
+            if !report.same() {
+                std::process::exit(1);
+            }
+            Ok(())
         }
     }
 }
 
+/// A `--xml PATH=VALUE` of `snap`: a configuration path and its value.
+fn parse_xml(s: &str) -> std::result::Result<(String, i32), String> {
+    let (path, value) = s
+        .rsplit_once('=')
+        .ok_or_else(|| format!("{s}: expected PATH=VALUE"))?;
+    let value = value.parse().map_err(|e| format!("{s}: bad value ({e})"))?;
+    Ok((path.to_string(), value))
+}
+
+/// Writes the calls `vm` recorded to a trace file. The command line goes
+/// into its notes, without the game folder (a path of this computer).
+fn write_trace(
+    vm: &mut Vm,
+    tool: &str,
+    title: silky_format::game::Title,
+    path: &std::path::Path,
+) -> Result<()> {
+    let mut t = silky_trace::Trace::runtime(tool);
+    t.game = Some(format!("{title:?}"));
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    // The first argument after the subcommand that is not an option is
+    // the game folder.
+    let mut skip_next = false;
+    let mut folder_done = false;
+    let mut kept = Vec::new();
+    for a in args {
+        if skip_next {
+            skip_next = false;
+            kept.push(a);
+        } else if a.starts_with("--") {
+            skip_next = !a.contains('=') && !matches!(a.as_str(), "--text-only" | "--push-le");
+            kept.push(a);
+        } else if !folder_done {
+            folder_done = true;
+            kept.push("<game>".into());
+        } else {
+            kept.push(a);
+        }
+    }
+    // Other paths (--out, --trace, fonts) by their file name only; a
+    // `PATH=VALUE` (--xml) is kept whole.
+    let kept: Vec<String> = kept
+        .into_iter()
+        .map(|a| {
+            let path = std::path::Path::new(&a);
+            match (path.is_absolute() && !a.contains('='), path.file_name()) {
+                (true, Some(name)) => name.to_string_lossy().into_owned(),
+                _ => a,
+            }
+        })
+        .collect();
+    t.notes.push(kept.join(" "));
+    t.calls = vm.trace_take();
+    t.write(path)
+        .with_context(|| format!("writing {}", path.display()))?;
+    println!("trace: {} calls in {}", t.calls.len(), path.display());
+    Ok(())
+}
+
+/// `scene` with its effects and panels played on for `ms` milliseconds,
+/// a frame at a time.
+fn settled(scene: &silky_runtime::Scene, ms: u64) -> silky_runtime::Scene {
+    let mut scene = scene.clone();
+    // The doujinshi screen's words: all up when no time is given.
+    if let Some(comic) = &mut scene.comic {
+        if ms == 0 {
+            comic.finish();
+        } else {
+            comic.advance(ms);
+        }
+    }
+    let mut left = ms;
+    while left > 0 {
+        let step = left.min(16);
+        left -= step;
+        scene.effects.advance(step);
+        for paint in scene.effects.take_painted() {
+            scene.panels.paint(paint);
+        }
+        if let Some(holo) = &mut scene.holo {
+            holo.advance(step);
+        }
+        if let Some(m) = &mut scene.mail {
+            if m.advance(step).1 {
+                scene.mail = None;
+            }
+        }
+        scene.panels.advance(step);
+    }
+    scene
+}
+
+/// きまぐれテンプテーション's headless route, from the environment variable
+/// `K1_ROUTE`: entries separated by `;`.
+///
+/// - `sel=LABEL,LABEL`: at a talk list holding one of these labels, take it
+///   (the first of them in list order). Other lists go as before.
+/// - `KIND@SCRIPT=N,N,...`: the results the screens of KIND (`actmenu`,
+///   `area`, `exselect`, `item`, `map`) answer to the commands of SCRIPT
+///   (lower case, e.g. `05_03_1.mes`), one per screen in turn. Once they
+///   are used up the screen's own pick is made.
+#[derive(Default)]
+struct K1Route {
+    labels: Vec<String>,
+    screens: std::collections::HashMap<(String, String), std::collections::VecDeque<i32>>,
+}
+
+impl K1Route {
+    fn from_env() -> Self {
+        let mut route = Self::default();
+        let Ok(text) = std::env::var("K1_ROUTE") else {
+            return route;
+        };
+        for entry in text.split(';').map(str::trim).filter(|e| !e.is_empty()) {
+            let Some((key, values)) = entry.split_once('=') else {
+                continue;
+            };
+            if key == "sel" {
+                route
+                    .labels
+                    .extend(values.split(',').map(|v| v.trim().into()));
+            } else if let Some((kind, script)) = key.split_once('@') {
+                let queue = route
+                    .screens
+                    .entry((kind.into(), script.to_lowercase()))
+                    .or_default();
+                queue.extend(
+                    values
+                        .split(',')
+                        .filter_map(|v| v.trim().parse::<i32>().ok()),
+                );
+            }
+        }
+        route
+    }
+
+    /// The next result wanted from a screen of `kind` run by `script`.
+    fn next(&mut self, kind: &str, script: &str) -> Option<i32> {
+        self.screens
+            .get_mut(&(kind.into(), script.to_lowercase()))?
+            .pop_front()
+    }
+
+    /// The index of the first label of `choices` the route prefers.
+    fn label(&self, choices: &[String]) -> Option<usize> {
+        choices.iter().position(|c| self.labels.contains(c))
+    }
+}
+
+/// Playthroughs of きまぐれテンプテーション a `snap` without --path makes.
+const K1_PLAYS: usize = 30;
+
 /// What `snap` answers at selections and action menus.
 struct Picks {
+    /// Result of the title menu.
+    title: Option<i32>,
     choose: usize,
     path: Vec<usize>,
     actions: Vec<usize>,
     renderer: String,
+    /// Milliseconds the pictures over the scene play on before a line is
+    /// saved.
+    settle: u64,
+    /// Milliseconds between the frames saved through a timed wait.
+    wait_frames: u64,
+    /// Configuration values preset with `--xml`.
+    xml: Vec<(String, i32)>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn snap(
+    vm: &mut Vm,
     game: Game,
     out: &std::path::Path,
     lines: &[u64],
@@ -180,6 +478,7 @@ fn snap(
     height: u32,
 ) -> Result<()> {
     let (choose, path) = (picks.choose, &picks.path);
+    let mut route = K1Route::from_env();
     use silky_runtime::render::Renderer;
     use silky_runtime::text::TextRenderer;
     use silky_runtime::ui::{Layout, Ui};
@@ -196,8 +495,19 @@ fn snap(
             .collect::<Result<Vec<_>>>()?;
         Some(TextRenderer::new(&files)?)
     };
+    // The screens of きまぐれテンプテーション write their own labels and
+    // help lines, so they get a renderer of their own.
+    let k1_text = match (&text, fonts.is_empty()) {
+        (Some(_), false) => {
+            let files = fonts
+                .iter()
+                .map(|f| std::fs::read(f).with_context(|| format!("reading {}", f.display())))
+                .collect::<Result<Vec<_>>>()?;
+            Some(TextRenderer::new(&files)?)
+        }
+        _ => None,
+    };
     let mut renderer = Renderer::new(text, language);
-    renderer.scale = (height as f32 / silky_runtime::SCREEN_HEIGHT as f32).max(1.0);
     match picks.renderer.as_str() {
         "cpu" => {}
         "record" => renderer.record = true,
@@ -212,28 +522,50 @@ fn snap(
     }
     let config = Config {
         language,
+        title_choice: picks.title.unwrap_or(1),
         ..Config::default()
     };
     renderer.set_title(game.title);
+    renderer.scale = (height as f32 / renderer.size().1 as f32).max(1.0);
+    let st = silky_runtime::system::Settings::for_title(game.title);
+    renderer.window = (st.window_color, st.window_opacity);
+    let k1_game = game.title == silky_format::game::Title::Kimaten1;
     let assets = Assets::new(game);
     let layout = Layout::load(&assets, language)?;
     let mut rt = Runtime::new(assets, config);
-    let mut vm = Vm::new(Profile::default());
-    rt.boot(&mut vm, "start.mes")?;
+    for (path, value) in &picks.xml {
+        rt.set_xml(path, *value);
+    }
+    rt.boot(vm, "start.mes")?;
     let last = lines.iter().copied().max().unwrap_or(0);
     let mut line_no = 0u64;
     let mut title_saved = false;
     let mut selections = 0usize;
+    let mut asked = std::collections::HashSet::<(String, usize)>::new();
+    let mut mail_selects = 0usize;
     let mut action_menus = 0usize;
     let mut maps = 0usize;
+    let mut k1_screens = 0usize;
+    let mut plays = 0usize;
+    let mut k1_shots: std::collections::HashMap<&'static str, usize> = Default::default();
+    let mut rooms = 0usize;
+    let mut trains = 0usize;
+    let mut towns = 0;
     let mut last_menu: (Vec<u32>, usize) = (Vec::new(), 0);
     // Frame shown when the game first waits after a movie (the movie's
     // still picture, the end card after the ending).
     let mut after_movie: Option<String> = None;
     let mut script = String::new();
     let mut polls = 0u64;
+    let mut waits = 0usize;
     loop {
-        match vm.run(&mut rt, 50_000_000)? {
+        // A pause a follow-up put up is answered before the scripts go on.
+        let stop = if rt.pause.is_some() {
+            Stop::Yield
+        } else {
+            vm.run(&mut rt, 50_000_000)?
+        };
+        match stop {
             Stop::Yield => match rt.pause.take() {
                 Some(Pause::Title) => {
                     if !path.is_empty() && title_saved {
@@ -242,18 +574,50 @@ fn snap(
                     }
                     if !title_saved {
                         let mut frame = renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                        // The menu as it settles (its buttons jump in first).
                         let ui = Ui {
                             title: Some(false),
+                            clock: 10_000,
+                            title_shown: 0,
+                            title_opened: 10_000,
                             ..Ui::default()
                         };
                         layout.draw(&mut frame, &mut rt.assets, &ui, false, None)?;
                         let path = out.join("title.png");
                         write_png(&path, &frame)?;
                         println!("{}", path.display());
+                        if layout.is_kimaten1() {
+                            let mut frame =
+                                renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                            let ui = Ui {
+                                title: Some(true),
+                                ..ui
+                            };
+                            layout.draw(&mut frame, &mut rt.assets, &ui, false, None)?;
+                            let path = out.join("title_extras.png");
+                            write_png(&path, &frame)?;
+                            println!("{}", path.display());
+                        }
                         title_saved = true;
                     }
-                    let choice = rt.config.title_choice;
-                    rt.answer_title(&mut vm, choice);
+                    // きまぐれテンプテーション: without --path the story starts
+                    // again after each ending, with other picks; stop once
+                    // that no longer brings anything new.
+                    if k1_game {
+                        plays += 1;
+                        if plays > K1_PLAYS {
+                            println!("stopped after {K1_PLAYS} playthroughs");
+                            break;
+                        }
+                    }
+                    // "Start" is the new game entry of the game's own menu.
+                    let choice = match rt.config.title_choice {
+                        1 => layout
+                            .title_result(silky_runtime::ui::title::NEW_GAME)
+                            .unwrap_or(1),
+                        c => c,
+                    };
+                    rt.answer_title(vm, choice);
                 }
                 Some(Pause::Text { index }) => {
                     rt.jolts.clear();
@@ -262,14 +626,21 @@ fn snap(
                     let name = rt.message_script();
                     if name != script {
                         script = name.to_string();
-                        println!("script {script}");
+                        k1_screens = 0;
+                        println!("script {script} at line {line_no}");
                     }
-                    // Snow falls on for a second each message.
+                    // Snow falls on for a second each message; the faces
+                    // take their first step.
                     renderer.progress_snow(&rt.scene, 1000);
+                    rt.tick_anime(1);
                     if lines.contains(&line_no) {
-                        let mut frame = renderer.render(&rt.scene, &mut rt.assets)?;
+                        let scene = settled(&rt.scene, picks.settle);
+                        let mut frame = renderer.render(&scene, &mut rt.assets)?;
                         let ui = Ui {
                             waiting: true,
+                            plate: rt.plate(&vm),
+                            jump_off: layout.is_kimaten2() && !rt.read_before,
+                            menu_lock: st.menu_lock,
                             ..Ui::default()
                         };
                         layout.draw(&mut frame, &mut rt.assets, &ui, true, None)?;
@@ -286,6 +657,28 @@ fn snap(
                 // Headless: transitions and waits end at once; input polls
                 // see a click now and then so wait-for-click loops end.
                 Some(Pause::Transition(t)) => {
+                    // The course of an effect on the way to a chosen line.
+                    if picks.wait_frames > 0
+                        && t.live
+                        && lines.iter().any(|&l| l >= line_no && l <= line_no + 3)
+                    {
+                        waits += 1;
+                        let mut ms = 0u64;
+                        while ms <= t.ms as u64 {
+                            let scene = settled(&rt.scene, ms);
+                            let frame = renderer.render_scene(&scene, &mut rt.assets, false)?;
+                            let path =
+                                out.join(format!("line{line_no:05}-wait{waits}-{ms:05}.png"));
+                            write_png(&path, &frame)?;
+                            println!("{}", path.display());
+                            ms += picks.wait_frames;
+                        }
+                    }
+                    // A live wait: the pictures over the scene play to its
+                    // end, as they would while the player waits.
+                    if t.live {
+                        rt.scene = settled(&rt.scene, t.ms as u64);
+                    }
                     // A still picture held after a movie.
                     if let (Some(name), true) = (&after_movie, t.ms >= 1000) {
                         let frame = renderer.render(&rt.scene, &mut rt.assets)?;
@@ -294,8 +687,52 @@ fn snap(
                         println!("{}", path.display());
                         after_movie = None;
                     }
-                    // Second steps of effects end at once too.
-                    while rt.follow_up() {
+                    // The train of a live wait: a few frames of its way.
+                    if t.live
+                        && trains < 3
+                        && rt.scene.train.as_ref().is_some_and(|x| x.moved.is_some())
+                    {
+                        trains += 1;
+                        for pct in [0u32, 25, 50, 75] {
+                            let mut scene = rt.scene.clone();
+                            if let Some(train) = &mut scene.train {
+                                train.progress(t.ms * pct / 100, t.ms);
+                            }
+                            let frame = renderer.render_scene(&scene, &mut rt.assets, false)?;
+                            let path = out.join(format!("train{trains}-{pct:02}.png"));
+                            write_png(&path, &frame)?;
+                            println!("{}", path.display());
+                        }
+                    }
+                    // The intro of the first start: a frame every few
+                    // passes of its wait (and the last).
+                    if t.live && rt.scene.intro.is_some() {
+                        use silky_runtime::games::doukyuusei::intro::FRAMES;
+                        for f in (0..FRAMES).step_by(16).chain([FRAMES]) {
+                            let mut scene = rt.scene.clone();
+                            if let Some(intro) = &mut scene.intro {
+                                intro.frame = f;
+                            }
+                            let frame = renderer.render_scene(&scene, &mut rt.assets, false)?;
+                            let path = out.join(format!("intro{f:03}.png"));
+                            write_png(&path, &frame)?;
+                            println!("{}", path.display());
+                        }
+                    }
+                    // So do the hologram's and the panels' fades.
+                    if let Some(holo) = &mut rt.scene.holo {
+                        holo.finish();
+                    }
+                    rt.scene.panels.finish();
+                    if rt.scene.mail.as_mut().is_some_and(|m| m.finish()) {
+                        rt.scene.mail = None;
+                    }
+                    // Second steps of effects end at once too; a choice one
+                    // puts up is kept for the choice arm to answer.
+                    while rt.follow_up(vm) {
+                        if matches!(rt.pause, Some(Pause::Choice)) {
+                            break;
+                        }
                         rt.pause = None;
                     }
                 }
@@ -314,12 +751,75 @@ fn snap(
                 }
                 // Headless: H mode is left at once with its finish button.
                 Some(Pause::HMode) => println!("H mode (finished at once)"),
+                // Headless: the quit box is answered no.
+                Some(Pause::Quit) => println!("quit asked (answered no)"),
+                // アンネの部屋's costume screen: 次へ.
+                Some(Pause::Costume(_)) => {
+                    println!("costume screen -> next");
+                    rt.answer_action(vm, 2);
+                }
                 Some(Pause::Choice) => {
-                    let choose = path.get(selections).copied().unwrap_or(choose);
+                    // On the mail forward screen (景の海のアペイリア) the
+                    // default is the first mail not forwarded yet (bytes
+                    // 1050 on), which the story scripts take to go on.
+                    let wanted = rt.scene.mail_select.as_ref().and_then(|m| {
+                        m.rows
+                            .iter()
+                            .position(|&k| m.shown && vm.var_b(1050 + k) == 0)
+                    });
+                    // きまぐれテンプテーション: its talk lists come back until
+                    // every entry was asked, so take the first one of this
+                    // list not picked yet.
+                    let wanted = wanted.or_else(|| {
+                        if !k1_game {
+                            return None;
+                        }
+                        if let Some(i) = route.label(&rt.choices) {
+                            return Some(i);
+                        }
+                        // By script and labels, so that the story played
+                        // again from the start (after an ending) takes the
+                        // next entry of each list: other branches and
+                        // endings come up.
+                        let key = format!(
+                            "{}|{}",
+                            vm.script_name().unwrap_or("?"),
+                            rt.choices.join("|")
+                        );
+                        let i = (0..rt.choices.len()).find(|i| !asked.contains(&(key.clone(), *i)));
+                        i.inspect(|&i| {
+                            asked.insert((key.clone(), i));
+                        })
+                    });
+                    let choose = path.get(selections).copied().or(wanted).unwrap_or(choose);
                     selections += 1;
                     println!("select [{}] -> {}", rt.choices.join(" | "), choose);
+                    if std::env::var_os("K1_TRACE").is_some() {
+                        let e: Vec<u8> = (205..242).map(|i| vm.var_b(i)).collect();
+                        println!(
+                            "   g18 {:?} b138 {} b800 {} b801 {} b807 {} bytes 205-241 {e:?}",
+                            vm.var_g(18),
+                            vm.var_b(138),
+                            vm.var_b(800),
+                            vm.var_b(801),
+                            vm.var_b(807)
+                        );
+                    }
+                    let mail = rt.scene.mail_select.as_ref().is_some_and(|m| m.shown);
+                    mail_selects = if mail { mail_selects + 1 } else { 0 };
+                    if mail_selects > 30 {
+                        println!("the mail forward screen keeps coming back; stopped");
+                        break;
+                    }
+                    if mail && mail_selects <= 3 {
+                        let scene = settled(&rt.scene, picks.settle);
+                        let frame = renderer.render(&scene, &mut rt.assets)?;
+                        let path = out.join(format!("mailselect{selections}.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                    }
                     let pick = choose.min(rt.choices.len().saturating_sub(1));
-                    rt.answer_choice(&mut vm, pick);
+                    rt.answer_choice(vm, pick);
                 }
                 Some(Pause::Actions) => {
                     if action_menus < 5 {
@@ -354,10 +854,10 @@ fn snap(
                         .map_or(-1, |a| a.result);
                     println!("actions {:?} -> {pick}", last_menu.0);
                     action_menus += 1;
-                    rt.answer_action(&mut vm, pick);
+                    rt.answer_action(vm, pick);
                 }
                 Some(Pause::Map) => {
-                    use silky_runtime::kimaten2::map::{Click, BACK};
+                    use silky_runtime::games::kimaten2::map::{Click, BACK};
                     let mut m = rt.map.clone().unwrap();
                     // The first place not done yet, through its panel on
                     // the second map; else back.
@@ -397,20 +897,347 @@ fn snap(
                     }
                     println!("map {} -> {pick}", if m.second { 2 } else { 1 });
                     maps += 1;
-                    rt.answer_action(&mut vm, pick);
+                    rt.answer_action(vm, pick);
+                }
+                Some(Pause::Kimaten1) => {
+                    // A screen of きまぐれテンプテーション: the first three
+                    // frames of each kind, then the screen's own presses
+                    // until it answers.
+                    use silky_runtime::games::kimaten1::Click;
+                    let mut screen = rt.k1.take().unwrap();
+                    let (_, name) = screen.auto_pick();
+                    let n = k1_shots.entry(name).or_default();
+                    // A fade the screen started (the viewer's model) is over.
+                    rt.scene.effects.settle();
+                    if *n < 3 {
+                        let mut frame = renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                        // K1_HOVER=x,y puts the pointer there in the saved frames.
+                        let hover = std::env::var("K1_HOVER").ok().and_then(|v| {
+                            let (x, y) = v.split_once(',')?;
+                            screen.hit(x.trim().parse().ok()?, y.trim().parse().ok()?)
+                        });
+                        // The map and the notebook fade in; the frame is saved
+                        // after the fade.
+                        let fades = matches!(
+                            screen,
+                            silky_runtime::games::kimaten1::Screen::Map(_)
+                                | silky_runtime::games::kimaten1::Screen::Action(_)
+                                | silky_runtime::games::kimaten1::Screen::Area(_)
+                                | silky_runtime::games::kimaten1::Screen::Ex(_)
+                                | silky_runtime::games::kimaten1::Screen::Item(_)
+                                | silky_runtime::games::kimaten1::Screen::Notebook(_)
+                                | silky_runtime::games::kimaten1::Screen::NanairoMusic(_)
+                                | silky_runtime::games::kimaten1::Screen::NanairoCg(_)
+                                | silky_runtime::games::kimaten1::Screen::NanairoScene(_)
+                        );
+                        let ui = Ui {
+                            k1: Some(screen.clone()),
+                            hover: hover.map(silky_runtime::ui::Button::Kimaten1),
+                            clock: if fades { 1000 } else { 0 },
+                            ..Ui::default()
+                        };
+                        layout.draw(&mut frame, &mut rt.assets, &ui, false, k1_text.as_ref())?;
+                        let path = out.join(format!("{name}{n}.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                    }
+                    *n += 1;
+                    let mut click = Click::None;
+                    // A result the route asks for: the element that
+                    // answers it.
+                    let mut forced =
+                        route
+                            .next(name, vm.script_name().unwrap_or(""))
+                            .and_then(|want| {
+                                (-2..400).find(|&id| {
+                                    let mut s = screen.clone();
+                                    let mut c = s.click(id);
+                                    if c == Click::None {
+                                        c = s.settle().unwrap_or(c);
+                                    }
+                                    matches!(c, Click::Result(r) if r == want)
+                                })
+                            });
+                    for _ in 0..64 {
+                        let id = forced.take().or_else(|| screen.auto_pick().0);
+                        // K1_TRACE: where a player would press (the point of
+                        // the element nearest its centre).
+                        if let (Some(id), true) = (id, std::env::var_os("K1_TRACE").is_some()) {
+                            let mut hits = Vec::new();
+                            for y in (0..720).step_by(4) {
+                                for x in (0..1280).step_by(4) {
+                                    if screen.hit(x, y) == Some(id) {
+                                        hits.push((x, y));
+                                    }
+                                }
+                            }
+                            if !hits.is_empty() {
+                                let n = hits.len() as i32;
+                                let cx = hits.iter().map(|p| p.0).sum::<i32>() / n;
+                                let cy = hits.iter().map(|p| p.1).sum::<i32>() / n;
+                                let at = hits
+                                    .iter()
+                                    .min_by_key(|p| (p.0 - cx).pow(2) + (p.1 - cy).pow(2))
+                                    .unwrap();
+                                println!(
+                                    "   press element {id} at ({}, {}) in {} line {line_no}",
+                                    at.0,
+                                    at.1,
+                                    vm.script_name().unwrap_or("?")
+                                );
+                            }
+                        }
+                        click = match id {
+                            Some(id) => screen.click(id),
+                            None => screen.cancel(),
+                        };
+                        // A fade out holds the answer back; there is no time
+                        // here, so it ends at once.
+                        if click == Click::None {
+                            if let Some(c) = screen.settle() {
+                                click = c;
+                            }
+                        }
+                        for (i, v) in screen.take_bytes() {
+                            vm.set_var_b(i, v);
+                        }
+                        if !matches!(click, Click::None | Click::Bar(_)) {
+                            break;
+                        }
+                    }
+                    println!("{name} -> {click:?}");
+                    if std::env::var_os("K1_TRACE").is_some() {
+                        let b: Vec<u8> = (0..4).chain(100..110).map(|i| vm.var_b(i)).collect();
+                        println!("   bytes 0-3,100-109: {b:?}");
+                        let e: Vec<u8> = (205..242).map(|i| vm.var_b(i)).collect();
+                        println!(
+                            "   g18 {:?} b138 {} b800 {} b801 {} b807 {} bytes 205-241 {e:?}",
+                            vm.var_g(18),
+                            vm.var_b(138),
+                            vm.var_b(800),
+                            vm.var_b(801),
+                            vm.var_b(807)
+                        );
+                    }
+                    k1_screens += 1;
+                    if k1_screens > 600 {
+                        println!("the screens keep coming back; stopped in {script}");
+                        break;
+                    }
+                    match click {
+                        Click::Result(r) => rt.answer_action(vm, r),
+                        Click::Close => rt.close_k1(),
+                        Click::None | Click::Bar(_) => {
+                            anyhow::bail!("the {name} screen gave no answer")
+                        }
+                    }
+                }
+                Some(Pause::Panel)
+                    if matches!(
+                        rt.panel,
+                        Some(silky_runtime::games::doukyuusei::Panel::Town)
+                    ) =>
+                {
+                    // The walk on the map: the frame as it opens, then the
+                    // shortest way to the nearest place at least a few
+                    // steps away.
+                    use silky_runtime::games::doukyuusei::town::Input;
+                    if towns < 5 {
+                        let mut frame = renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                        let ui = Ui {
+                            panel: rt.panel.clone(),
+                            plate: rt.plate(&vm),
+                            ..Ui::default()
+                        };
+                        layout.draw(&mut frame, &mut rt.assets, &ui, false, None)?;
+                        let path = out.join(format!("town{towns}.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                    }
+                    let keys = rt
+                        .town
+                        .as_ref()
+                        .and_then(|t| route_to_place(t, 4, towns))
+                        .unwrap_or_default();
+                    let mut found = None;
+                    for (k, &key) in keys.iter().chain([0u8; 8].iter()).enumerate() {
+                        let input = Input {
+                            keys: key,
+                            ..Default::default()
+                        };
+                        if let Some(id) = rt.town_tick(vm, &input) {
+                            found = Some(id);
+                            break;
+                        }
+                        let _ = k;
+                    }
+                    let Some(id) = found else {
+                        let frame = renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                        write_png(&out.join("town_stuck.png"), &frame)?;
+                        let h = rt.town.as_ref().map(|t| t.walkers[0]);
+                        anyhow::bail!("no place reached on the map: {h:?}");
+                    };
+                    if towns < 5 {
+                        let frame = renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                        let path = out.join(format!("town{towns}_end.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                    }
+                    println!(
+                        "town -> {id} (day {:?} time {:?})",
+                        vm.var_g(7),
+                        vm.var_g(19)
+                    );
+                    towns += 1;
+                    rt.answer_action(vm, id);
+                }
+                Some(Pause::Panel) => {
+                    use silky_runtime::games::doukyuusei::{room::THING, Click, Panel};
+                    let mut panel = rt.panel.clone().unwrap();
+                    let (name, pick) = match &mut panel {
+                        // Each thing in turn but the bed (the last) at
+                        // home, then talk (away from home), then out.
+                        Panel::Room(r) => {
+                            use silky_runtime::games::doukyuusei::room::{EXIT, SLEEP};
+                            let mut things = r.things();
+                            if r.set() == 0 {
+                                things.pop();
+                            }
+                            let mut ids: Vec<i32> = things.iter().map(|&t| THING + t).collect();
+                            // The plain area selection: things only.
+                            if r.is_plain() {
+                                let pick = match ids.is_empty() {
+                                    true => Click::Result(0),
+                                    false => r.click(ids[rooms % ids.len()]),
+                                };
+                                ("area", pick)
+                            } else {
+                                if r.set() != 0 {
+                                    ids.push(SLEEP as i32);
+                                }
+                                ids.push(EXIT as i32);
+                                let pick = r.click(ids[rooms % ids.len()]);
+                                ("room", pick)
+                            }
+                        }
+                        // One hour.
+                        Panel::Hours(h) => ("hours", Click::Result(h.click(0))),
+                        // The first girl that can be picked, else back.
+                        Panel::Picker(p) => {
+                            use silky_runtime::games::doukyuusei::picker::{BACK, CARDS};
+                            let card = (0..CARDS as i32).find(|&i| p.enabled(i));
+                            let pick = match (card, p.sub) {
+                                (Some(i), _) => p.click(i),
+                                (None, 0) => p.click(BACK),
+                                (None, _) => Click::Result(1),
+                            };
+                            ("picker", pick)
+                        }
+                        // Leave.
+                        Panel::Album(a) => {
+                            use silky_runtime::games::doukyuusei::album::BACK;
+                            ("album", a.click(BACK))
+                        }
+                        // Leave.
+                        Panel::Reel(r) => {
+                            use silky_runtime::games::doukyuusei::reel::BACK;
+                            ("reel", r.click(BACK))
+                        }
+                        // Leave.
+                        Panel::Music(m) => {
+                            use silky_runtime::games::doukyuusei::music::BACK;
+                            ("music", m.click(BACK))
+                        }
+                        // Leave.
+                        Panel::Comment(c) => {
+                            use silky_runtime::games::doukyuusei::comment::BACK;
+                            ("comment", c.click(BACK))
+                        }
+                        // Confirm the default name.
+                        Panel::Name(n) => {
+                            use silky_runtime::games::doukyuusei::name::CONFIRM;
+                            ("name", n.click(CONFIRM))
+                        }
+                        // Close it.
+                        Panel::Notice(n) => {
+                            use silky_runtime::games::doukyuusei::notice::CLOSE;
+                            ("notice", n.click(CLOSE))
+                        }
+                        // Close it.
+                        Panel::Unlocked(u) => {
+                            use silky_runtime::games::doukyuusei::unlocked::BACK;
+                            ("unlocked", u.click(BACK))
+                        }
+                        Panel::Town | Panel::Jump(_) => unreachable!(),
+                    };
+                    let pick = match pick {
+                        Click::Result(pick) => pick,
+                        Click::Name | Click::Close => 0,
+                        _ => unreachable!(),
+                    };
+                    if rooms < 5
+                        || name == "picker"
+                        || name == "album"
+                        || name == "reel"
+                        || name == "music"
+                        || name == "comment"
+                        || name == "name"
+                        || name == "notice"
+                        || name == "unlocked"
+                    {
+                        let mut frame = renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                        let ui = Ui {
+                            panel: Some(panel.clone()),
+                            plate: rt.plate(&vm),
+                            ..Ui::default()
+                        };
+                        layout.draw(&mut frame, &mut rt.assets, &ui, false, None)?;
+                        let path = out.join(format!("{name}{rooms}.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                        // The first room again with its menu open.
+                        if rooms == 0 {
+                            let mut frame =
+                                renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                            let ui = Ui {
+                                side_menu: true,
+                                ..ui
+                            };
+                            layout.draw(&mut frame, &mut rt.assets, &ui, false, None)?;
+                            let path = out.join("room0_menu.png");
+                            write_png(&path, &frame)?;
+                            println!("{}", path.display());
+                        }
+                    }
+                    println!("{name} -> {pick}");
+                    rooms += 1;
+                    match &panel {
+                        Panel::Name(n) => rt.finish_name(vm, &n.text()),
+                        Panel::Notice(_) | Panel::Unlocked(_) => rt.panel = None,
+                        _ => rt.answer_action(vm, pick),
+                    }
                 }
                 // Headless: leave extras screens, movies end at once.
-                Some(Pause::Extras(_)) => rt.answer_extras(&mut vm, -1),
+                Some(Pause::Extras(_)) => rt.answer_extras(vm, -1),
                 Some(Pause::Movie) => {
                     println!("movie {}", rt.movie.as_deref().unwrap_or("?"));
                     after_movie = rt.movie.clone();
-                    rt.answer_movie(&mut vm, true)
+                    rt.answer_movie(vm, true)
                 }
                 None => {}
             },
             Stop::Options => {
-                rt.begin_options(vm.options().len());
+                let numbers: Vec<i32> = vm.options().iter().map(|(_, v)| v.int()).collect();
+                // A further run of options for the same selection keeps
+                // the labels of the runs before it, as the player does.
+                let kept = if rt.options_pending() {
+                    std::mem::take(&mut vm.option_labels)
+                } else {
+                    Vec::new()
+                };
+                rt.begin_options(&numbers);
                 vm.run_all_options()?;
+                vm.option_labels = kept;
             }
             Stop::Ended => {
                 println!("end of scripts in {}", vm.script_name().unwrap_or("?"));
@@ -493,11 +1320,17 @@ struct TraceOptions {
     text_only: bool,
     /// Values still to return, by call; the last one stays.
     results: HashMap<(i32, i32), Vec<i32>>,
+    /// Trace file to write.
+    out: Option<PathBuf>,
 }
 
 fn trace(game: Game, profile: Profile, start: &str, options: TraceOptions) -> Result<()> {
     let max_calls = options.max_calls;
     let mut vm = Vm::new(profile);
+    if options.out.is_some() {
+        vm.trace_start();
+    }
+    let title = game.title;
     vm.jump_script(start, load_script(&game, start)?);
     let mut host = TraceHost {
         game,
@@ -505,31 +1338,36 @@ fn trace(game: Game, profile: Profile, start: &str, options: TraceOptions) -> Re
         calls: 0,
         options,
     };
-    loop {
-        let stop = vm.run(&mut host, 1_000_000)?;
-        match stop {
-            Stop::Yield => {}
-            Stop::Options => {
-                // The option bodies register labels; the selection itself
-                // is Game.20, answered with --choose.
-                println!("options: {}", vm.options().len());
-                vm.run_all_options()?;
+    let result = (|| -> Result<()> {
+        loop {
+            let stop = vm.run(&mut host, 1_000_000)?;
+            match stop {
+                Stop::Yield => {}
+                Stop::Options => {
+                    // The option bodies register labels; the selection
+                    // itself is Game.20, answered with --choose.
+                    println!("options: {}", vm.options().len());
+                    vm.run_all_options()?;
+                }
+                Stop::Ended => {
+                    println!("end of script after {} instructions", vm.steps);
+                    return Ok(());
+                }
+                Stop::Budget => {}
             }
-            Stop::Ended => {
-                println!("end of script after {} instructions", vm.steps);
-                break;
+            if host.calls >= max_calls {
+                println!(
+                    "stopped after {} engine calls ({} instructions)",
+                    host.calls, vm.steps
+                );
+                return Ok(());
             }
-            Stop::Budget => {}
         }
-        if host.calls >= max_calls {
-            println!(
-                "stopped after {} engine calls ({} instructions)",
-                host.calls, vm.steps
-            );
-            break;
-        }
+    })();
+    if let Some(path) = host.options.out.take() {
+        write_trace(&mut vm, "silky-run trace", title, &path)?;
     }
-    Ok(())
+    result
 }
 
 struct TraceHost {
@@ -562,7 +1400,7 @@ impl TraceHost {
         } else if (class, sub) == (GAME, 20) {
             println!("select -> option {}", self.options.choose);
             vm.push(self.options.choose as i32 + 1);
-        } else if native::returns_value(self.game.title, class, sub) {
+        } else if native::returns_value(self.game.title, &self.game.engine, class, sub) {
             vm.push(0);
         }
     }
@@ -666,4 +1504,78 @@ impl Host for TraceHost {
         self.log(vm, &format!("select message {number}"));
         Ok(Flow::Continue)
     }
+}
+
+/// Arrow keys, a step each, that take the hero of a walking map into a
+/// place at least `min` steps away: the `pick`-th nearest (counting
+/// around), breadth first and without the sliding along walls.
+fn route_to_place(
+    t: &silky_runtime::games::doukyuusei::town::Town,
+    min: usize,
+    pick: usize,
+) -> Option<Vec<u8>> {
+    use silky_runtime::games::doukyuusei::town::dir;
+    use std::collections::{HashMap, VecDeque};
+    let hero = t.walkers.iter().position(|w| w.flags & 0x40 != 0)?;
+    let h = t.walkers[hero];
+    let (mw, mh) = t.size();
+    let (bw, bh) = (h.w as i32, h.h as i32);
+    let places = t.places();
+    let start = (h.x as i32, h.y as i32);
+    let mut came: HashMap<(i32, i32), ((i32, i32), u8)> = HashMap::new();
+    let mut depth: HashMap<(i32, i32), usize> = HashMap::from([(start, 0)]);
+    let mut queue = VecDeque::from([start]);
+    let mut found: Vec<(u16, (i32, i32))> = Vec::new();
+    // Key, facing bit of the place table.
+    let moves = [
+        (dir::UP, 1u16, 0, -1),
+        (dir::DOWN, 2, 0, 1),
+        (dir::LEFT, 4, -1, 0),
+        (dir::RIGHT, 8, 1, 0),
+    ];
+    while let Some((x, y)) = queue.pop_front() {
+        let d = depth[&(x, y)];
+        for &(key, bit, dx, dy) in &moves {
+            let blocked = match key {
+                dir::UP => y == 0 || (0..bw).any(|k| t.wall(x + k, y)),
+                dir::DOWN => y + bh >= mh || (0..bw).any(|k| t.wall(x + k, y + bh)),
+                dir::LEFT => x == 0 || (1..bh).any(|k| t.wall(x - 1, y + k)),
+                _ => x + bw >= mw || (1..bh).any(|k| t.wall(x + bw, y + k)),
+            };
+            if blocked {
+                continue;
+            }
+            let n = (x + dx, y + dy);
+            if depth.contains_key(&n) {
+                continue;
+            }
+            depth.insert(n, d + 1);
+            came.insert(n, ((x, y), key));
+            let inside = places.iter().find(|&&(_, l, tp, r, b, f)| {
+                n.0 <= r as i32
+                    && n.0 + bw > l as i32
+                    && n.1 + 1 <= b as i32
+                    && n.1 + bh > tp as i32
+                    && f & bit != 0
+            });
+            match inside {
+                Some(p) if d + 1 >= min => {
+                    if !found.iter().any(|f| f.0 == p.0) {
+                        found.push((p.0, n));
+                    }
+                }
+                // Walking through another place would end the walk there.
+                Some(_) => {}
+                None => queue.push_back(n),
+            }
+        }
+    }
+    let &(_, mut at) = found.get(pick % found.len().max(1))?;
+    let mut keys = Vec::new();
+    while let Some(&(from, key)) = came.get(&at) {
+        keys.push(key);
+        at = from;
+    }
+    keys.reverse();
+    Some(keys)
 }

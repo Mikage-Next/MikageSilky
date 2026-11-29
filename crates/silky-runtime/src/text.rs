@@ -22,6 +22,9 @@ pub struct TextRenderer {
     /// set it for Chinese text only. A screen with its own spacing changes
     /// it for a while with [`TextRenderer::with_wide_advance`].
     wide_advance: std::cell::Cell<Option<f32>>,
+    /// Other characters take half that advance (the engine's half-width
+    /// cells), while a wide advance is set.
+    half_cells: std::cell::Cell<bool>,
     /// Rasterized glyphs by font, character and size (bits of the f32).
     glyphs: RefCell<HashMap<(usize, char, u32), Arc<Glyph>>>,
 }
@@ -46,12 +49,22 @@ impl TextRenderer {
         Ok(Self {
             fonts,
             wide_advance: Default::default(),
+            half_cells: std::cell::Cell::new(false),
             glyphs: Default::default(),
         })
     }
 
+    /// The faces, in fallback order.
+    pub fn faces(&self) -> &[Font] {
+        &self.fonts
+    }
+
     pub fn set_wide_advance(&mut self, k: Option<f32>) {
         self.wide_advance.set(k);
+    }
+
+    pub fn set_half_cells(&mut self, on: bool) {
+        self.half_cells.set(on);
     }
 
     /// Runs `f` with CJK characters `k` times the size apart (if the text
@@ -61,6 +74,18 @@ impl TextRenderer {
         self.wide_advance.set(old.map(|_| k));
         let r = f(self);
         self.wide_advance.set(old);
+        r
+    }
+
+    /// Runs `f` with every full-width character `k` times the size apart
+    /// and half-width ones half that, whatever the renderer's own spacing.
+    pub fn with_fixed_cells<R>(&self, k: f32, f: impl FnOnce(&Self) -> R) -> R {
+        let (old, half) = (self.wide_advance.get(), self.half_cells.get());
+        self.wide_advance.set(Some(k));
+        self.half_cells.set(true);
+        let r = f(self);
+        self.wide_advance.set(old);
+        self.half_cells.set(half);
         r
     }
 
@@ -101,14 +126,23 @@ impl TextRenderer {
     fn advance(&self, c: char, size: f32) -> f32 {
         match self.wide_advance.get() {
             Some(k) if takes_cell(c) => size * k,
+            Some(k) if self.half_cells.get() => size * k / 2.0,
             _ => self.font_for(c).metrics(c, size).advance_width,
         }
     }
 
     /// Breaks text into lines no wider than `width`: at spaces for words,
     /// between any two characters for CJK text.
+    /// Rubies are left out (see [`silky_vm::split_ruby`]).
     pub fn wrap(&self, text: &str, size: f32, width: f32) -> Vec<String> {
         let mut lines = Vec::new();
+        let plain;
+        let text = if text.contains(silky_vm::RUBY_START) {
+            plain = silky_vm::split_ruby(text).0;
+            plain.as_str()
+        } else {
+            text
+        };
         for para in text.split('\n') {
             let mut line = String::new();
             let mut line_w = 0.0;
@@ -153,6 +187,77 @@ impl TextRenderer {
                 (0.0, 0.0, color),
             ],
         );
+    }
+
+    /// Draws one line over a solid black shadow two pixels to the lower
+    /// right.
+    pub fn draw_dropped(
+        &self,
+        canvas: &mut Canvas,
+        line: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: [u8; 4],
+    ) {
+        let black = [0, 0, 0, 255];
+        self.draw_layers(
+            canvas,
+            line,
+            x,
+            y,
+            size,
+            &[
+                (3.0, 2.0, black),
+                (2.0, 2.0, black),
+                (1.0, 2.0, black),
+                (3.0, 1.0, black),
+                (2.0, 1.0, black),
+                (1.0, 1.0, black),
+                (0.0, 0.0, color),
+                (1.0, 0.0, color),
+            ],
+        );
+    }
+
+    /// Draws one line in bold (two pixels wide strokes) with a black edge
+    /// all round.
+    pub fn draw_bold_outlined(
+        &self,
+        canvas: &mut Canvas,
+        line: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: [u8; 4],
+    ) {
+        self.draw_bold_edged(canvas, line, x, y, size, color, [0, 0, 0, 255]);
+    }
+
+    /// [`Self::draw_bold_outlined`] with the edge's own colour (and
+    /// opacity, for text that fades).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_bold_edged(
+        &self,
+        canvas: &mut Canvas,
+        line: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: [u8; 4],
+        black: [u8; 4],
+    ) {
+        let mut layers: Vec<(f32, f32, [u8; 4])> = Vec::new();
+        for dy in -1..=1 {
+            for dx in -1..=2 {
+                if dy != 0 || !(0..=1).contains(&dx) {
+                    layers.push((dx as f32, dy as f32, black));
+                }
+            }
+        }
+        layers.push((0.0, 0.0, color));
+        layers.push((1.0, 0.0, color));
+        self.draw_layers(canvas, line, x, y, size, &layers);
     }
 
     /// Draws one line with a one-pixel outline all round.

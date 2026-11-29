@@ -14,6 +14,8 @@ path = "src/main.rs"
 [features]
 # Frames drawn by the GPU compositor (`snap --renderer gpu`).
 gpu = ["silky-runtime/gpu"]
+# ASF movies through FFmpeg (tools/ffmpeg/build.sh).
+ffmpeg = ["silky-runtime/ffmpeg"]
 
 [dependencies]
 silky-format.workspace = true
@@ -21,4 +23,5 @@ silky-vm.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 silky-runtime.workspace = true
+silky-trace.workspace = true
 png.workspace = true

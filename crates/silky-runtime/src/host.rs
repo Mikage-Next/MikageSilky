@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use silky_format::game::{Kind, Title};
 use silky_format::map::MapFile;
@@ -7,44 +7,42 @@ use silky_vm::{Flow, Host, Value, Vm};
 
 use std::sync::Arc;
 
-use crate::assets::{localized_name, Assets, Language};
+use crate::assets::{Assets, Language};
 use crate::audio::{Bus, Mixer, Pcm};
-use crate::scene::{Character, Scene};
+use crate::scene::Scene;
 
 const MUSIC: i32 = 15;
 const EFFECT: i32 = 16;
 const VOICE: i32 = 18;
 const SHAKE: i32 = 3;
 const SPRITE: i32 = 19;
-const SCREEN: i32 = 20;
+const ANIME: i32 = 13;
+pub(crate) const SCREEN: i32 = 20;
 const UI: i32 = 26;
 const MOVIE: i32 = 23;
+const WAIT: i32 = 28;
+const HEFFECT: i32 = 17;
+/// Volume of the `HEffect` channels. The executable reads it from
+/// `/Config/HEffect/Volume` (default 90), which no screen of the game sets;
+/// the engine scales it by the master volume.
+const HEFFECT_VOLUME: f32 = 0.9;
+/// The amplitude gain of a bus volume `v` and master volume `m` (both 0..1)
+/// as casablanca.exe sets it: an
+/// attenuation of `-5000 + 5000 * v * m` in 1/100 dB (cut to an integer,
+/// as DirectSound takes it), so a gain of `10^(att / 2000)`.
+fn db_gain(v: f32, m: f32) -> f32 {
+    let att = -5000 - (v * -5000.0 * m) as i32;
+    10f32.powf(att as f32 / 2000.0)
+}
 const MESWND: i32 = 2;
 const MOUSE: i32 = 12;
 const FLAG: i32 = 14;
+const SAVE: i32 = 27;
 const BACKLOG: i32 = 22;
-
-/// Game commands of ふゆから、くるる。 that きまぐれテンプテーション2 uses
-/// the same way (checked against its scripts); its other commands are its
-/// own and are reported as not carried out.
-/// きまぐれテンプテーション2's action menu.
-const ACTION_MENU: i32 = 42;
-/// きまぐれテンプテーション2's map.
-const MAP: i32 = 43;
-/// Game commands of きまぐれテンプテーション2 handled like ふゆから、くるる。's
-/// (30 to 32 open the CG, scene and music modes, see [`crate::omake`]).
-const KIMATEN2_SHARED: [i32; 7] = [
-    cmd::SPEAKER,
-    cmd::PICTURE,
-    cmd::SELECT,
-    cmd::TITLE,
-    30,
-    31,
-    32,
-];
+const XML: i32 = 25;
 
 /// Screen calls (class 20). Times are in frames of 1/60 s (provisional).
-mod screen {
+pub(crate) mod screen {
     /// `(time, colour)`: fade out to a colour.
     pub const FADE_OUT: i32 = 0;
     /// `(time)`: fade in from the colour.
@@ -66,8 +64,16 @@ mod ui_call {
     pub const POLL: i32 = 1;
 }
 
+/// Wait.0 `(flag, milliseconds)` of なないろリンカネーション: how long the script waits.
+fn nanairo_wait_ms(sub: i32, args: &[Value]) -> Option<u32> {
+    match (sub, args) {
+        (0, [Value::Int(_), Value::Int(ms)]) => Some((*ms).max(0) as u32),
+        _ => None,
+    }
+}
+
 /// Frames of 1/60 s to milliseconds.
-fn frames_ms(frames: i32) -> u32 {
+pub(crate) fn frames_ms(frames: i32) -> u32 {
     frames.max(0) as u32 * 1000 / 60
 }
 
@@ -88,52 +94,6 @@ mod sound {
     pub const FADE_OUT: i32 = 3;
 }
 
-/// Game commands (class 29) this runtime knows.
-mod cmd {
-    /// Speaker nameplate: `Game.11(row)`, row of `nameplate_<lang>.akb`.
-    pub const SPEAKER: i32 = 11;
-    /// Message window portrait: 6 body, 7 face, 9 show, 11 hide.
-    pub const PORTRAIT: i32 = 10;
-    /// Background: 0 load, 1 difference picture, 2 and 3 transitions.
-    pub const PICTURE: i32 = 12;
-    /// Standing characters: 0 load, 1 face, 2 apply, 3 remove, 4 remove all.
-    pub const CHARACTER: i32 = 13;
-    /// Selection: `Game.20(question line, 9)` shows the options whose
-    /// labels the option bodies put in `H[40 + i]`; returns the option
-    /// picked, from 1.
-    pub const SELECT: i32 = 20;
-    /// Story text: 2 load a `.map` table, 0 show a line.
-    pub const TEXT: i32 = 23;
-    /// Title menu; returns the item picked.
-    pub const TITLE: i32 = 110;
-    /// Localized file name: `x.akb` -> `x_en.akb` when that exists.
-    pub const LOCALIZE: i32 = 223;
-    /// きまぐれテンプテーション2: E-mote standing models by slot.
-    pub const EMOTES: i32 = 40;
-    /// きまぐれテンプテーション2's H mode.
-    pub const H_MODE: i32 = 49;
-    /// ふゆから、くるる。: `(colour, time, rule)`, fade out to a colour
-    /// through a rule mask.
-    pub const RULE_FADE_OUT: i32 = 111;
-    /// ふゆから、くるる。: screen quake ("thread_shake").
-    pub const QUAKE: i32 = 993;
-    /// ふゆから、くるる。: zoom and white flash ("pic_flush").
-    pub const FLUSH: i32 = 1005;
-    /// ふゆから、くるる。: `.vo` pictures that change with a voice line.
-    pub const VOICE_PICTURES: i32 = 1007;
-    /// ふゆから、くるる。: auto save point.
-    pub const AUTO_SAVE: i32 = 14;
-    /// ふゆから、くるる。: `(mode, time)` white wipe into and out of the
-    /// future scenes.
-    pub const FUTURE: i32 = 112;
-    /// ふゆから、くるる。: heartbeat zoom.
-    pub const PULSE: i32 = 113;
-    /// ふゆから、くるる。: slash flash.
-    pub const SLASH: i32 = 114;
-    /// ふゆから、くるる。: snow, 0 starts it and 1 stops it.
-    pub const SNOW: i32 = 115;
-}
-
 /// What a save file holds besides its header.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SaveState {
@@ -142,6 +102,12 @@ pub struct SaveState {
     /// Name of the `.map` table in use.
     pub text_table: Option<String>,
     pub last_text: Option<usize>,
+    /// 同級生 Remake: what built the walking map that was up.
+    #[serde(default)]
+    pub town: Option<crate::games::doukyuusei::town::TownLog>,
+    /// 同級生 Remake: saved while the walk input waited.
+    #[serde(default)]
+    pub at_panel: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -192,9 +158,23 @@ pub enum Pause {
     /// きまぐれテンプテーション2's map is up ([`Runtime::map`]); answer
     /// with [`Runtime::answer_action`].
     Map,
+    /// A screen of 同級生 Remake is up ([`Runtime::panel`]); answer
+    /// with [`Runtime::answer_action`].
+    Panel,
+    /// A screen of きまぐれテンプテーション is up ([`Runtime::k1`]); answer
+    /// with [`Runtime::answer_action`], or [`Runtime::close_k1`] when it
+    /// returns nothing.
+    Kimaten1,
+    /// きまぐれテンプテーション2's costume screen from アンネの部屋
+    /// (`Game.51`, with its mode); answer with [`Runtime::answer_action`].
+    Costume(i32),
     /// きまぐれテンプテーション2's H mode (`Game.49`, see
-    /// [`crate::hmode`]); the scripts go on when it ends.
+    /// [`crate::games::kimaten2::hmode`]); the scripts go on when it ends.
     HMode,
+    /// A script asks to quit (なないろリンカネーション, `Game.3`): the
+    /// frontend asks the player, ends the game on yes and runs the scripts
+    /// again on no.
+    Quit,
 }
 
 /// A button of きまぐれテンプテーション2's action menu (`Game.42`).
@@ -225,6 +205,41 @@ pub struct Transition {
     pub ms: u32,
     /// Rule mask number (`NN.bin`), or `None` for a crossfade.
     pub rule: Option<u32>,
+    /// The picture turns and scales during the change.
+    pub spin: Option<Spin>,
+    /// The screen changes by itself meanwhile (effects play): it is
+    /// drawn as it stands, not mixed from the one before.
+    pub live: bool,
+}
+
+/// ふゆから、くるる。's future flash (`CFutureAnime`): over `frames`, the
+/// picture shrinks to nothing while it turns, a turn every 16 frames
+/// (`grow` false); or grows back from nothing while its turns slow down,
+/// every 16, 32, 64 and then 128 frames, the other way round when
+/// `reverse`. It turns about the middle of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spin {
+    pub grow: bool,
+    pub reverse: bool,
+    pub frames: i32,
+}
+
+impl Spin {
+    /// Scale and angle in degrees (clockwise) at frame `f`.
+    pub fn at(&self, f: i32) -> (f32, f32) {
+        let t = (f as f32 / self.frames.max(1) as f32).clamp(0.0, 1.0);
+        if !self.grow {
+            return (1.0 - t, 360.0 - (f % 16) as f32 * 22.5);
+        }
+        let period = match f {
+            ..32 => 16,
+            ..64 => 32,
+            ..128 => 64,
+            _ => 128,
+        };
+        let turn = (f % period) as f32 * 360.0 / period as f32;
+        (t, if self.reverse { turn } else { 360.0 - turn })
+    }
 }
 
 /// A character jolt: offsets, one for each step of `step_ms`.
@@ -234,29 +249,22 @@ pub struct Jolt {
     pub step_ms: u64,
 }
 
-/// Reads a mouth track: UTF-16 text of comma separated numbers.
-fn parse_lip(bytes: &[u8]) -> Vec<f32> {
-    let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .collect();
-    String::from_utf16_lossy(&units)
-        .trim_start_matches('\u{feff}')
-        .split(',')
-        .filter_map(|v| v.trim().parse().ok())
-        .collect()
-}
-
 /// Mixer channel of movie sound.
-const MOVIE_AUDIO: i32 = 99;
+pub(crate) const MOVIE_AUDIO: i32 = 99;
 
 pub struct Runtime {
     pub assets: Assets,
     pub scene: Scene,
     pub config: Config,
-    text_table: Option<(String, MapFile)>,
+    pub(crate) text_table: Option<(String, MapFile)>,
+    /// 同級生 Remake: the name a script gave its text table (`Game.24`, sub
+    /// 2), without language and extension; kept until the next one.
+    pub(crate) table_stem: Option<String>,
+    /// The hero's name entered on the name screen (同級生 Remake).
     /// Set when a callback yields.
     pub pause: Option<Pause>,
+    /// The `.ax` file of the `Anime` class (see [`crate::anime`]).
+    pub(crate) ax: crate::anime::Loaded,
     /// Engine calls not carried out yet, by name, with counts.
     pub unhandled: BTreeMap<String, u64>,
     /// Sound files the scripts asked for that are not in the game.
@@ -264,16 +272,28 @@ pub struct Runtime {
     /// Engine calls carried out.
     pub handled: u64,
     /// Position of the last text line shown in its table.
-    last_text: Option<usize>,
+    pub(crate) last_text: Option<usize>,
     /// Number of options whose bodies ran before the next selection.
-    option_count: usize,
+    pub(crate) option_count: usize,
+    /// The option number N of each option (the value pushed before it),
+    /// in list order.
+    pub(crate) option_numbers: Vec<i32>,
+    /// Shown status of each option of the selection that is up (同級生
+    /// Remake only; empty otherwise).
+    pub choice_status: Vec<crate::games::doukyuusei::select::Status>,
     /// Labels of the selection that is up.
     pub choices: Vec<String>,
     /// Set by the frontend when the player clicked; read by input polls.
     pub clicked: bool,
+    /// きまぐれテンプテーション: the mouse's wheel counter, read by
+    /// `Mouse.4` and set by `Mouse.5`.
+    pub wheel: crate::games::kimaten1::commands::Wheel,
+    /// Set by the frontend when the player cancelled (secondary click,
+    /// Escape) while the script polls the input; read by the poll for 257.
+    pub cancelled: bool,
     /// Longest time of the character changes since they were last
     /// applied (game command 13).
-    character_time: i32,
+    pub(crate) character_time: i32,
     /// Sound output; disabled unless the frontend plays sound.
     pub audio: Mixer,
     /// Voice file of the current message, for the backlog.
@@ -283,7 +303,7 @@ pub struct Runtime {
     /// played.
     pub lip: Option<(Vec<f32>, f32)>,
     /// The last mouth track, for the voice loop.
-    lip_track: Option<Vec<f32>>,
+    pub(crate) lip_track: Option<Vec<f32>>,
     /// Settings and what was seen, kept across saves.
     pub system: crate::system::SystemData,
     /// Set when the system data changed and should be stored.
@@ -292,39 +312,86 @@ pub struct Runtime {
     pub read_before: bool,
     /// Movie file set up by `Movie.0`, played by `Movie.2`.
     pub movie: Option<String>,
+    /// A movie was set up that is not played here (a moving background
+    /// of `Movie.1`, or a game's own movie command); the next `Movie.3`
+    /// answers 1 for it, as the original does after playing it.
+    pub(crate) movie_unplayed: bool,
     /// Character jolts (command 13, sub 7) for the frontend to play: slot
     /// and four offsets.
     pub jolts: Vec<(i32, Jolt)>,
     /// Text of the next message (Japanese builds put it in the script and
     /// pass it to `BackLog.3` before `MesWnd.3` shows it).
-    pending_text: Option<String>,
+    pub(crate) pending_text: Option<String>,
     /// Script of the current message, for its read key (the text is shown
     /// from a library function, so the VM is in `liblary.lib` by then).
-    message_script: String,
+    pub(crate) message_script: String,
     /// Buttons of the action menu that is up.
     pub actions: Vec<ActionButton>,
     /// The map that is up.
-    pub map: Option<crate::kimaten2::map::Map>,
+    pub map: Option<crate::games::kimaten2::map::Map>,
+    /// The screen of 同級生 Remake that is up.
+    pub panel: Option<crate::games::doukyuusei::Panel>,
+    /// The game's own mouse pointer of 同級生 Remake (`Game.27`, the hover
+    /// of the room's hot spots).
+    pub cursor: crate::games::doukyuusei::cursor::Cursor,
+    /// The screen of きまぐれテンプテーション that is up.
+    pub k1: Option<crate::games::kimaten1::Screen>,
+    /// The notices of きまぐれテンプテーション (`Game.44`): strips over the
+    /// scene that the script does not wait for.
+    pub k1_notices: crate::games::kimaten1::Notices,
+    /// きまぐれテンプテーション: the title menu opens on its extras page
+    /// (the script's argument of `Game.110`).
+    pub k1_title_extras: bool,
+    /// きまぐれテンプテーション: the pause being started blinks the notebook
+    /// button of the message window (`Game.10` sub 15).
+    pub k1_blink: bool,
+    /// きまぐれテンプテーション: the pause being started is a wait that
+    /// Enter, Ctrl or a click ends at once (`Game.1000`).
+    pub k1_keywait: bool,
+    /// きまぐれテンプテーション: the pause being started is a blocking
+    /// animation or effect wait, which neither skip mode nor a click ends
+    /// (`Game.1000`'s wait is cut short by its keys only).
+    pub k1_hold: bool,
+    /// きまぐれテンプテーション: the bar's jump button is running (skip to
+    /// the next choice), which the original treats as its scene skip
+    /// setting being on.
+    pub k1_scene_skip: bool,
+    /// The colour covering the screen when 同級生 Remake's name entry
+    /// opened: the page shows the background, and the cover comes back
+    /// when it is done.
+    pub cover_under_name: Option<u32>,
+    /// 同級生 Remake: the walking map loaded (`Game.20`).
+    pub town: Option<crate::games::doukyuusei::town::Town>,
     /// Sprite animations (class 19, subs 16 to 28).
-    sprites: crate::sprite::Sprites,
+    pub(crate) sprites: crate::sprite::Sprites,
     /// Second step of an effect, after the transition that started it.
-    then: Option<FollowUp>,
+    pub(crate) then: Option<FollowUp>,
     /// Pictures of the `.vo` timeline still to come, with their time
     /// from now in milliseconds (ふゆから、くるる。, command 1007), for the
     /// frontend to show.
-    pub vo_steps: Vec<(u32, crate::vo::Step)>,
+    pub vo_steps: Vec<(u32, crate::games::fuyukuru::vo::Step)>,
     /// Size of the screen quake to start (command 993, sub 2).
-    quake_mode: i32,
+    pub(crate) quake_mode: i32,
+    /// The staff roll of 景の海のアペイリア ～カサブランカの騎士～ is on and
+    /// takes no click or skip (bit 11 of global 55 was clear).
+    pub(crate) roll_locked: bool,
+    /// A click or the skip mode ended the staff roll before its end.
+    pub(crate) roll_cut: bool,
     /// Music set up by `Music.5`, by channel, for `Music.4` to start.
-    queued_music: BTreeMap<i32, String>,
+    pub(crate) queued_music: BTreeMap<i32, String>,
     /// Set by the game's auto save point (ふゆから、くるる。, command 14);
     /// the frontend saves at the next message.
     pub auto_save: bool,
+    /// What 景の海のアペイリア's `Game.12` has put up, for its CG mode.
+    pub(crate) cg_track: crate::games::apeiria::omake::CgTrack,
+    /// Values the scripts wrote to the original's XML configuration
+    /// (`Xml.1`); the rest read as the configuration the games ship.
+    pub(crate) xml: HashMap<String, i32>,
 }
 
 /// Second step of a two-step effect.
 #[derive(Debug, Clone, Copy)]
-enum FollowUp {
+pub(crate) enum FollowUp {
     /// Take the flash picture away through a rule mask.
     EndFlash { frames: i32, rule: u32 },
     /// Back to normal size, over `frames`.
@@ -333,41 +400,20 @@ enum FollowUp {
     FlushWhite,
     /// "pic_flush": from white back to the scene over `frames`.
     FlushEnd { frames: i32 },
+    /// 同級生 Remake: the intro's colour picture goes into the
+    /// background and the intro is over.
+    EndIntro,
+    /// 景の海のアペイリア: the mail forward screen takes input once it has
+    /// faded in.
+    MailChoice,
+    /// なないろリンカネーション: the staff roll is over (or was cut short),
+    /// and its music stops.
+    EndStaff,
+    /// 景の海のアペイリア ～カサブランカの騎士～: the staff roll is over.
+    EndRoll,
 }
 
-/// Engine calls of ふゆから、くるる。 that need nothing from this runtime,
-/// read from the executable and the library scripts.
-fn fuyukuru_nothing_to_do(class: i32, sub: i32) -> bool {
-    matches!(
-        (class, sub),
-        // Set up at the start: message window (MesWnd.1 clears its text
-        // for a new page; this runtime lays out each message itself), font
-        // size, input, sound channels, the one-line message, menus.
-        (MESWND, 1)
-            | (10, 0 | 1)
-            | (12, 5)
-            | (17, 0)
-            | (24, 0 | 2)
-            | (UI, 2..=4)
-            // Select.0(-1): selection settings; the selection itself is
-            // `Game.20`.
-            | (1, 0)
-            // The original rebuilds its scene after a load from a store of
-            // variables (Save.2 reads one, 4 writes, 5 and 6 delete) and
-            // keeps its own backlog (BackLog.0..3) and message records
-            // (MesWnd.3 with `Game.23` text); this runtime saves the scene
-            // and keeps its own backlog.
-            | (27, 2 | 4 | 5 | 6)
-            | (BACKLOG, 0..=3)
-            | (MESWND, 3)
-            // Settings read from the original's XML configuration: scene
-            // skip, movie playback, auto read, the one-line message. Read
-            // as 0 (off).
-            | (25, 0 | 1)
-    )
-}
-
-fn host_error(msg: impl Into<String>) -> silky_vm::Error {
+pub(crate) fn host_error(msg: impl Into<String>) -> silky_vm::Error {
     silky_vm::Error::Host(msg.into())
 }
 
@@ -375,46 +421,72 @@ impl Runtime {
     pub fn new(mut assets: Assets, config: Config) -> Self {
         assets.set_language(config.language);
         let audio = config.audio.clone();
+        let title = assets.game().title;
+        let system = crate::system::SystemData::for_title(title);
         Self {
             assets,
             scene: Scene::default(),
             config,
             text_table: None,
+            table_stem: None,
             pause: None,
+            ax: None,
             unhandled: BTreeMap::new(),
             missing_sounds: Default::default(),
             handled: 0,
             last_text: None,
             option_count: 0,
+            option_numbers: Vec::new(),
+            choice_status: Vec::new(),
             choices: Vec::new(),
             clicked: false,
+            wheel: Default::default(),
+            cancelled: false,
             character_time: 0,
             jolts: Vec::new(),
             audio,
             voice: None,
             lip: None,
             lip_track: None,
-            system: Default::default(),
+            system,
             system_changed: false,
             read_before: false,
             movie: None,
+            movie_unplayed: false,
             pending_text: None,
             message_script: String::new(),
             actions: Vec::new(),
             map: None,
+            panel: None,
+            cursor: Default::default(),
+            k1: None,
+            k1_notices: Default::default(),
+            k1_title_extras: false,
+            k1_blink: false,
+            k1_keywait: false,
+            k1_hold: false,
+            k1_scene_skip: false,
+            cover_under_name: None,
+            town: None,
             sprites: Default::default(),
             then: None,
             vo_steps: Vec::new(),
             quake_mode: 0,
+            roll_locked: false,
+            roll_cut: false,
             queued_music: BTreeMap::new(),
             auto_save: false,
+            cg_track: crate::games::apeiria::omake::CgTrack::new(
+                crate::games::apeiria::omake::tables(title),
+            ),
+            xml: HashMap::new(),
         }
     }
 
     /// Runs the second step of an effect if one is due: changes the scene
     /// and sets [`Runtime::pause`] to its transition (or leaves it empty
     /// when effects are turned off). False if none is due.
-    pub fn follow_up(&mut self) -> bool {
+    pub fn follow_up(&mut self, vm: &mut Vm) -> bool {
         let Some(step) = self.then.take() else {
             return false;
         };
@@ -437,11 +509,64 @@ impl Runtime {
                 self.scene.cover = None;
                 self.transition(frames, None)
             }
+            FollowUp::EndIntro => {
+                self.end_intro();
+                Flow::Continue
+            }
+            FollowUp::MailChoice => {
+                self.pause = Some(Pause::Choice);
+                Flow::Yield
+            }
+            FollowUp::EndRoll => {
+                self.roll_locked = false;
+                // The staff roll answers once it is over.
+                vm.push(std::mem::take(&mut self.roll_cut) as i32);
+                Flow::Continue
+            }
+            FollowUp::EndStaff => {
+                self.stop_music();
+                Flow::Continue
+            }
         };
         if matches!(flow, Flow::Continue) {
             self.pause = None;
         }
         true
+    }
+
+    /// The value the scripts wrote to the original's configuration at
+    /// `path`, or `default` when none did.
+    pub(crate) fn config_value(&self, path: &str, default: i32) -> i32 {
+        self.xml.get(path).copied().unwrap_or(default)
+    }
+
+    /// Whether the staff roll is running.
+    pub(crate) fn rolling(&self) -> bool {
+        matches!(self.then, Some(FollowUp::EndRoll))
+    }
+
+    /// Notes that a cancel key or the secondary click cut the staff roll short.
+    pub(crate) fn cut_roll(&mut self) {
+        if matches!(self.then, Some(FollowUp::EndRoll)) {
+            self.roll_cut = true;
+        }
+    }
+
+    /// Presets a value of the original's XML configuration, as if a script
+    /// had written it (`Xml.1`): what `Xml.0` returns for `path` after this.
+    pub fn set_xml(&mut self, path: &str, value: i32) {
+        self.xml.insert(path.to_string(), value);
+    }
+
+    /// The original's scene skip setting (`/Config/SceneSkip`), off unless
+    /// a script wrote it.
+    pub(crate) fn scene_skip(&self) -> bool {
+        scene_skip_on(&self.xml, self.k1_scene_skip)
+    }
+
+    /// Sets a configuration value.
+    pub(crate) fn xml_set(&mut self, path: &str, value: i32) {
+        self.xml.insert(path.to_string(), value);
     }
 
     /// Script the current message is in (lowercase).
@@ -457,16 +582,87 @@ impl Runtime {
 
     /// Notes that the option bodies of a list are about to run (see
     /// [`Vm::run_all_options`]); the selection call that follows shows
-    /// that many options.
-    pub fn begin_options(&mut self, count: usize) {
-        self.option_count = count;
+    /// one option per number, the values pushed before the options.
+    ///
+    /// Options can come in several runs before one selection, when the
+    /// script tests a flag before each (先輩が私の妄想にドージンする
+    /// hides the routes already taken so); the runs add up.
+    pub fn begin_options(&mut self, numbers: &[i32]) {
+        if self.option_count == 0 {
+            self.option_numbers.clear();
+        }
+        self.option_numbers.extend_from_slice(numbers);
+        self.option_count = self.option_numbers.len();
+    }
+
+    /// Whether runs of options were taken for a selection that has not
+    /// come yet, so that the next run adds to them.
+    pub fn options_pending(&self) -> bool {
+        self.option_count > 0
     }
 
     /// Returns the option picked (from 0) to the script; call after
     /// [`Pause::Choice`].
     pub fn answer_choice(&mut self, vm: &mut Vm, index: usize) {
         self.choices.clear();
+        self.choice_status.clear();
+        // The options are used up: the next run of options starts a new
+        // list.
+        self.option_count = 0;
+        // 同級生 Remake's selection takes its status plate down again.
+        self.scene.plate = false;
+        // The mail forward screen answers with the mail picked.
+        if let Some(ms) = self.scene.mail_select.as_mut().filter(|m| m.shown) {
+            let result = ms.answer(index);
+            ms.shown = false;
+            vm.push(result);
+            return;
+        }
+        // 先輩が私の妄想にドージンする and きまぐれテンプテーション: the
+        // result is the option's own number plus one, so the scripts tell
+        // the options apart when some are hidden. Elsewhere the numbers run
+        // 0, 1, 2... and the place in the list is used.
+        if matches!(
+            self.assets.game().title,
+            silky_format::game::Title::Doujin | silky_format::game::Title::Kimaten1
+        ) {
+            if let Some(&n) = self.option_numbers.get(index) {
+                vm.push(n + 1);
+                return;
+            }
+        }
         vm.push(index as i32 + 1);
+    }
+
+    /// A left click at (`x`, `y`) game pixels on the mail forward screen,
+    /// through its area file. Returns whether the click was taken; when it
+    /// ends the screen the mail picked goes back to the script.
+    pub fn mail_select_click(&mut self, vm: &mut Vm, x: i32, y: i32) -> bool {
+        use crate::games::apeiria::mail_select::AREAS;
+        let Some(ms) = self.scene.mail_select.as_mut().filter(|m| m.shown) else {
+            return false;
+        };
+        let areas = crate::screens::area_file(&self.assets, AREAS);
+        let result = ms.click_at(&areas, x, y);
+        if let Some(result) = result {
+            ms.shown = false;
+            self.choices.clear();
+            self.choice_status.clear();
+            self.scene.plate = false;
+            vm.push(result);
+        }
+        true
+    }
+
+    /// The pointer moved to (`x`, `y`) game pixels over the mail forward
+    /// screen; whether the look of the screen changed.
+    pub fn mail_select_hover(&mut self, x: i32, y: i32) -> bool {
+        use crate::games::apeiria::mail_select::AREAS;
+        let Some(ms) = self.scene.mail_select.as_mut().filter(|m| m.shown) else {
+            return false;
+        };
+        let areas = crate::screens::area_file(&self.assets, AREAS);
+        ms.hover_at(&areas, x, y)
     }
 
     /// Game state for a save file: interpreter, scene and text table. Take
@@ -477,6 +673,18 @@ impl Runtime {
             scene: self.scene.clone(),
             text_table: self.text_table.as_ref().map(|t| t.0.clone()),
             last_text: self.last_text,
+            town: self
+                .town
+                .as_ref()
+                .filter(|_| self.scene.town.is_some())
+                .map(|t| {
+                    let mut log = t.log.clone();
+                    log.picture = t.picture.clone();
+                    log.over = t.over.clone();
+                    log.sheets = t.sheets.clone();
+                    log
+                }),
+            at_panel: matches!(self.panel, Some(crate::games::doukyuusei::Panel::Town)),
         }
     }
 
@@ -490,6 +698,10 @@ impl Runtime {
                 .map_err(|e| silky_vm::Error::Host(e.to_string()))
         })
         .map_err(|e| crate::Error::Invalid(e.to_string()))?;
+        self.table_stem = state
+            .text_table
+            .as_deref()
+            .and_then(crate::games::doukyuusei::table_stem_of);
         self.text_table = match state.text_table {
             Some(name) => {
                 let map = MapFile::parse(&self.assets.data(&name)?)?;
@@ -499,6 +711,26 @@ impl Runtime {
         };
         self.scene = state.scene;
         self.last_text = state.last_text;
+        // The map is built again from what the scripts set up, as the
+        // original's load does; the view is drawn from the byte variables
+        // as they are now.
+        self.town = match &state.town {
+            Some(log) => Some(crate::games::doukyuusei::town::Town::replay(
+                log,
+                &mut self.assets,
+                vm,
+            )?),
+            None => None,
+        };
+        self.refresh_town(&vm.bytes);
+        self.panel = state
+            .at_panel
+            .then_some(crate::games::doukyuusei::Panel::Town);
+        if state.at_panel {
+            // What the replay writes into the flag word of a map load.
+            let g = vm.var_g(55).int();
+            vm.set_g(55, (g & !0x400 & !0x4000) | 0x4 | 0x8);
+        }
         self.stop_sound();
         for (ch, file) in self.scene.music.clone() {
             self.play(Bus::Music, Kind::Music, ch, &file)?;
@@ -506,12 +738,13 @@ impl Runtime {
         self.pause = None;
         self.option_count = 0;
         self.choices.clear();
+        self.choice_status.clear();
         Ok(())
     }
 
     /// Stops all sound.
     pub fn stop_sound(&mut self) {
-        for bus in [Bus::Music, Bus::Effect, Bus::Voice] {
+        for bus in [Bus::Music, Bus::Effect, Bus::HEffect, Bus::Voice] {
             self.audio.stop_bus(bus);
         }
     }
@@ -521,14 +754,19 @@ impl Runtime {
         self.stop_sound();
         self.scene = Scene::default();
         self.text_table = None;
+        self.table_stem = None;
+        self.town = None;
+        self.panel = None;
         self.pause = None;
         self.last_text = None;
         self.option_count = 0;
         self.choices.clear();
+        self.choice_status.clear();
         self.character_time = 0;
         self.lip = None;
         self.jolts.clear();
         self.clicked = false;
+        self.cancelled = false;
     }
 
     /// Returns the result of an extras screen to the script: -1 to leave,
@@ -551,8 +789,15 @@ impl Runtime {
             .movie
             .clone()
             .ok_or_else(|| crate::Error::Invalid("no movie set up".into()))?;
-        let file = self.assets.read(Kind::Movie, &name)?;
-        let stream = Arc::new(crate::movie::mpeg_stream(&file)?);
+        let game = self.assets.game();
+        let file = match self.assets.read(Kind::Movie, &name) {
+            Ok(file) => file,
+            Err(e) if game.title == Title::Doujin => {
+                crate::games::doujin::movie_file(&game.root, &name).ok_or(e)?
+            }
+            Err(e) => return Err(e),
+        };
+        let stream = Arc::new(crate::movie::movie_stream(file)?);
         let movie = crate::movie::Movie::open(stream.clone())?;
         if self.audio.enabled() {
             self.audio
@@ -561,6 +806,16 @@ impl Runtime {
                 });
         }
         Ok(movie)
+    }
+
+    /// Starts the sound of a movie stream apart from the movie player.
+    pub(crate) fn start_movie_sound(&mut self, stream: Arc<Vec<u8>>) {
+        if self.audio.enabled() {
+            self.audio
+                .play_later(Bus::Music, MOVIE_AUDIO, false, 1.0, move || {
+                    crate::movie::decode_audio(stream).map(Arc::new)
+                });
+        }
     }
 
     /// Position of the movie sound in ms, while it plays; `Some(None)`
@@ -573,14 +828,31 @@ impl Runtime {
         }
     }
 
+    /// Whether the program maps volumes the way casablanca.exe does (and
+    /// apeiria.exe, which has the same engine code): through a DirectSound
+    /// attenuation in dB, see [`db_gain`].
+    fn db_volumes(&self) -> bool {
+        let game = self.assets.game();
+        game.engine.build.is_some_and(|b| {
+            b.exe.eq_ignore_ascii_case("casablanca.exe")
+                || b.exe.eq_ignore_ascii_case("apeiria.exe")
+        })
+    }
+
     /// Applies the volume settings to the mixer.
     pub fn apply_volumes(&self) {
         let st = &self.system.settings;
         let master = if st.master_on { st.master } else { 0.0 };
-        let v = |on: bool, x: f32| if on { x * master } else { 0.0 };
+        let db = self.db_volumes();
+        let v = |on: bool, x: f32| match (on, db) {
+            (false, _) => 0.0,
+            (true, true) => db_gain(x, master),
+            (true, false) => x * master,
+        };
         self.audio.set_volume(Bus::Music, v(st.music_on, st.music));
         self.audio
             .set_volume(Bus::Effect, v(st.effects_on, st.effects));
+        self.audio.set_volume(Bus::HEffect, v(true, HEFFECT_VOLUME));
         self.audio.set_volume(Bus::Voice, v(st.voice_on, st.voice));
     }
 
@@ -590,16 +862,35 @@ impl Runtime {
         self.play(Bus::Music, Kind::Music, 0, file)
     }
 
+    /// Plays a track once (the music mode).
+    pub fn play_music_once(&mut self, file: &str) -> crate::Result<()> {
+        self.audio.stop_bus(Bus::Music);
+        // なないろリンカネーション has no loop flag in its play call: a
+        // file loops exactly when its own `smpl` chunk says so.
+        let own_loop = self.assets.game().title == silky_format::game::Title::Nanairo
+            && self
+                .assets
+                .read(Kind::Music, file)
+                .ok()
+                .and_then(|d| silky_format::wav::parse(&d).ok())
+                .is_some_and(|w| w.loop_frames.is_some());
+        self.play_with(Bus::Music, Kind::Music, 0, file, own_loop)
+    }
+
     pub fn stop_music(&mut self) {
         self.audio.stop_bus(Bus::Music);
     }
 
     /// Re-reads the current message in the configured language.
-    pub fn set_language(&mut self, language: Language) {
+    pub fn set_language(&mut self, vm: &Vm, language: Language) {
         self.config.language = language;
         // Japanese builds: scripts loaded from now on use the translation
         // folder (or not); the message shown stays as it is.
         self.assets.set_language(language);
+        if self.assets.game().title == silky_format::game::Title::Doukyuusei {
+            self.doukyuusei_relanguage(vm);
+            return;
+        }
         let section = language.map_section();
         if let (Some(index), Some((_, map))) = (self.last_text, &self.text_table) {
             if self.scene.text.is_some() {
@@ -651,166 +942,49 @@ impl Runtime {
         vm.push(result);
     }
 
+    /// The name entry is done: keeps the name in the raw area and goes
+    /// on without a result.
+    pub fn finish_name(&mut self, vm: &mut Vm, name: &str) {
+        self.panel = None;
+        if let Some(c) = self.cover_under_name.take() {
+            self.scene.cover = Some(c);
+        }
+        Self::store_hero_name(vm, name);
+    }
+
     /// Answers the action menu or the map with a button's result.
     pub fn answer_action(&mut self, vm: &mut Vm, result: i32) {
         self.actions.clear();
         self.map = None;
+        self.k1 = None;
+        // 同級生 Remake's room takes its status plate down; the walking
+        // maps leave it up.
+        if let Some(crate::games::doukyuusei::Panel::Room(r)) = self.panel.take() {
+            if !r.is_plain() {
+                self.scene.plate = false;
+            }
+        }
         vm.push(result);
     }
 
-    /// きまぐれテンプテーション2's E-mote calls (command 10, read from the
-    /// executable): 6 load the two files of a costume, 7 face, 9 show,
-    /// 11 hide, 12 and 13 pose, 16 `a` timeline, 17 a number kept on each
-    /// model that this runtime does not use. False for the others.
-    fn kimaten2_emote(&mut self, args: &[Value], sub: i32) -> bool {
-        let args = &args[..args.len().saturating_sub(1)];
-        let n = |i: usize| args.get(i).map(Value::int).unwrap_or(0);
-        let emote = &mut self.scene.emote;
-        match (sub, args.len()) {
-            (6, 2) => {
-                let names: Vec<String> = args
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(|s| s.to_ascii_lowercase())
-                    .collect();
-                let first = names.iter().find(|n| n.contains("_h0007"));
-                let second = names.iter().find(|n| n.contains("_h0813"));
-                let (Some(a), Some(b)) = (first, second) else {
-                    return false;
-                };
-                let files = [a.clone(), b.clone()];
-                if emote.as_ref().map(|e| &e.files) != Some(&files) {
-                    *emote = Some(crate::scene::Emote {
-                        files,
-                        ..Default::default()
-                    });
-                }
-            }
-            (7, 2) => emote.iter_mut().for_each(|e| e.face = Some((n(1), n(0)))),
-            (12 | 13, 1) => emote.iter_mut().for_each(|e| e.pose = Some(n(0))),
-            (16, 1) => emote.iter_mut().for_each(|e| e.sub = Some(n(0))),
-            (17, 1) => {}
-            // Scene skip point (0x497410): with the original's "skip H
-            // scenes" setting on, it ends the scene here. That setting is
-            // not offered, so it does nothing, as with the setting off.
-            (4, 0) => {}
-            (9, 0) => emote.iter_mut().for_each(|e| e.visible = true),
-            (11, 0) => emote.iter_mut().for_each(|e| e.visible = false),
-            _ => return false,
-        }
-        true
-    }
-
-    /// きまぐれテンプテーション2's standing E-mote models (command 40, read
-    /// from the executable at 0x4c6000; the slot is the last value except
-    /// for sub 1): 0 and 12 load into a slot (frames, size in percent,
-    /// the two files, slot; 12 has one more value first), 1 face (slot,
-    /// extra, face), 15 main timeline, 14 `a` timeline, 13 a number kept
-    /// on the model, 8 move by (dy, dx), 3 remove one (frames, slot), 4 remove all (frames),
-    /// 16 the mouth track of the voice. The frames are kept for sub 2,
-    /// which crossfades like command 13. False for the others.
-    fn kimaten2_emotes(&mut self, args: &[Value], sub: i32) -> bool {
-        let args = &args[..args.len().saturating_sub(1)];
-        let n = |i: usize| args.get(i).map(Value::int).unwrap_or(0);
-        let last = n(args.len().saturating_sub(1));
-        match (sub, args.len()) {
-            (0, 5) | (12, 6) => {
-                let names: Vec<String> = args
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(|s| s.to_ascii_lowercase())
-                    .collect();
-                // Standing models pair `_h0007` (first file) with
-                // `_h0813`; H mode models (`hg030100_10`, `_11`) come in
-                // the same places, and the script keeps `_10` first.
-                let (a, b) = match (
-                    names.iter().find(|n| n.contains("_h0007")),
-                    names.iter().find(|n| n.contains("_h0813")),
-                ) {
-                    (Some(a), Some(b)) => (a, b),
-                    _ if names.len() == 2 && names.iter().all(|n| n.starts_with("hg")) => {
-                        (names.iter().min().unwrap(), names.iter().max().unwrap())
-                    }
-                    _ => return false,
-                };
-                let scale = n(args.len() - 4);
-                self.character_time = self.character_time.max(n(args.len() - 5));
-                let place = crate::scene::Place::standing(last, scale, a);
-                let files = [a.clone(), b.clone()];
-                self.scene.emotes.insert(
-                    last,
-                    crate::scene::Emote {
-                        files,
-                        visible: true,
-                        place: Some(place),
-                        ..Default::default()
-                    },
-                );
-            }
-            (1, 3) => {
-                if let Some(e) = self.scene.emotes.get_mut(&n(0)) {
-                    e.face = Some((n(2), n(1)));
-                }
-            }
-            (13..=15, 2) => {
-                if let Some(e) = self.scene.emotes.get_mut(&last) {
-                    match sub {
-                        14 => e.sub = Some(n(0)),
-                        15 => e.pose = Some(n(0)),
-                        _ => {}
-                    }
-                }
-            }
-            // (dy, dx, slot): moves the driver position (0x45aa00).
-            (8, 3) => {
-                if let Some(p) = self
-                    .scene
-                    .emotes
-                    .get_mut(&last)
-                    .and_then(|e| e.place.as_mut())
-                {
-                    p.x += n(1);
-                    p.y += n(0);
-                }
-            }
-            (3, 2) => {
-                self.scene.emotes.remove(&last);
-                self.character_time = self.character_time.max(n(0));
-            }
-            (4, 1) => {
-                self.scene.emotes.clear();
-                self.character_time = self.character_time.max(n(0));
-            }
-            (16, 1) => {
-                let Some(name) = args[0].as_str() else {
-                    return false;
-                };
-                self.lip_track = None;
-                self.lip = match self.assets.data(name) {
-                    Ok(bytes) => {
-                        let track = parse_lip(&bytes);
-                        self.lip_track = Some(track.clone());
-                        Some((track, 0.0))
-                    }
-                    Err(_) => {
-                        self.note_unhandled(format!("missing {name}"));
-                        None
-                    }
-                };
-            }
-            _ => return false,
-        }
-        true
+    /// Closes a screen of きまぐれテンプテーション whose call returns
+    /// nothing.
+    pub fn close_k1(&mut self) {
+        self.k1 = None;
     }
 
     /// Sprite calls of ふゆから、くるる。 besides loading the title
     /// picture (see [`crate::sprite`]). `None` for calls it does not know.
-    fn sprite(&mut self, vm: &mut Vm, sub: i32, args: &[Value]) -> Option<Flow> {
+    pub(crate) fn sprite(&mut self, vm: &mut Vm, sub: i32, args: &[Value]) -> Option<Flow> {
         use crate::sprite::{Call, Effect};
         let n = |i: usize| args.get(i).map(Value::int).unwrap_or(0);
         match (sub, args.len()) {
             // Set up at the start: create (0), clear (2), order (13).
             (0, 5) | (2, 1) | (13, 2) => return Some(Flow::Continue),
+            // (x, y, sprite): moves a sprite. The 2017 scripts only put
+            // sprite 6, the copy of the screen a shake moves, back at
+            // (0, 0); the runtime shakes the whole frame instead.
+            (13, 3) => return Some(Flow::Continue),
             // (sprite): hide (10), show (11). Hiding sprite 6 takes the
             // dimming away.
             (10, 1) => {
@@ -820,10 +994,36 @@ impl Runtime {
                 return Some(Flow::Continue);
             }
             (11, 1) => return Some(Flow::Continue),
+            // 先輩が私の妄想にドージンする: (source, y, x, target, height,
+            // width, target y, target x) lays the help picture over the
+            // copy of the screen that the following crossfade fades away,
+            // so the picture shows at once.
+            (5, 8) if self.assets.game().title == Title::Doujin => {
+                self.scene.cut_next_fade = true;
+                return Some(Flow::Continue);
+            }
             // Copy between sprites, at every picture change: the new
             // picture is drawn over sprite 6, which ends a dimming.
             (3, 9) => {
                 self.scene.dim = None;
+                if self.assets.game().title == Title::Nanairo {
+                    let a: Vec<i32> = args.iter().map(Value::int).collect();
+                    crate::games::nanairo::stage::copied(&mut self.scene, &a);
+                }
+                // 同級生 Remake: the window of a layer's picture copied
+                // onto the screen (sprite 0) sets what the layer shows.
+                // Values: flag, source, source y, source x, target, height,
+                // width, target y, target x.
+                if self.assets.game().title == silky_format::game::Title::Doukyuusei
+                    && n(4) == 0
+                    && (n(7), n(8)) == (0, 0)
+                    && self.scene.layers.contains_key(&n(1))
+                {
+                    match (n(3), n(2)) {
+                        (0, 0) => self.scene.layer_view.remove(&n(1)),
+                        view => self.scene.layer_view.insert(n(1), view),
+                    };
+                }
                 return Some(Flow::Continue);
             }
             _ => {}
@@ -854,54 +1054,120 @@ impl Runtime {
         }
     }
 
-    fn skip(&mut self, name: String, vm: &mut Vm, class: i32, sub: i32) {
+    /// The `.ax` file loaded, read again after a saved game is loaded.
+    pub(crate) fn ax(&mut self) -> crate::Result<Option<Arc<silky_format::ax::Ax>>> {
+        let Some(file) = self.scene.anime.file.clone() else {
+            return Ok(None);
+        };
+        if let Some((name, ax)) = &self.ax {
+            if *name == file {
+                return Ok(Some(ax.clone()));
+            }
+        }
+        let ax = Arc::new(silky_format::ax::Ax::parse(&self.assets.data(&file)?)?);
+        self.ax = Some((file, ax.clone()));
+        Ok(Some(ax))
+    }
+
+    /// One call of the `Anime` class; false if not known.
+    fn anime_call(&mut self, sub: i32, args: &[Value]) -> crate::Result<bool> {
+        if sub == 0 {
+            let Some(file) = args.last().and_then(Value::as_str) else {
+                return Ok(false);
+            };
+            self.scene.anime.load(file);
+            self.ax()?;
+            return Ok(true);
+        }
+        let ax = self.ax()?;
+        Ok(self.scene.anime.call(ax.as_deref(), sub, args))
+    }
+
+    /// Steps the `Anime` programs `frames` frames; true if a cell was
+    /// drawn.
+    pub fn tick_anime(&mut self, frames: u32) -> bool {
+        if frames == 0 || !self.scene.anime.active() {
+            return false;
+        }
+        match self.ax() {
+            Ok(Some(ax)) => self.scene.anime.tick(&ax, frames),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn skip(&mut self, name: String, vm: &mut Vm, class: i32, sub: i32) {
         *self.unhandled.entry(name).or_default() += 1;
-        if native::returns_value(self.assets.game().title, class, sub) {
+        if native::returns_value(
+            self.assets.game().title,
+            &self.assets.game().engine,
+            class,
+            sub,
+        ) {
             vm.push(0);
         }
     }
 
-    /// きまぐれテンプテーション2: marks the picture on screen as seen in
-    /// the CG mode when it is one of its pictures (the engine does this as
-    /// a picture change is committed).
-    fn register_cg(&mut self, vm: &mut Vm) {
-        if self.assets.game().title != Title::Kimaten2 {
-            return;
-        }
-        let Some(bg) = &self.scene.background else {
-            return;
-        };
-        let layers = self.scene.overlays.values().map(String::as_str);
-        if crate::omake::register_cg(&mut vm.bytes, bg, layers).is_some() {
-            vm.set_var_b(crate::omake::CG_ANY, 1);
-        }
-    }
-
     /// Pauses for a transition of `frames`, or goes on at once.
-    fn transition(&mut self, frames: i32, rule: Option<u32>) -> Flow {
+    pub(crate) fn transition(&mut self, frames: i32, rule: Option<u32>) -> Flow {
+        if self.assets.game().title == Title::Kimaten1 {
+            crate::games::kimaten1::effects::applied(
+                &mut self.scene.effects,
+                self.scene.background.as_deref(),
+            );
+        }
         let scale = self.system.settings.effect_scale();
         let ms = (frames_ms(frames) as f32 * scale) as u32;
+        self.pause_for(ms, rule)
+    }
+
+    /// Pauses for `ms` milliseconds of transition, or goes on at once.
+    pub(crate) fn pause_for(&mut self, ms: u32, rule: Option<u32>) -> Flow {
         if ms == 0 {
             return Flow::Continue;
         }
-        self.pause = Some(Pause::Transition(Transition { ms, rule }));
+        self.pause = Some(Pause::Transition(Transition {
+            ms,
+            rule,
+            spin: None,
+            live: false,
+        }));
         Flow::Yield
     }
 
     /// Screen, interface and shake calls. `None` for calls it does not
     /// know.
-    fn screen(&mut self, vm: &mut Vm, class: i32, sub: i32, args: &[Value]) -> Option<Flow> {
+    pub(crate) fn screen(
+        &mut self,
+        vm: &mut Vm,
+        class: i32,
+        sub: i32,
+        args: &[Value],
+    ) -> Option<Flow> {
         let n = |i: usize| args.get(i).map(Value::int).unwrap_or(0);
         let rule = |i: usize| Some(n(i).max(0) as u32);
         let colour = |v: i32| v as u32 & 0xff_ffff;
+        if self.assets.game().title == Title::Kimaten1 {
+            if let Some(flow) = self.k1_screen(class, sub, args) {
+                return Some(flow);
+            }
+        }
+        // なないろリンカネーション: a fade takes at least one frame (the
+        // scripts pass 0 for a cut, which shows one frame of the colour).
+        let fade = |frames: i32| {
+            if self.assets.game().title == Title::Nanairo {
+                frames.max(1)
+            } else {
+                frames
+            }
+        };
         Some(match (class, sub, args.len()) {
             (SCREEN, screen::FADE_OUT, 2) => {
                 self.scene.cover = Some(colour(n(1)));
-                self.transition(n(0), None)
+                self.transition(fade(n(0)), None)
             }
             (SCREEN, screen::FADE_IN, 1) => {
                 self.scene.cover = None;
-                self.transition(n(0), None)
+                self.transition(fade(n(0)), None)
             }
             (SCREEN, screen::RULE_OUT, 3) => {
                 self.scene.cover = Some(colour(n(2)));
@@ -920,14 +1186,25 @@ impl Runtime {
             (UI, ui_call::WAIT, 1) => {
                 let ms = n(0).max(0) as u32;
                 if ms > 0 {
-                    self.pause = Some(Pause::Transition(Transition { ms, rule: None }));
+                    // きまぐれテンプテーション: skip and clicks do not end it.
+                    self.k1_hold = self.assets.game().title == Title::Kimaten1;
+                    self.pause = Some(Pause::Transition(Transition {
+                        ms,
+                        rule: None,
+                        spin: None,
+                        live: false,
+                    }));
                     Flow::Yield
                 } else {
                     Flow::Continue
                 }
             }
             (UI, ui_call::POLL, 1) => {
-                let hit = n(0) == 256 && std::mem::take(&mut self.clicked);
+                let hit = match n(0) {
+                    256 => std::mem::take(&mut self.clicked),
+                    257 => std::mem::take(&mut self.cancelled),
+                    _ => false,
+                };
                 vm.push(hit as i32);
                 self.pause = Some(Pause::Frame);
                 Flow::Yield
@@ -946,7 +1223,18 @@ impl Runtime {
     }
 
     /// Starts a sound, decoded on another thread. Music loops.
-    fn play(&mut self, bus: Bus, kind: Kind, ch: i32, file: &str) -> crate::Result<()> {
+    pub(crate) fn play(&mut self, bus: Bus, kind: Kind, ch: i32, file: &str) -> crate::Result<()> {
+        self.play_with(bus, kind, ch, file, bus == Bus::Music)
+    }
+
+    fn play_with(
+        &mut self,
+        bus: Bus,
+        kind: Kind,
+        ch: i32,
+        file: &str,
+        looping: bool,
+    ) -> crate::Result<()> {
         if !self.audio.enabled() {
             return Ok(());
         }
@@ -968,6 +1256,9 @@ impl Runtime {
                     silky_format::game::Title::Kimaten2 => {
                         crate::system::Settings::voice_group_of_kimaten2(file)
                     }
+                    silky_format::game::Title::Doukyuusei => {
+                        crate::system::Settings::voice_group_of_doukyuusei(file)
+                    }
                     _ => crate::system::Settings::voice_group_of(file),
                 };
                 if st.voice_group_on[g] {
@@ -978,20 +1269,19 @@ impl Runtime {
             }
             _ => 1.0,
         };
-        self.audio
-            .play_later(bus, ch, bus == Bus::Music, gain, move || {
-                Ok(Arc::new(if key.ends_with(".ogg") {
-                    Pcm::from_ogg(&data)?
-                } else {
-                    Pcm::from_wav(&data)?
-                }))
-            });
+        self.audio.play_later(bus, ch, looping, gain, move || {
+            Ok(Arc::new(if key.ends_with(".ogg") {
+                Pcm::from_ogg(&data)?
+            } else {
+                Pcm::from_wav(&data)?
+            }))
+        });
         Ok(())
     }
 
     /// Music, effect and voice calls. Returns false for calls it does not
     /// know.
-    fn sound(
+    pub(crate) fn sound(
         &mut self,
         vm: &mut Vm,
         class: i32,
@@ -1001,8 +1291,11 @@ impl Runtime {
         let (bus, kind) = match class {
             MUSIC => (Bus::Music, Kind::Music),
             EFFECT => (Bus::Effect, Kind::Effect),
+            HEFFECT => (Bus::HEffect, Kind::Effect),
             _ => (Bus::Voice, Kind::Voice),
         };
+        // HEffect is a second set of effect channels (景の海のアペイリア
+        // plays its sound loops there), with its own volume.
         let ch = args.first().map(Value::int).unwrap_or(0);
         match (sub, args) {
             (sound::CHANNELS, [_]) => {}
@@ -1036,15 +1329,16 @@ impl Runtime {
             (5, [_, Value::Str(file)]) if bus == Bus::Music => {
                 self.queued_music.insert(ch, file.clone());
             }
-            // (channel, time): start the queued music. The original fades
-            // it in over the time; it starts at full volume here.
-            (4, [_, _]) if bus == Bus::Music => {
+            // (channel, time): start the queued music, fading it in over
+            // the time in frames.
+            (4, [_, t]) if bus == Bus::Music => {
                 if let Some(file) = self.queued_music.remove(&ch) {
                     self.scene.music.insert(ch, file.clone());
                     if self.system.music.insert(file.to_ascii_lowercase()) {
                         self.system_changed = true;
                     }
                     self.play(bus, kind, ch, &file)?;
+                    self.audio.fade_in(bus, ch, frames_ms(t.int()));
                 }
             }
             // Scripts poll this once a frame to wait for a sound to end.
@@ -1052,440 +1346,6 @@ impl Runtime {
             _ => return Ok(false),
         }
         Ok(true)
-    }
-
-    fn game(&mut self, vm: &mut Vm) -> silky_vm::Result<Flow> {
-        let mut args = vm.pop_statement();
-        let Some(Value::Int(command)) = args.pop() else {
-            return Err(host_error("game call without a command"));
-        };
-        let sub = match args.last() {
-            Some(Value::Int(s)) => *s,
-            _ => -1,
-        };
-        let title = self.assets.game().title;
-        if title == Title::Kimaten2 && command == ACTION_MENU {
-            self.actions = (0..7)
-                .filter_map(|i| {
-                    let v = vm.var_b(i) as u32;
-                    (v != 0).then_some(ActionButton {
-                        result: i as i32 + 1,
-                        icon: v % 100 % 50,
-                        tick: match v / 50 {
-                            0 => 0,
-                            1 => 1,
-                            _ => 2,
-                        },
-                    })
-                })
-                .collect();
-            self.handled += 1;
-            if self.actions.is_empty() {
-                vm.push(-1);
-                return Ok(Flow::Continue);
-            }
-            self.pause = Some(Pause::Actions);
-            return Ok(Flow::Yield);
-        }
-        if title == Title::Kimaten2 && command == MAP {
-            use crate::kimaten2::map;
-            // (voice set or -1, back button, which map)
-            let n = |i: usize| args.get(i).map(Value::int).unwrap_or(0);
-            let (voice, back, second) = (n(0), n(1) == 1, n(2) != 0);
-            if let Some(set) = map::VOICES
-                .get(voice.max(0) as usize)
-                .filter(|_| voice >= 0)
-            {
-                let file = set[vm.var_b(100) as usize % 3];
-                self.play(Bus::Voice, Kind::Voice, 0, file)?;
-            }
-            self.map = Some(map::Map {
-                second,
-                back,
-                bytes: (0..30).map(|i| vm.var_b(i)).collect(),
-                panel: None,
-            });
-            self.handled += 1;
-            self.pause = Some(Pause::Map);
-            return Ok(Flow::Yield);
-        }
-        if title == Title::Kimaten2 && command == cmd::H_MODE {
-            self.handled += 1;
-            self.pause = Some(Pause::HMode);
-            return Ok(Flow::Yield);
-        }
-        if title == Title::Kimaten2 && command == cmd::PORTRAIT && self.kimaten2_emote(&args, sub) {
-            self.handled += 1;
-            return Ok(Flow::Continue);
-        }
-        if title == Title::Kimaten2 && command == cmd::EMOTES && sub == 2 && args.len() == 1 {
-            let t = std::mem::take(&mut self.character_time);
-            self.handled += 1;
-            return Ok(self.transition(t, None));
-        }
-        if title == Title::Kimaten2 && command == cmd::EMOTES && self.kimaten2_emotes(&args, sub) {
-            self.handled += 1;
-            return Ok(Flow::Continue);
-        }
-        if title == Title::Kimaten2 && !KIMATEN2_SHARED.contains(&command) {
-            self.skip(format!("Game.{command}"), vm, GAME, command);
-            return Ok(Flow::Continue);
-        }
-        let plain = [cmd::TITLE, cmd::LOCALIZE, cmd::SPEAKER];
-        // A selection's last value is its window style (9, or -1 for the
-        // default), not a sub command.
-        if (sub >= 0 || command == cmd::SELECT) && !plain.contains(&command) {
-            args.pop();
-        }
-        let s = |i: usize| args.get(i).and_then(Value::as_str).map(str::to_string);
-        let n = |i: usize| args.get(i).map(Value::int).unwrap_or(0);
-        if command == cmd::CHARACTER && matches!(sub, 0 | 1 | 3 | 4 | 10) {
-            self.character_time = self.character_time.max(n(0));
-        }
-        if command == cmd::CHARACTER && sub == 14 {
-            self.character_time = self.character_time.max(n(2));
-        }
-        let scene = &mut self.scene;
-        match (command, sub, args.len()) {
-            (cmd::SPEAKER, row, 1) if row >= 0 => scene.speaker = Some(row),
-            (cmd::SPEAKER, _, 1) if s(0).is_some() => scene.speaker_name = s(0),
-            // Japanese builds: (style, question); the labels are the
-            // strings the option bodies left.
-            (cmd::SELECT, _, 2) if s(1).is_some() => {
-                scene.text = s(1).filter(|q| !q.is_empty());
-                self.choices = std::mem::take(&mut vm.option_labels);
-                self.option_count = 0;
-                self.pause = Some(Pause::Choice);
-                self.handled += 1;
-                return Ok(Flow::Yield);
-            }
-            (cmd::PORTRAIT, 6, 1) => scene.portrait = s(0).map(|b| (b, None)),
-            (cmd::PORTRAIT, 7, 1) => {
-                if let Some(p) = &mut scene.portrait {
-                    p.1 = s(0);
-                }
-            }
-            (cmd::PORTRAIT, 9, 0) => scene.portrait_visible = true,
-            // Erase the message window.
-            (cmd::PORTRAIT, 14, 0) => {
-                scene.text = None;
-                scene.speaker = None;
-            }
-            (cmd::PORTRAIT, 11, 0) => scene.portrait_visible = false,
-            // (colour, time) with the rule last: fade out to the colour
-            // through a rule mask.
-            (cmd::RULE_FADE_OUT, rule, 2) if title == Title::Fuyukuru => {
-                scene.cover = Some(n(0) as u32 & 0xff_ffff);
-                self.handled += 1;
-                return Ok(self.transition(n(1), Some(rule.max(0) as u32)));
-            }
-            (cmd::SNOW, on @ (0 | 1), 0) if title == Title::Fuyukuru => scene.snow = on == 0,
-            // "pic_flush": the screen jumps to 1.2 times its size, turns
-            // white and comes back over 16 frames.
-            (cmd::FLUSH, 0, 0) if title == Title::Fuyukuru => {
-                scene.zoom = Some(120);
-                self.then = Some(FollowUp::FlushWhite);
-                self.handled += 1;
-                return Ok(self.transition(1, None));
-            }
-            // "thread_shake": 0 sets up, 2 (size) picks 4 or 16 pixels, 3
-            // starts the screen shaking up and down, 1 stops it.
-            (cmd::QUAKE, 0, 0) if title == Title::Fuyukuru => self.quake_mode = 0,
-            (cmd::QUAKE, 2, 1) if title == Title::Fuyukuru => self.quake_mode = n(0),
-            (cmd::QUAKE, 3, 0) if title == Title::Fuyukuru => {
-                scene.quake = Some(if self.quake_mode == 1 { 16 } else { 4 });
-            }
-            (cmd::QUAKE, 1, 0) if title == Title::Fuyukuru => {
-                scene.quake = None;
-                scene.shake = (0, 0);
-            }
-            // (file, 0): pictures that change with the voice line; 1 ends
-            // them.
-            (cmd::VOICE_PICTURES, 0, 1) if title == Title::Fuyukuru => {
-                let steps = s(0)
-                    .and_then(|f| self.assets.data(&f).ok())
-                    .map(|b| crate::vo::parse(&b))
-                    .unwrap_or_default();
-                self.vo_steps.clear();
-                for (at, step) in steps {
-                    if at == 0 {
-                        step.apply(&mut self.scene);
-                    } else {
-                        self.vo_steps.push((at, step));
-                    }
-                }
-            }
-            (cmd::VOICE_PICTURES, 1, 0) if title == Title::Fuyukuru => self.vo_steps.clear(),
-            // Back to the whole picture after a close-up.
-            (cmd::PICTURE, 6, 0) => {
-                scene.background_offset = (0, 0);
-                scene.background_zoom = 0;
-            }
-            // Auto save point.
-            (cmd::AUTO_SAVE, -1, 0) if title == Title::Fuyukuru => self.auto_save = true,
-            // (time) with 0 first: the picture goes white through rule 17
-            // ("future_in"); with 1 or 2 it comes back ("future_out"). The
-            // original also shrinks the picture to nothing and grows it
-            // back; that is left out.
-            (cmd::FUTURE, mode @ 0..=2, 1) if title == Title::Fuyukuru => {
-                scene.cover = (mode == 0).then_some(0xff_ffff);
-                self.handled += 1;
-                return Ok(self.transition(n(0), Some(17)));
-            }
-            // "doki": the screen jumps to 1.2 times its size and shrinks
-            // back over 8 frames.
-            (cmd::PULSE, -1, 0) if title == Title::Fuyukuru => {
-                scene.zoom = Some(120);
-                self.then = Some(FollowUp::EndZoom { frames: 8 });
-                self.handled += 1;
-                return Ok(self.transition(1, None));
-            }
-            // "slash": the picture of sprite 6 (`Sprite.1`) comes in over a
-            // black screen through rule 0 in 4 frames and goes in 6.
-            (cmd::SLASH, -1, 0) if title == Title::Fuyukuru => {
-                self.handled += 1;
-                let Some(name) = scene.layers.remove(&6) else {
-                    return Ok(Flow::Continue);
-                };
-                scene.flash = Some(name);
-                self.then = Some(FollowUp::EndFlash { frames: 6, rule: 0 });
-                return Ok(self.transition(4, Some(0)));
-            }
-            (cmd::PICTURE, 0, 1) => {
-                scene.background = s(0);
-                if let Some(name) = &scene.background {
-                    self.system
-                        .seen
-                        .insert(crate::assets::with_ext(&name.to_ascii_lowercase()));
-                    self.system_changed = true;
-                }
-                scene.overlays.clear();
-                // Provisional: the title picture sits in a sprite layer;
-                // the first background of the game replaces it.
-                scene.layers.clear();
-            }
-            // (slot, parameter, name)
-            (cmd::PICTURE, 1, 3) => match s(2).filter(|v| !v.is_empty()) {
-                Some(name) => {
-                    self.system
-                        .seen
-                        .insert(crate::assets::with_ext(&name.to_ascii_lowercase()));
-                    self.system_changed = true;
-                    scene.overlays.insert(n(0), name);
-                }
-                None => {
-                    scene.overlays.remove(&n(0));
-                }
-            },
-            // Close-ups: the scripts give y before x (as in Sprite.0,
-            // height before width); the engine stores them as x, y and
-            // places the picture's top left corner there.
-            (cmd::PICTURE, 4, 2) => scene.background_offset = (n(1), n(0)),
-            // Size in percent; the picture grows from its top left corner.
-            (cmd::PICTURE, 5, 1) => scene.background_zoom = n(0),
-            // 2 sets up the change, 11 closes it; nothing to draw.
-            (cmd::PICTURE, 2, 0) | (cmd::PICTURE, 11, 0) => {
-                if sub == 2 {
-                    self.register_cg(vm);
-                }
-            }
-            // (time): crossfade to the new picture.
-            (cmd::PICTURE, 3, 1) => {
-                self.register_cg(vm);
-                self.handled += 1;
-                return Ok(self.transition(n(0), None));
-            }
-            // (time, size, name, slot)
-            (cmd::CHARACTER, 0, 4) => {
-                let Some(body) = s(2) else {
-                    return Err(host_error("character load without a name"));
-                };
-                scene.characters.insert(
-                    n(3),
-                    Character {
-                        body,
-                        face: None,
-                        scale: n(1),
-                        offset: (0, 0),
-                    },
-                );
-            }
-            // (x, y, time, size, name, slot): a character shifted from
-            // its slot position.
-            (cmd::CHARACTER, 14, 6) => {
-                let Some(body) = s(4) else {
-                    return Err(host_error("character load without a name"));
-                };
-                scene.characters.insert(
-                    n(5),
-                    Character {
-                        body,
-                        face: None,
-                        scale: n(3),
-                        offset: (n(0), n(1)),
-                    },
-                );
-            }
-            // (pixels, kind, slot): a short jolt, four steps of an offset
-            // table; kind 0 hops up (0, -p/2, -p, -p/2), else it shakes
-            // sideways (-p, +p, 0, 0).
-            (cmd::CHARACTER, 7, 3) => {
-                let p = n(0);
-                let steps = if n(1) == 0 {
-                    vec![(0, -p / 2), (0, -p), (0, -p / 2), (0, 0)]
-                } else {
-                    vec![(-p, 0), (p, 0), (0, 0), (0, 0)]
-                };
-                // 50 ms a step is a guess: the engine's timing is not
-                // read yet.
-                self.jolts.push((n(2), Jolt { steps, step_ms: 50 }));
-            }
-            // ふゆから、くるる。 "char_swing" (time, pixels, across, slot):
-            // the character swings out by the pixels (sideways if
-            // `across` is 1, else up and down) over the time in frames, to
-            // the other side over twice that and back over the time.
-            (cmd::CHARACTER, 15, 4) if title == Title::Fuyukuru => {
-                let (t, d) = (n(0).max(1), n(1));
-                let at = |f: i32| -> i32 {
-                    match f {
-                        f if f <= t => d * f / t,
-                        f if f <= 3 * t => d - 2 * d * (f - t) / (2 * t),
-                        f => -d + d * (f - 3 * t) / t,
-                    }
-                };
-                let steps = (1..=4 * t)
-                    .map(|f| if n(2) == 1 { (at(f), 0) } else { (0, at(f)) })
-                    .collect();
-                self.jolts.push((
-                    n(3),
-                    Jolt {
-                        steps,
-                        step_ms: 1000 / 60,
-                    },
-                ));
-            }
-            // (time, new slot, slot): a character moves to another slot.
-            (cmd::CHARACTER, 10, 3) => {
-                if let Some(c) = scene.characters.remove(&n(2)) {
-                    scene.characters.insert(n(1), c);
-                }
-            }
-            // (time, slot, name)
-            (cmd::CHARACTER, 1, 3) => {
-                if let Some(c) = scene.characters.get_mut(&n(1)) {
-                    c.face = s(2);
-                }
-            }
-            // Apply: crossfade over the longest time given.
-            (cmd::CHARACTER, 2, 0) => {
-                let t = std::mem::take(&mut self.character_time);
-                self.handled += 1;
-                return Ok(self.transition(t, None));
-            }
-            // (time, slot)
-            (cmd::CHARACTER, 3, 2) => {
-                scene.characters.remove(&n(1));
-            }
-            (cmd::CHARACTER, 4, 1) => scene.characters.clear(),
-            (cmd::SELECT, _, 1) => {
-                let section = self.config.language.map_section();
-                let map = self.text_table.as_ref().map(|t| &t.1);
-                let line = |pos: i32| {
-                    map.and_then(|m| m.line(section, pos.max(0) as usize))
-                        .map(str::to_string)
-                };
-                if let Some(q) = line(n(0)) {
-                    scene.text = Some(q);
-                }
-                self.choices = (0..self.option_count)
-                    .map(|i| line(vm.var_h(40 + i).int()).unwrap_or_else(|| format!("{}", i + 1)))
-                    .collect();
-                self.option_count = 0;
-                self.pause = Some(Pause::Choice);
-                self.handled += 1;
-                return Ok(Flow::Yield);
-            }
-            (cmd::TEXT, 2, 1) => {
-                let name = s(0).ok_or_else(|| host_error("text table without a name"))?;
-                let map = MapFile::parse(&self.assets.data(&name)?)?;
-                self.text_table = Some((name, map));
-                vm.push(0);
-            }
-            (cmd::TEXT, 0, 1) => {
-                let index = n(0).max(0) as usize;
-                let section = self.config.language.map_section();
-                let text = self
-                    .text_table
-                    .as_ref()
-                    .and_then(|(_, m)| m.line(section, index))
-                    .ok_or_else(|| host_error(format!("no text line {index}")))?;
-                scene.text = Some(text.to_string());
-                self.last_text = Some(index);
-                let key = format!(
-                    "{}:{index}",
-                    self.text_table
-                        .as_ref()
-                        .map_or("", |t| t.0.as_str())
-                        .to_ascii_lowercase()
-                );
-                self.read_before = !self.system.read.insert(key);
-                self.system_changed |= !self.read_before;
-                self.pause = Some(Pause::Text { index });
-                self.handled += 1;
-                return Ok(Flow::Yield);
-            }
-            // Extras screens; the result is pushed by
-            // [`Runtime::answer_extras`].
-            (30..=32, _, _) => {
-                self.pause = Some(Pause::Extras(match command {
-                    30 => Extras::Gallery,
-                    31 => Extras::Scenes,
-                    _ => Extras::Music,
-                }));
-                self.handled += 1;
-                return Ok(Flow::Yield);
-            }
-            // The result is pushed by [`Runtime::answer_title`] once the
-            // player picks an entry.
-            (cmd::TITLE, _, _) => {
-                self.pause = Some(Pause::Title);
-                self.handled += 1;
-                return Ok(Flow::Yield);
-            }
-            // Also used inside the arguments of another call, as in
-            // Game.12(0, 1, Game.223("x.akb"), 1): the values before the
-            // name belong to the outer call and go back on the stack.
-            (cmd::LOCALIZE, _, len) if len >= 1 && matches!(args.last(), Some(Value::Str(_))) => {
-                let name = s(len - 1).ok_or_else(|| host_error("localize without a name"))?;
-                for v in &args[..len - 1] {
-                    vm.push(v.clone());
-                }
-                let local = localized_name(&name, self.config.language);
-                let found = [Kind::Layer, Kind::Movie]
-                    .iter()
-                    .any(|&k| self.assets.exists(k, &local));
-                vm.push(if found { local } else { name }.as_str());
-            }
-            // Nothing to do here (read from the executable):
-            // - 10.4 ends the scene when the original's "skip scenes"
-            //   setting is on, and 10.5 turns that setting off; the
-            //   setting is not offered.
-            // - 12.7 and 961.1 reset engine tables at the start.
-            // - 116 shows a picture again after a save is loaded (this
-            //   runtime keeps the scene in the save); 1 takes it away.
-            // - 1003 sets up the original's message window text.
-            // - 1006.11 clears a list of animations no script adds to;
-            //   it returns 0.
-            (10, 4 | 5, 0) | (12, 7, 0) | (961, 1, 1) | (116, 1, 0) | (1003, _, _)
-                if title == Title::Fuyukuru => {}
-            (1006, 11, 0) if title == Title::Fuyukuru => vm.push(0),
-            _ => {
-                self.skip(format!("Game.{command}.{sub}"), vm, GAME, command);
-                return Ok(Flow::Continue);
-            }
-        }
-        self.handled += 1;
-        Ok(Flow::Continue)
     }
 }
 
@@ -1512,11 +1372,52 @@ impl Host for Runtime {
                     _ => -1,
                 };
                 // Sprite.1 (layer, image): the title screen picture. In
-                // きまぐれテンプテーション2 it loads the title's button
-                // sheet, which the title screen draws in cells itself.
+                // the 2024 build it loads the title's button sheet, which
+                // the title screen draws in cells itself. The sprite and
+                // flag calls below follow the build's profile.
                 let title = self.assets.game().title;
-                if class == SPRITE && sub == 1 && args.len() == 2 && title == Title::Fuyukuru {
+                let engine = self.assets.game().engine.profile;
+                let base = engine.sprites_and_flags;
+                // 同級生 Remake: the Anime class, and the picture its
+                // cells come from (sprite 5).
+                if title == Title::Doukyuusei {
+                    if class == ANIME {
+                        match self.anime_call(sub, &args) {
+                            Ok(true) => {
+                                self.handled += 1;
+                                return Ok(Flow::Continue);
+                            }
+                            Ok(false) => {}
+                            Err(e) => return Err(host_error(e.to_string())),
+                        }
+                    }
+                    if class == SPRITE && sub == 1 && args.len() == 2 {
+                        if args[0].int() == crate::anime::SHEET_SPRITE {
+                            self.scene.anime.sheet = args[1].as_str().map(str::to_string);
+                            self.handled += 1;
+                            return Ok(Flow::Continue);
+                        }
+                    }
+                }
+                if class == SPRITE && sub == 1 && args.len() == 2 && base {
                     let layer = args[0].int();
+                    // The 2017 build creates sprite 5 hidden and 2048
+                    // pixels square: a store for button sheets
+                    // (title_p.akb), which its screens draw in cells.
+                    // なないろリンカネーション: sprite 3 holds the sheet the
+                    // calendar (Game.39) and the ending overlay (Game.50)
+                    // draw their cells from; it never shows itself.
+                    let store =
+                        title == Title::Nanairo && layer == crate::games::nanairo::SHEET_STORE;
+                    if engine.sheet_store == Some(layer) || store {
+                        self.handled += 1;
+                        return Ok(Flow::Continue);
+                    }
+                    if title == Title::Nanairo && layer == crate::games::nanairo::BACKGROUND_SPRITE
+                    {
+                        // A new background takes the moving one away.
+                        self.scene.effects.background_changed();
+                    }
                     match args[1].as_str() {
                         Some(name) if !name.is_empty() => {
                             self.scene.layers.insert(layer, name.to_string());
@@ -1525,10 +1426,11 @@ impl Host for Runtime {
                             self.scene.layers.remove(&layer);
                         }
                     }
+                    self.scene.layer_view.remove(&layer);
                     self.handled += 1;
                     return Ok(Flow::Continue);
                 }
-                if class == SPRITE && title == Title::Fuyukuru {
+                if class == SPRITE && base {
                     if let Some(flow) = self.sprite(vm, sub, &args) {
                         self.handled += 1;
                         return Ok(flow);
@@ -1543,16 +1445,36 @@ impl Host for Runtime {
                 // Japanese builds: the message text arrives as BackLog.3
                 // (text), and MesWnd.3 (message, 0) shows it and waits;
                 // its result 0 means "go on".
+                // A name the script keeps in a string variable comes as a
+                // string of its own between the pieces of text.
                 if class == BACKLOG && sub == 3 {
-                    if let [Value::Str(text)] = args.as_slice() {
-                        self.pending_text = Some(text.clone());
+                    // Without text: the end of the entry's voice mark.
+                    if args.is_empty() && engine.backlog_voice_end {
+                        self.handled += 1;
+                        return Ok(Flow::Continue);
+                    }
+                    if !args.is_empty() && args.iter().all(|a| matches!(a, Value::Str(_))) {
+                        let text: String = args.iter().filter_map(Value::as_str).collect();
+                        self.pending_text = Some(text);
                         self.handled += 1;
                         return Ok(Flow::Continue);
                     }
                 }
+                // 先輩が私の妄想にドージンする passes the text itself:
+                // MesWnd.3 (text, -1, 1).
+                if class == MESWND && sub == 3 && self.pending_text.is_none() {
+                    if let Some(Value::Str(_)) = args.first() {
+                        self.pending_text = args.first().and_then(Value::as_str).map(String::from);
+                    }
+                }
                 if class == MESWND && sub == 3 {
                     if let Some(text) = self.pending_text.take() {
-                        let index = args.first().map(Value::int).unwrap_or(0).max(0) as usize;
+                        // 同級生 Remake gives no index: its text call keeps
+                        // the line id.
+                        let index = match args.first() {
+                            Some(Value::Str(_)) | None => self.last_text.unwrap_or(0),
+                            Some(v) => v.int().max(0) as usize,
+                        };
                         self.scene.text = Some(text);
                         if self.message_script.is_empty() {
                             self.message_script =
@@ -1572,11 +1494,73 @@ impl Host for Runtime {
                 // MesWnd.2(1) shows it, which the next message does anyway.
                 if class == MESWND && sub == 2 {
                     if let [Value::Int(on)] = args.as_slice() {
+                        // なないろリンカネーション: the window fades away
+                        // over 12 frames and the script waits.
+                        if *on == 0 && title == Title::Nanairo {
+                            if let Some(r) = self.nanairo_window_out() {
+                                return r;
+                            }
+                        }
                         if *on == 0 {
                             self.scene.text = None;
                             self.scene.speaker = None;
                             self.scene.speaker_name = None;
+                            self.scene.speaker_hero = false;
                         }
+                        self.handled += 1;
+                        return Ok(Flow::Continue);
+                    }
+                }
+                // 2017 and 2021 builds: Movie.0 (file) sets up a movie,
+                // Movie.3 plays it and returns whether it played, Movie.2
+                // closes it and returns nothing (the 2017 scripts also
+                // call it after each scene change). Close takes no
+                // arguments: a value left on the stack by an earlier call
+                // whose result the script never popped (Movie.3's) comes
+                // along, and is ignored.
+                if class == MOVIE && engine.movie_2_closes {
+                    let movie_args: &[Value] =
+                        if sub == 2 && args.iter().all(|v| matches!(v, Value::Int(_))) {
+                            &[]
+                        } else {
+                            &args
+                        };
+                    match (sub, movie_args) {
+                        (0, [Value::Str(name)]) => self.movie = Some(name.clone()),
+                        // Movie.1(_, file): a moving background, played
+                        // when the configuration has movies on. Not decoded
+                        // yet: its first frame, the picture of the same
+                        // name, stands in.
+                        (1, [_, Value::Str(name)])
+                            if self.assets.game().title == Title::Nanairo
+                                && self.nanairo_background_movie(name) =>
+                        {
+                            self.movie_unplayed = true;
+                        }
+                        (1, [_, Value::Str(name)]) => {
+                            let still = format!(
+                                "{}.akb",
+                                name.rsplit_once('.').map_or(name.as_str(), |n| n.0)
+                            );
+                            if self.assets.exists(silky_format::game::Kind::Layer, &still) {
+                                self.scene.background = Some(still);
+                            }
+                            self.movie_unplayed = true;
+                        }
+                        (2, []) => {
+                            self.movie = None;
+                            // The moving background stops with the close.
+                            crate::games::nanairo::video::background_end(&mut self.scene.effects);
+                        }
+                        (3, []) if self.movie.is_some() => {
+                            self.handled += 1;
+                            self.pause = Some(Pause::Movie);
+                            return Ok(Flow::Yield);
+                        }
+                        (3, []) => vm.push(std::mem::take(&mut self.movie_unplayed) as i32),
+                        _ => {}
+                    }
+                    if matches!((sub, movie_args.len()), (0, 1) | (1, 2) | (2, 0) | (3, 0)) {
                         self.handled += 1;
                         return Ok(Flow::Continue);
                     }
@@ -1609,11 +1593,42 @@ impl Host for Runtime {
                         _ => {}
                     }
                 }
-                if matches!(class, MUSIC | EFFECT | VOICE) && self.sound(vm, class, sub, &args)? {
-                    self.handled += 1;
-                    return Ok(Flow::Continue);
+                // Xml.0(_, path) reads the original's configuration file,
+                // Xml.1(value, path) writes it. The configuration the
+                // three games ship has movies on (`/Config/Movie/Play` 1)
+                // and auto read, scene skip and the one-line message off.
+                if class == XML {
+                    if let Some(Value::Str(path)) = args.last() {
+                        match sub {
+                            0 => {
+                                let value = self
+                                    .xml
+                                    .get(path)
+                                    .copied()
+                                    .unwrap_or((path == "/Config/Movie/Play") as i32);
+                                vm.push(value);
+                            }
+                            1 => {
+                                let value = args.first().map(Value::int).unwrap_or(0);
+                                self.xml.insert(path.clone(), value);
+                            }
+                            _ => {}
+                        }
+                        if matches!(sub, 0 | 1) {
+                            self.handled += 1;
+                            return Ok(Flow::Continue);
+                        }
+                    }
                 }
-                if title == Title::Fuyukuru && class == FLAG {
+                if matches!(class, MUSIC | EFFECT | VOICE)
+                    || (class == HEFFECT && engine.heffect_sounds)
+                {
+                    if self.sound(vm, class, sub, &args)? {
+                        self.handled += 1;
+                        return Ok(Flow::Continue);
+                    }
+                }
+                if base && class == FLAG {
                     if let Some(changed) = crate::flag::call(&mut self.system.flags, vm, sub, &args)
                     {
                         self.system_changed |= changed;
@@ -1621,8 +1636,53 @@ impl Host for Runtime {
                         return Ok(Flow::Continue);
                     }
                 }
-                if title == Title::Fuyukuru && fuyukuru_nothing_to_do(class, sub) {
-                    if native::returns_value(title, class, sub) {
+                if class == SAVE
+                    && (matches!(
+                        title,
+                        Title::Fuyukuru | Title::Kimaten1 | Title::Nanairo | Title::Doujin
+                    ) || title.is_apeiria())
+                {
+                    if let Some(r) = self.scene.store.call(sub, &args) {
+                        if let Some(v) = r {
+                            vm.push(v);
+                        }
+                        self.handled += 1;
+                        return Ok(Flow::Continue);
+                    }
+                }
+                // なないろリンカネーション: Wait.0(flag, milliseconds) waits that
+                // long. A click or skip does not cut it short; the scripts
+                // always pass 0 for the flag.
+                if title == Title::Nanairo && class == WAIT {
+                    if let Some(ms) = nanairo_wait_ms(sub, &args) {
+                        self.handled += 1;
+                        if ms == 0 {
+                            return Ok(Flow::Continue);
+                        }
+                        self.pause = Some(Pause::Transition(Transition {
+                            ms,
+                            rule: None,
+                            spin: None,
+                            live: true,
+                        }));
+                        return Ok(Flow::Yield);
+                    }
+                }
+                let no_op = match title {
+                    Title::Fuyukuru => crate::games::fuyukuru::commands::nothing_to_do(class, sub),
+                    Title::Apeiria | Title::Casablanca => {
+                        crate::games::apeiria::commands::nothing_to_do(class, sub)
+                    }
+                    Title::Kimaten1 => crate::games::kimaten1::commands::nothing_to_do(class, sub),
+                    Title::Nanairo => crate::games::nanairo::commands::nothing_to_do(class, sub),
+                    Title::Doujin => crate::games::doujin::commands::nothing_to_do(class, sub),
+                    // Select.0(-1): the engine readies the layers its
+                    // selection bars are drawn on.
+                    Title::Doukyuusei => class == native::SELECT && sub == 0,
+                    _ => false,
+                };
+                if no_op {
+                    if native::returns_value(title, &self.assets.game().engine, class, sub) {
                         vm.push(0);
                     }
                     self.handled += 1;
@@ -1630,9 +1690,43 @@ impl Host for Runtime {
                 }
                 // (): whether the player clicked, polled once a frame while
                 // a voice plays.
-                if title == Title::Fuyukuru && class == MOUSE && sub == 4 && args.is_empty() {
-                    vm.push(std::mem::take(&mut self.clicked) as i32);
+                if base && class == MOUSE && sub == 4 && args.is_empty() {
+                    if title == Title::Kimaten1 {
+                        // The device's wheel counter; a click ends the
+                        // script's wait through its own input poll.
+                        vm.push(self.wheel.get());
+                    } else {
+                        vm.push(std::mem::take(&mut self.clicked) as i32);
+                    }
                     self.pause = Some(Pause::Frame);
+                    self.handled += 1;
+                    return Ok(Flow::Yield);
+                }
+                // (mode): readies the pointer for the click poll above;
+                // a click from before it does not count.
+                if base && class == MOUSE && sub == 5 && args.len() == 1 {
+                    if title == Title::Kimaten1 {
+                        // Sets the wheel counter (the scripts pass 0).
+                        self.wheel.set(args[0].int());
+                    } else {
+                        self.clicked = false;
+                    }
+                    self.handled += 1;
+                    return Ok(Flow::Continue);
+                }
+                // Select.2(): the engine's own selection, over the options
+                // whose bodies left their labels; returns the option
+                // picked, from 1.
+                if class == native::SELECT && sub == 2 && args.is_empty() {
+                    self.choices = std::mem::take(&mut vm.option_labels);
+                    self.choice_status.clear();
+                    if title == Title::Doukyuusei {
+                        self.choices = self.doukyuusei_options(vm);
+                        self.choice_status = self.doukyuusei_status(vm);
+                        self.scene.plate = true;
+                    }
+                    self.option_count = 0;
+                    self.pause = Some(Pause::Choice);
                     self.handled += 1;
                     return Ok(Flow::Yield);
                 }
@@ -1648,6 +1742,7 @@ impl Host for Runtime {
         self.message_script = vm.script_name().unwrap_or("").to_ascii_lowercase();
         self.scene.speaker = None;
         self.scene.speaker_name = None;
+        self.scene.speaker_hero = false;
         self.voice = None;
         self.lip_track = None;
         // A new message cuts the voice of the last one, unless the player
@@ -1659,14 +1754,109 @@ impl Host for Runtime {
     }
 }
 
+/// Turns a 0 or 1 configuration value over (a missing one is 0); any other
+/// value stays.
+pub(crate) fn flip_config(values: &mut HashMap<String, i32>, path: &str) {
+    let v = values.get(path).copied().unwrap_or(0);
+    if matches!(v, 0 | 1) {
+        values.insert(path.to_string(), 1 - v);
+    }
+}
+
+/// きまぐれテンプテーション's screen fades do nothing with scene skip on,
+/// for a fade out of a screen that is covered already, or for a fade in of
+/// one that is not.
+pub(crate) fn k1_fade_skipped(scene_skip: bool, out: bool, covered: bool) -> bool {
+    scene_skip || out == covered
+}
+
+/// Whether the scene skip setting is on: written by a script, or held on
+/// by a running jump.
+fn scene_skip_on(values: &HashMap<String, i32>, jump: bool) -> bool {
+    jump || scene_skip_set(values)
+}
+
+/// Whether the configuration values hold the scene skip setting on.
+fn scene_skip_set(values: &HashMap<String, i32>) -> bool {
+    values.get("/Config/SceneSkip") == Some(&1)
+}
+
 #[cfg(test)]
-mod tests {
+mod scene_skip_tests {
+    use super::*;
+
     #[test]
-    fn lip_track() {
-        let text: Vec<u8> = "\u{feff}+0.0, 0.45, 5.5,"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        assert_eq!(super::parse_lip(&text), vec![0.0, 0.45, 5.5]);
+    fn a_flag_flips_between_zero_and_one_only() {
+        let mut values = HashMap::new();
+        flip_config(&mut values, "/Config/OneMes");
+        assert_eq!(values["/Config/OneMes"], 1);
+        flip_config(&mut values, "/Config/OneMes");
+        assert_eq!(values["/Config/OneMes"], 0);
+        values.insert("/Config/OneMes".to_string(), 7);
+        flip_config(&mut values, "/Config/OneMes");
+        assert_eq!(values["/Config/OneMes"], 7);
+    }
+
+    #[test]
+    fn screen_fades_do_nothing_when_skipped_or_pointless() {
+        assert!(k1_fade_skipped(true, true, false));
+        assert!(k1_fade_skipped(true, false, true));
+        assert!(!k1_fade_skipped(false, true, false));
+        assert!(k1_fade_skipped(false, true, true));
+        assert!(!k1_fade_skipped(false, false, true));
+        assert!(k1_fade_skipped(false, false, false));
+    }
+
+    #[test]
+    fn scene_skip_is_off_until_written() {
+        let mut values = HashMap::new();
+        assert!(!scene_skip_set(&values));
+        values.insert("/Config/SceneSkip".to_string(), 1);
+        assert!(scene_skip_set(&values));
+        values.insert("/Config/SceneSkip".to_string(), 0);
+        assert!(!scene_skip_set(&values));
+    }
+
+    #[test]
+    fn a_running_jump_turns_scene_skip_on() {
+        let values = HashMap::new();
+        assert!(!scene_skip_on(&values, false));
+        assert!(scene_skip_on(&values, true));
+    }
+}
+
+#[cfg(test)]
+mod nanairo_wait_tests {
+    use super::*;
+
+    #[test]
+    fn wait_takes_flag_then_milliseconds() {
+        assert_eq!(
+            nanairo_wait_ms(0, &[Value::Int(0), Value::Int(400)]),
+            Some(400)
+        );
+        assert_eq!(
+            nanairo_wait_ms(0, &[Value::Int(0), Value::Int(-5)]),
+            Some(0)
+        );
+        assert_eq!(nanairo_wait_ms(0, &[Value::Int(400)]), None);
+        assert_eq!(nanairo_wait_ms(1, &[Value::Int(0), Value::Int(400)]), None);
+    }
+}
+
+#[cfg(test)]
+mod db_volume_tests {
+    use super::*;
+
+    #[test]
+    fn volumes_map_through_attenuation_in_db() {
+        assert!((db_gain(1.0, 1.0) - 1.0).abs() < 1e-6);
+        // 90 of 100: -500 (1/100 dB), the HEffect default.
+        assert!((db_gain(HEFFECT_VOLUME, 1.0) - 0.5623).abs() < 1e-3);
+        // 0: -5000, which is -50 dB, not silence.
+        assert!((db_gain(0.0, 1.0) - 0.003_162).abs() < 1e-5);
+        assert!((db_gain(1.0, 0.0) - 0.003_162).abs() < 1e-5);
+        // 70 of 100 times 50 of 100: -5000 + 1750 = -3250.
+        assert!((db_gain(0.7, 0.5) - 10f32.powf(-1.625)).abs() < 1e-4);
     }
 }

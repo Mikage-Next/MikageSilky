@@ -73,6 +73,10 @@ pub struct Placement {
     pub scale: f32,
     pub dx: f32,
     pub dy: f32,
+    /// Top left corner of the square picture the game draws the model
+    /// into, from the model's origin in target pixels; the mosaic cells
+    /// line up with it.
+    pub picture: (f32, f32),
 }
 
 pub struct Target {
@@ -81,6 +85,8 @@ pub struct Target {
     /// Premultiplied RGBA.
     pub color: Vec<[f32; 4]>,
     stencil: Vec<u8>,
+    /// The picture before a mosaic draw, which reads it cell by cell.
+    below: Vec<[f32; 4]>,
 }
 
 impl Target {
@@ -91,6 +97,7 @@ impl Target {
             height,
             color: vec![[0.0; 4]; n],
             stencil: vec![0; n],
+            below: Vec::new(),
         }
     }
 
@@ -116,6 +123,9 @@ impl Target {
             let Some(texture) = textures.get(&draw.mesh.style.texture) else {
                 continue;
             };
+            if draw.mesh.style.blend_mode & 0xFF0F == MOSAIC {
+                self.below.clone_from(&self.color);
+            }
             if draw.stencil.is_empty() {
                 self.mesh(&draw.mesh, texture, at, Pass::Color(None));
                 continue;
@@ -237,6 +247,25 @@ impl Target {
                 match pass {
                     Pass::Increment(_) => self.stencil[i] = self.stencil[i].saturating_add(1),
                     Pass::Decrement(_) => self.stencil[i] = self.stencil[i].saturating_sub(1),
+                    Pass::Color(_) if style.blend_mode & 0xFF0F == MOSAIC => {
+                        let cell = mosaic_cell(style.param);
+                        let grid = (at.dx + at.picture.0, at.dy + at.picture.1);
+                        let sx = mosaic_sample(x as f32 + 0.5, grid.0, cell);
+                        let sy = mosaic_sample(y as f32 + 0.5, grid.1, cell);
+                        let m = if sx >= 0
+                            && sy >= 0
+                            && sx < self.width as i64
+                            && sy < self.height as i64
+                        {
+                            self.below[(sy as u32 * self.width + sx as u32) as usize]
+                        } else {
+                            [0.0; 4]
+                        };
+                        let d = &mut self.color[i];
+                        for k in 0..3 {
+                            d[k] += (m[k] - d[k]) * src[3];
+                        }
+                    }
                     Pass::Color(_) => blend(&mut self.color[i], src, style.blend_mode & 0xFF0F),
                 }
             }
@@ -328,9 +357,45 @@ fn fragment(mut c: [f32; 4], style: &Style) -> Option<[f32; 4]> {
     (c[3] > 0.003).then_some(c)
 }
 
+/// `bm` 0x10c: the driver's mosaic, which fills each cell with the
+/// picture below at the cell's middle.
+pub(crate) const MOSAIC: u32 = 0x10c;
+
+/// Half the size of the square picture the game draws a model into, with
+/// the model's origin in its middle; the mosaic cells line up with it.
+pub(crate) const HALF_PICTURE: f32 = 1000.0;
+
+/// The mosaic cell size in pixels for the blend parameter `param`: that
+/// many cells across the game's picture, at least one pixel each, or minus
+/// the size itself when negative.
+pub(crate) fn mosaic_cell(param: f32) -> f32 {
+    if param < 0.0 {
+        -param
+    } else {
+        (HALF_PICTURE * 2.0 / param.max(1.0)).ceil()
+    }
+}
+
+/// The pixel the mosaic reads for the pixel centered at `p`, with cells
+/// of `cell` pixels starting at `grid`.
+fn mosaic_sample(p: f32, grid: f32, cell: f32) -> i64 {
+    (((p - grid) / cell).floor() * cell + cell * 0.5 + 0.5 + grid).floor() as i64
+}
+
 /// The fixed-function blend of mode 0..=5 into a premultiplied target.
 fn blend(d: &mut [f32; 4], s: [f32; 4], mode: u32) {
     let a = s[3];
+    if mode & 0x100 != 0 {
+        // Over the straight picture below; its alpha stays.
+        let da = d[3];
+        if da > 0.0 {
+            let r = buffered(mode, [d[0] / da, d[1] / da, d[2] / da], [s[0], s[1], s[2]]);
+            for k in 0..3 {
+                d[k] += (r[k] * da - d[k]) * a;
+            }
+        }
+        return;
+    }
     match mode {
         1 => {
             for k in 0..3 {
@@ -352,6 +417,7 @@ fn blend(d: &mut [f32; 4], s: [f32; 4], mode: u32) {
                 d[k] += s[k] * (1.0 - d[k]);
             }
         }
+        8 => *d = [s[0] * a, s[1] * a, s[2] * a, a],
         _ => {
             for k in 0..3 {
                 d[k] = s[k] * a + d[k] * (1.0 - a);
@@ -361,5 +427,71 @@ fn blend(d: &mut [f32; 4], s: [f32; 4], mode: u32) {
     }
     for k in 0..3 {
         d[k] = d[k].min(1.0);
+    }
+}
+
+/// The blends of `bm` 0x100 to 0x10c, as the driver's shaders mix the
+/// picture below (`b`) with the sprite (`c`): linear dodge, linear burn,
+/// overlay, hard light, soft light, color dodge, color burn, lighten,
+/// darken, difference, exclusion, luminance. The mosaic (0x10c) is drawn
+/// on its own and later ones leave the picture as it is.
+pub(crate) fn buffered(mode: u32, b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
+    let luma = 0.298912 * b[0] + 0.586611 * b[1] + 0.114478 * b[2];
+    std::array::from_fn(|k| {
+        let (b, c) = (b[k], c[k]);
+        let r = match mode & 0xF {
+            0 => b + c,
+            1 => b + c - 1.0,
+            2 if b < 0.5 => b * c * 2.0,
+            3 if c < 0.5 => b * c * 2.0,
+            2 | 3 => 1.0 - (1.0 - b) * (1.0 - c) * 2.0,
+            4 => b.powf(if c > 0.5 { 0.5 / c } else { (1.0 - c) * 2.0 }),
+            5 => b / (1.0 - c),
+            6 => 1.0 - (1.0 - b) / c,
+            7 => b.max(c),
+            8 => b.min(c),
+            9 => (b - c).abs(),
+            10 => b + c - 2.0 * b * c,
+            11 => luma * c,
+            _ => b,
+        };
+        if r.is_nan() {
+            b
+        } else {
+            r.clamp(0.0, 1.0)
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{blend, buffered, mosaic_cell, mosaic_sample};
+
+    #[test]
+    fn mosaic_cells() {
+        // 80 cells across the 2000 pixel picture, or a size given outright.
+        assert_eq!(mosaic_cell(80.0), 25.0);
+        assert_eq!(mosaic_cell(0.0), 2000.0);
+        assert_eq!(mosaic_cell(-8.0), 8.0);
+        // Every pixel of a cell reads the one in its middle.
+        assert_eq!(mosaic_sample(0.5, 0.0, 25.0), 13);
+        assert_eq!(mosaic_sample(24.5, 0.0, 25.0), 13);
+        assert_eq!(mosaic_sample(25.5, 0.0, 25.0), 38);
+        assert_eq!(mosaic_sample(10.5, 15.0, 25.0), 3);
+    }
+
+    #[test]
+    fn blends_reading_the_picture_below() {
+        let (b, c) = ([0.25, 0.75, 0.5], [0.5, 0.5, 0.2]);
+        // Overlay (0x102) follows the picture below, darken (0x108) takes
+        // the smaller value.
+        let overlay = buffered(0x102, b, c);
+        assert!((overlay[0] - 0.25).abs() < 1e-6);
+        assert!((overlay[1] - 0.75).abs() < 1e-6);
+        assert_eq!(buffered(0x108, b, c), [0.25, 0.5, 0.2]);
+        // Half the sprite's alpha moves half way; the alpha below stays.
+        let mut d = [0.5, 0.5, 0.5, 1.0];
+        blend(&mut d, [0.0, 0.0, 0.0, 0.5], 0x108);
+        assert_eq!(d, [0.25, 0.25, 0.25, 1.0]);
     }
 }

@@ -97,14 +97,29 @@ pub enum Op {
         to: Arc<Vec<Op>>,
         t: f32,
         rule: Option<Arc<Vec<u8>>>,
+        /// Width of the soft band, in rule levels.
+        edge: f32,
+    },
+    /// A picture part (or, without a picture, a rectangle of `part`'s
+    /// size) mapped onto the parallelogram whose top left, top right and
+    /// bottom left corners are given in game pixels, multiplied by `color`
+    /// (straight alpha), laid over or (`add`) added to what is there.
+    Sprite {
+        image: Option<Arc<Image>>,
+        part: (u32, u32, u32, u32),
+        corners: [[f32; 2]; 3],
+        color: [u8; 4],
+        add: bool,
     },
     /// The frame so far scaled by `scale` and moved by (dx, dy) game
-    /// pixels, over black; replaces what was drawn.
+    /// pixels, then turned `turn` degrees clockwise about the middle of
+    /// the frame, over black; replaces what was drawn.
     Transform {
         ops: Arc<Vec<Op>>,
         scale: f32,
         dx: f32,
         dy: f32,
+        turn: f32,
     },
 }
 
@@ -128,6 +143,14 @@ fn blend_into(d: &mut [u8], src: [u8; 4]) {
         d[k] = ((src[k] as u32 * a + d[k] as u32 * (255 - a) + 127) / 255) as u8;
     }
     d[3] = 255;
+}
+
+/// Adds `src` (straight alpha) to an opaque pixel.
+fn add_into(d: &mut [u8], src: [u8; 4]) {
+    let a = src[3] as u32;
+    for k in 0..3 {
+        d[k] = (d[k] as u32 + (src[k] as u32 * a + 127) / 255).min(255) as u8;
+    }
 }
 
 /// Bilinear sample of the `part` (left, top, width, height) of an image at
@@ -263,6 +286,13 @@ impl Canvas {
                     Placing::Zoomed { x, y, scale } => self.draw_zoomed(image, x, y, scale),
                 },
                 Op::Fill { x, y, w, h, color } => self.fill(*x, *y, *w, *h, *color),
+                Op::Sprite {
+                    image,
+                    part,
+                    corners,
+                    color,
+                    add,
+                } => self.draw_sprite(image.as_ref(), *part, *corners, *color, *add),
                 Op::Glyph {
                     glyph,
                     x,
@@ -272,22 +302,32 @@ impl Canvas {
                 } => self.draw_glyph(glyph, *x, *y, *sharp, *color),
                 #[cfg(feature = "emote")]
                 Op::Model(m) => self.draw_model(m),
-                Op::Blend { from, to, t, rule } => {
+                Op::Blend {
+                    from,
+                    to,
+                    t,
+                    rule,
+                    edge,
+                } => {
                     let mut a = Canvas::with_scale(self.width, self.height, self.scale);
                     a.replay(from);
                     let mut b = Canvas::with_scale(self.width, self.height, self.scale);
                     b.replay(to);
-                    *self = Canvas::blend(&a, &b, *t, rule.as_deref().map(Vec::as_slice));
+                    *self = Canvas::blend_edge(&a, &b, *t, rule.clone(), *edge);
                 }
                 Op::Transform {
                     ops,
                     scale,
                     dx,
                     dy,
+                    turn,
                 } => {
                     let mut inner = Canvas::with_scale(self.width, self.height, self.scale);
                     inner.replay(ops);
-                    if *scale == 1.0 {
+                    if *turn != 0.0 {
+                        inner.spin_whole(*scale, *turn);
+                        *self = inner;
+                    } else if *scale == 1.0 {
                         inner.shift(dx.round() as i32, dy.round() as i32);
                         *self = inner;
                     } else {
@@ -425,7 +465,17 @@ impl Canvas {
     /// the colour at a game position, or `None` to leave it.
     fn paint_sharp(
         &mut self,
+        rect: (f32, f32, f32, f32),
+        paint: impl Fn(f32, f32) -> Option<[u8; 4]>,
+    ) {
+        self.paint_sharp_as(rect, false, paint);
+    }
+
+    /// [`Canvas::paint_sharp`], adding the colours when `add` is set.
+    fn paint_sharp_as(
+        &mut self,
         (x0, y0, x1, y1): (f32, f32, f32, f32),
+        add: bool,
         paint: impl Fn(f32, f32) -> Option<[u8; 4]>,
     ) {
         let Some(sharp) = &self.sharp else {
@@ -448,7 +498,11 @@ impl Canvas {
                 for ox in ox0..ox1 {
                     if let Some(px) = paint((ox as f32 + 0.5) / s, (oy as f32 + 0.5) / s) {
                         let d = ((oy * sharp.width + ox) * 4) as usize;
-                        blend_into(&mut sharp.rgba[d..d + 4], px);
+                        if add {
+                            add_into(&mut sharp.rgba[d..d + 4], px);
+                        } else {
+                            blend_into(&mut sharp.rgba[d..d + 4], px);
+                        }
                     }
                 }
             }
@@ -669,6 +723,7 @@ impl Canvas {
                 scale: 1.0,
                 dx: dx as f32,
                 dy: dy as f32,
+                turn: 0.0,
             }]));
             return;
         }
@@ -718,6 +773,7 @@ impl Canvas {
                 scale,
                 dx: x,
                 dy: y,
+                turn: 0.0,
             }]));
             return;
         }
@@ -730,6 +786,49 @@ impl Canvas {
         self.draw_zoomed(&img, x, y, scale);
     }
 
+    /// Scales the picture by `scale` and turns it `turn` degrees clockwise,
+    /// both about the middle of the frame, over black.
+    pub fn spin_whole(&mut self, scale: f32, turn: f32) {
+        let (w, h) = (self.width as f32, self.height as f32);
+        if let Some(ops) = self.ops.take() {
+            self.ops = Some(Arc::new(vec![Op::Transform {
+                ops,
+                scale,
+                dx: w * (1.0 - scale) / 2.0,
+                dy: h * (1.0 - scale) / 2.0,
+                turn,
+            }]));
+            return;
+        }
+        let img = Image {
+            width: self.width,
+            height: self.height,
+            rgba: std::mem::take(&mut self.rgba),
+        };
+        *self = Canvas::with_scale(self.width, self.height, self.scale);
+        if scale <= 0.0 {
+            return;
+        }
+        let (sin, cos) = turn.to_radians().sin_cos();
+        let (cx, cy) = (w / 2.0, h / 2.0);
+        let full = (0, 0, img.width, img.height);
+        for ty in 0..self.height {
+            for tx in 0..self.width {
+                // Back from the screen to the picture: turn the other way,
+                // then undo the scale.
+                let (x, y) = (tx as f32 + 0.5 - cx, ty as f32 + 0.5 - cy);
+                let u = (x * cos + y * sin) / scale + cx;
+                let v = (-x * sin + y * cos) / scale + cy;
+                if u < 0.0 || v < 0.0 || u >= w || v >= h {
+                    continue;
+                }
+                if let Some(px) = sample(&img, full, u, v, false) {
+                    self.blend_px(tx as i32, ty as i32, px);
+                }
+            }
+        }
+    }
+
     /// Mixes two frames of the same size: `t` from 0 (all `from`) to 1
     /// (all `to`). With a rule mask (one byte per pixel), pixels change in
     /// the order of their mask value, with a soft edge.
@@ -738,11 +837,17 @@ impl Canvas {
     }
 
     /// [`Canvas::blend`] with a rule mask a recording can keep.
-    pub fn blend_shared(
+    pub fn blend_shared(from: &Canvas, to: &Canvas, t: f32, rule: Option<Arc<Vec<u8>>>) -> Canvas {
+        Self::blend_edge(from, to, t, rule, 32.0)
+    }
+
+    /// [`Canvas::blend_shared`] with the soft band `edge` rule levels wide.
+    pub fn blend_edge(
         from: &Canvas,
         to: &Canvas,
         t: f32,
         rule: Option<Arc<Vec<u8>>>,
+        edge: f32,
     ) -> Canvas {
         if let (Some(f), Some(g)) = (&from.ops, &to.ops) {
             let mut c = Canvas::recording(to.width, to.height, from.scale.max(to.scale));
@@ -751,21 +856,55 @@ impl Canvas {
                 to: g.clone(),
                 t: t.clamp(0.0, 1.0),
                 rule,
+                edge,
             });
             return c;
         }
-        let (from, to) = (&from.rasterize(), &to.rasterize());
         let rule = rule.as_deref().map(Vec::as_slice);
-        const EDGE: f32 = 32.0;
         let t = t.clamp(0.0, 1.0);
-        let mut out = to.clone();
-        out.scale = from.scale.max(to.scale);
         let n = (to.width * to.height) as usize;
         let rule = rule.filter(|r| r.len() >= n);
         let amount = |i: usize| match rule {
-            Some(r) => ((t * (255.0 + EDGE) - r[i] as f32) / EDGE).clamp(0.0, 1.0),
+            Some(r) => ((t * (255.0 + edge) - r[i] as f32) / edge).clamp(0.0, 1.0),
             None => t,
         };
+        Self::blend_with(from, to, &amount)
+    }
+
+    /// A wipe of a picture whose own opacity is `own` (one byte per
+    /// pixel): at wipe level `level` (0 to 512 in the executable) a pixel
+    /// of rule value `r` is shown at opacity `min(own, level - r)`, so
+    /// `from` turns into `to` by the fraction of that opacity reached.
+    pub fn blend_capped(
+        from: &Canvas,
+        to: &Canvas,
+        level: f32,
+        rule: Option<&[u8]>,
+        own: &[u8],
+    ) -> Canvas {
+        let n = (to.width * to.height) as usize;
+        let rule = rule.filter(|r| r.len() >= n);
+        let amount = |i: usize| {
+            let own = own.get(i).copied().unwrap_or(255) as f32;
+            if own <= 0.0 {
+                return 1.0;
+            }
+            let reached = match rule {
+                Some(r) => (level - r[i] as f32).clamp(0.0, 255.0),
+                None => 255.0,
+            };
+            (reached.min(own) / own).clamp(0.0, 1.0)
+        };
+        Self::blend_with(from, to, &amount)
+    }
+
+    /// Mixes `from` into `to` pixel by pixel: `amount(i)` is the share of
+    /// `to` at pixel `i`.
+    fn blend_with(from: &Canvas, to: &Canvas, amount: &dyn Fn(usize) -> f32) -> Canvas {
+        let (from, to) = (&from.rasterize(), &to.rasterize());
+        let mut out = to.clone();
+        out.scale = from.scale.max(to.scale);
+        let n = (to.width * to.height) as usize;
         for i in 0..n {
             let a = amount(i);
             if a >= 1.0 {
@@ -825,6 +964,86 @@ impl Canvas {
             }
         }
         out
+    }
+
+    /// Draws an effect sprite: see [`Op::Sprite`].
+    pub fn draw_sprite(
+        &mut self,
+        image: Option<&Arc<Image>>,
+        part: (u32, u32, u32, u32),
+        corners: [[f32; 2]; 3],
+        color: [u8; 4],
+        add: bool,
+    ) {
+        if self.record(Op::Sprite {
+            image: image.cloned(),
+            part,
+            corners,
+            color,
+            add,
+        }) {
+            return;
+        }
+        let (pw, ph) = match image {
+            Some(img) => (
+                part.2.min(img.width.saturating_sub(part.0)),
+                part.3.min(img.height.saturating_sub(part.1)),
+            ),
+            None => (part.2, part.3),
+        };
+        if pw == 0 || ph == 0 || color[3] == 0 {
+            return;
+        }
+        let [p0, p1, p2] = corners;
+        let ex = [(p1[0] - p0[0]) / pw as f32, (p1[1] - p0[1]) / pw as f32];
+        let ey = [(p2[0] - p0[0]) / ph as f32, (p2[1] - p0[1]) / ph as f32];
+        let det = ex[0] * ey[1] - ex[1] * ey[0];
+        if det.abs() < 1e-6 {
+            return;
+        }
+        let p3 = [p1[0] + p2[0] - p0[0], p1[1] + p2[1] - p0[1]];
+        let xs = [p0[0], p1[0], p2[0], p3[0]];
+        let ys = [p0[1], p1[1], p2[1], p3[1]];
+        let min = |v: [f32; 4]| v.iter().cloned().fold(f32::MAX, f32::min);
+        let max = |v: [f32; 4]| v.iter().cloned().fold(f32::MIN, f32::max);
+        let rect = (min(xs), min(ys), max(xs), max(ys));
+        let part = (part.0, part.1, pw, ph);
+        let paint = |gx: f32, gy: f32| -> Option<[u8; 4]> {
+            let d = [gx - p0[0], gy - p0[1]];
+            let u = (d[0] * ey[1] - d[1] * ey[0]) / det;
+            let v = (ex[0] * d[1] - ex[1] * d[0]) / det;
+            if u < 0.0 || v < 0.0 || u >= pw as f32 || v >= ph as f32 {
+                return None;
+            }
+            let src = match image {
+                Some(img) => sample(img, part, u, v, false)?,
+                None => [255; 4],
+            };
+            let m = |a: u8, b: u8| ((a as u32 * b as u32 + 127) / 255) as u8;
+            Some([
+                m(src[0], color[0]),
+                m(src[1], color[1]),
+                m(src[2], color[2]),
+                m(src[3], color[3]),
+            ])
+        };
+        let x0 = rect.0.floor().max(0.0) as i32;
+        let y0 = rect.1.floor().max(0.0) as i32;
+        let x1 = (rect.2.ceil() as i32).min(self.width as i32);
+        let y1 = (rect.3.ceil() as i32).min(self.height as i32);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if let Some(px) = paint(x as f32 + 0.5, y as f32 + 0.5) {
+                    let i = ((y as u32 * self.width + x as u32) * 4) as usize;
+                    if add {
+                        add_into(&mut self.rgba[i..i + 4], px);
+                    } else {
+                        blend_into(&mut self.rgba[i..i + 4], px);
+                    }
+                }
+            }
+        }
+        self.paint_sharp_as(rect, add, paint);
     }
 
     /// Fills a rectangle with a colour (alpha blended).
@@ -930,6 +1149,25 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blend_edge_widens_the_soft_band() {
+        let mut from = Canvas::with_scale(4, 4, 1.0);
+        from.fill(0, 0, 4, 4, [0, 0, 0, 255]);
+        let mut to = Canvas::with_scale(4, 4, 1.0);
+        to.fill(0, 0, 4, 4, [255, 255, 255, 255]);
+        let rule = Some(Arc::new(vec![127u8; 16]));
+        let out = Canvas::blend_edge(&from, &to, 0.5, rule.clone(), 255.0);
+        // (0.5 * 510 - 127) / 255 = 0.502 of white.
+        assert!((out.rgba[0] as i32 - 128).abs() <= 1, "{}", out.rgba[0]);
+        // The default band of 32 is also half way there ((143.5 - 127) / 32).
+        let sharp = Canvas::blend_shared(&from, &to, 0.5, rule);
+        assert!((sharp.rgba[0] as i32 - 132).abs() <= 1, "{}", sharp.rgba[0]);
+        // And fully `to` where the rule is lower.
+        let low = Some(Arc::new(vec![100u8; 16]));
+        let sharp = Canvas::blend_shared(&from, &to, 0.5, low);
+        assert_eq!(sharp.rgba[0], 255);
+    }
 
     #[test]
     fn text_tiles_stay_sharp_and_ordered() {
