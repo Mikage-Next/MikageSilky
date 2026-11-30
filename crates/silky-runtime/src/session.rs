@@ -2498,9 +2498,7 @@ impl Session {
         {
             return;
         }
-        // 同級生 Remake saves at its room and map screens too.
-        let at_panel = self.douk_system.is_some() && self.state == State::Choice;
-        let can_save = (self.state == State::Text || at_panel) && self.saves.is_some();
+        let can_save = self.can_save_here() && self.saves.is_some();
         if mode == Mode::Save && !can_save {
             return;
         }
@@ -2735,13 +2733,27 @@ impl Session {
         self.frame = None;
     }
 
+    /// Whether the game can be saved now: at a message, and also at
+    /// 同級生 Remake's room and map screens and at きまぐれテンプテーション2's
+    /// selections, action menu and map (the save holds the message before
+    /// them).
+    pub(crate) fn can_save_here(&self) -> bool {
+        let at_menu = self.state == State::Choice
+            && (self.douk_system.is_some()
+                || (self.layout.is_kimaten2()
+                    && (!self.ui.actions.is_empty()
+                        || self.ui.map.is_some()
+                        || !self.ui.choices.is_empty())));
+        self.state == State::Text || at_menu
+    }
+
     /// Whether `open_system` would open its screen now.
     pub(crate) fn can_open(&self, sys: room::Sys) -> bool {
         let at_panel = self.douk_system.is_some() && self.state == State::Choice;
         let ready = self.state == State::Text || at_panel;
         match sys {
             room::Sys::Settings | room::Sys::Load => true,
-            room::Sys::Save => ready && self.saves.is_some(),
+            room::Sys::Save => self.can_save_here() && self.saves.is_some(),
             room::Sys::Backlog => ready && !self.log.is_empty(),
             room::Sys::Schedule => {
                 self.douk_system.is_some() && self.ui.flag_list && !self.ui.classic
@@ -4724,6 +4736,89 @@ mod k1_wait_tests {
             ui_fade: None,
             key_wait,
             hold,
+        }
+    }
+
+    /// きまぐれテンプテーション2's save button opens the save screen at a
+    /// message, an action menu, the map and a selection; a load screen
+    /// opened there switches to saving with its button. Needs the game
+    /// folder in `SILKY_KIMATEN2`.
+    #[test]
+    fn kimaten2_saves_at_its_menus() {
+        let Ok(game) = std::env::var("SILKY_KIMATEN2") else {
+            return;
+        };
+        let dir = std::env::temp_dir().join("silky-k2-save-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let game = silky_format::game::Game::open(&game).unwrap();
+        let config = Config {
+            language: Language::Japanese,
+            ..Default::default()
+        };
+        let mut s = Session::new(game, config, None, "start.mes").unwrap();
+        s.set_saves(Saves::new(&dir));
+        for _ in 0..10_000 {
+            match s.state {
+                State::Title => s.press(Button::Title(title::NEW_GAME)).unwrap(),
+                State::Text if !s.log.is_empty() => break,
+                State::Text => s.proceed().unwrap(),
+                _ => {}
+            }
+            s.tick(100).unwrap();
+        }
+        assert!(!s.log.is_empty(), "no message: {:?}", s.state);
+        let menus: [fn(&mut Ui); 4] = [
+            |_| {},
+            |ui| {
+                ui.actions = vec![crate::host::ActionButton {
+                    result: 1,
+                    icon: 1,
+                    tick: 0,
+                }]
+            },
+            |ui| {
+                ui.map = Some(crate::games::kimaten2::map::Map {
+                    second: false,
+                    back: false,
+                    bytes: vec![1; 30],
+                    panel: None,
+                })
+            },
+            |ui| ui.choices = vec![Default::default()],
+        ];
+        for (n, menu) in menus.iter().enumerate() {
+            // The first round stays at the message.
+            if n > 0 {
+                s.state = State::Choice;
+            }
+            s.ui.actions.clear();
+            s.ui.map = None;
+            s.ui.choices.clear();
+            menu(&mut s.ui);
+            s.press(Button::Bar(bar::SAVE)).unwrap();
+            assert!(
+                matches!(&s.screen, Some(Screen::SaveLoad(x)) if x.can_save && x.mode == Mode::Save)
+            );
+            s.screen = None;
+            s.press(Button::Bar(bar::LOAD)).unwrap();
+            // The screen's own save button, clicked where it is drawn.
+            let a = s
+                .screens
+                .save_load
+                .iter()
+                .find(|a| a.id == save_ids::SAVE_MODE);
+            let (x, y) = a
+                .map(|a| ((a.left + a.right) / 2, (a.top + a.bottom) / 2))
+                .expect("no save button");
+            s.pointer_move(x, y);
+            s.pointer_down(x, y).unwrap();
+            s.pointer_up(x, y).unwrap();
+            assert!(matches!(&s.screen, Some(Screen::SaveLoad(x)) if x.mode == Mode::Save));
+            s.screen = None;
+            let slot = format!("save{:03}", n + 1);
+            s.save(&slot).unwrap();
+            assert!(s.saves.as_ref().unwrap().list().contains(&slot));
         }
     }
 

@@ -10,7 +10,7 @@ All 64 scripts and 712 images decode. Headless, `silky-run trace` boots to the t
 
 The player and `silky-run snap` open it. The title menu, message window with speaker name plate, window buttons, side menu, selections, action menu and map (with the second map's panels) are drawn from the game's sheets. Window, action menu and map layouts come from the executable. The backlog, save/load screen, settings pages and yes/no dialog have the game's look, with its help lines (`.HLG` tables) and its nine voice groups on the sound page.
 
-- Saving at an action menu or the map saves the message before it.
+- The save button works at selections, the action menu and the map too; the save holds the message before them. The save and load screens switch to each other with their own buttons there as well.
 - Message text has a one-pixel black edge around bold glyphs. The click-wait icon is the three frames at (1262, 0) of the window sheet, shown at (1062, 609). The window is 40 % transparent by default.
 - Event pictures put up with `Game.12` sub 10 are shown.
 - Button bar: the voice loop button replays the message's voice each time it ends; skip-all also skips unread text; the jump button skips to the next unread text or selection and is grey while the message on screen is unread.

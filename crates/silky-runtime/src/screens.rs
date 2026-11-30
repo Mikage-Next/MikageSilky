@@ -629,7 +629,7 @@ pub enum Screen {
 /// Layouts of the screens, loaded once per game.
 pub struct Screens {
     language: Language,
-    save_load: Vec<Area>,
+    pub(crate) save_load: Vec<Area>,
     backlog: Vec<Area>,
     dialog: Vec<Area>,
     /// 同級生 Remake: `savenote.area`, the save dialog with its comment
