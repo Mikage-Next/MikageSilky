@@ -127,10 +127,14 @@ impl Runtime {
             (12 | 13, 1) => emote.iter_mut().for_each(|e| e.pose = Some(n(0))),
             (16, 1) => emote.iter_mut().for_each(|e| e.sub = Some(n(0))),
             (17, 1) => {}
-            // Scene skip point: with the original's "skip H scenes" setting
-            // on, it ends the scene here. That setting is not offered, so
-            // it does nothing, as with the setting off.
-            (4, 0) => {}
+            // Scene start marker: it ends a running jump of the bar's jump
+            // button of きまぐれテンプテーション2 (scene skip off again).
+            (4, 0) => {
+                if self.assets.game().title == Title::Kimaten2 && self.jump_scene_skip {
+                    self.jump_scene_skip = false;
+                    self.jump_stopped = true;
+                }
+            }
             (9, 0) => emote.iter_mut().for_each(|e| e.visible = true),
             (11, 0) => emote.iter_mut().for_each(|e| e.visible = false),
             _ => return false,

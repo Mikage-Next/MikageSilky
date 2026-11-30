@@ -184,6 +184,9 @@ pub struct Ui {
     /// A voice line is playing (the wait mark of なないろリンカネーション
     /// turns into a speaker).
     pub voice: bool,
+    /// The clock when `voice` last changed (きまぐれテンプテーション2's wait
+    /// mark starts its frames again there).
+    pub voice_since: u64,
     /// Animation clock in milliseconds.
     pub clock: u64,
     /// Whether there are saves to load (enables Continue and Load).
@@ -1260,10 +1263,13 @@ fn action_cell(icon: u32) -> (u32, u32) {
 }
 
 impl Kimaten2 {
-    /// Click-wait icon: cells of `message_p` and where they go.
-    const WAIT_CELL: (u32, u32, u32, u32) = (1262, 0, 74, 56);
-    const WAIT_POS: (i32, i32) = (1062, 609);
+    /// Click-wait icon: 56 x 56 cells down the column at x 1280 of
+    /// `message_p` (three hearts, then four speaker frames), shown 141
+    /// below the window top.
+    const WAIT_CELL: (u32, u32) = (1280, 56);
+    const WAIT_POS: (i32, i32) = (1080, crate::games::kimaten2::window::TOP + 141);
     const WAIT_FRAME_MS: u64 = 150;
+    const WAIT_SPEAKER: u32 = 3;
 
     fn load(assets: &Assets) -> Result<Self> {
         let window = crate::games::kimaten2::window::TOP;
@@ -1603,12 +1609,18 @@ impl Kimaten2 {
             c.draw_at(canvas, &sheet, ui, active, drop);
         }
         if ui.waiting {
-            // Under Wine: the first three icons of the column at the right
-            // of `message_p`, 150 ms each, at the right of the window.
-            let frame = (ui.clock / Self::WAIT_FRAME_MS) as u32 % 3;
-            let (x, y, w, h) = Self::WAIT_CELL;
+            // Hearts, or the speaker frames while the voice plays; each
+            // set loops from its first frame, 150 ms a frame.
+            let (first, frames) = if ui.voice {
+                (Self::WAIT_SPEAKER, 4)
+            } else {
+                (0, 3)
+            };
+            let step = ui.clock.saturating_sub(ui.voice_since) / Self::WAIT_FRAME_MS;
+            let frame = first + step as u32 % frames;
+            let (x, size) = Self::WAIT_CELL;
             let (dx, dy) = Self::WAIT_POS;
-            canvas.draw_part(&sheet, (x, y + h * frame, w, h), dx, dy, false, 255);
+            canvas.draw_part(&sheet, (x, size * frame, size, size), dx, dy, false, 255);
         }
         if ui.side_menu {
             let sheet = assets.image("message_menu.akb")?;
@@ -2114,15 +2126,12 @@ impl Layout {
         text_shown: bool,
         text: Option<&TextRenderer>,
     ) -> Result<()> {
-        // 先輩が私の妄想にドージンする: the jump to the next unread text or
-        // selection covers the whole screen with one picture; plain skipping
-        // does not.
-        if let (true, true, true, None) = (
-            self.doujin.is_some(),
-            ui.skip && ui.jumping,
-            text_shown,
-            ui.title,
-        ) {
+        // 先輩が私の妄想にドージンする and きまぐれテンプテーション2: the jump
+        // to the next unread text or selection covers the whole screen
+        // with one picture (`skip.akb`); plain skipping does not.
+        // The latter keeps it up between messages too, for the whole jump.
+        let jump_picture = (self.doujin.is_some() && text_shown) || self.kimaten2.is_some();
+        if let (true, true, None) = (jump_picture, ui.skip && ui.jumping, ui.title) {
             let skip = assets.image(crate::games::doujin::window::SKIP_PICTURE)?;
             canvas.draw(&skip, 0, 0, false);
             return Ok(());
