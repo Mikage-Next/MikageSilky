@@ -10,10 +10,10 @@ All 64 scripts and 712 images decode. Headless, `silky-run trace` boots to the t
 
 The player and `silky-run snap` open it. The title menu, message window with speaker name plate, window buttons, side menu, selections, action menu and map (with the second map's panels) are drawn from the game's sheets. Window, action menu and map layouts come from the executable. The backlog, save/load screen, settings pages and yes/no dialog have the game's look, with its help lines (`.HLG` tables) and its nine voice groups on the sound page.
 
-- Saving at an action menu or the map saves the message before it.
-- Message text has a one-pixel black edge around bold glyphs. The click-wait icon is the three frames at (1262, 0) of the window sheet, shown at (1062, 609). The window is 40 % transparent by default.
+- The save button works at selections, the action menu and the map too; the save holds the message before them. The save and load screens switch to each other with their own buttons there as well.
+- Message text has a one-pixel black edge around bold glyphs. The click-wait icon is a column of 56 x 56 cells at (1280, 0) of the window sheet, shown at (1080, 609): three heart frames, or the four speaker frames below them while the voice plays, 150 ms each, looping. The window is 40 % transparent by default.
 - Event pictures put up with `Game.12` sub 10 are shown.
-- Button bar: the voice loop button replays the message's voice each time it ends; skip-all also skips unread text; the jump button skips to the next unread text or selection and is grey while the message on screen is unread.
+- Button bar: the voice loop button replays the message's voice each time it ends; skip-all also skips unread text; the jump button jumps to the next unread text, selection or scene start. Read messages are passed without being shown and the scripts see the scene skip setting on, while `skip.akb` covers the screen. A scene starts at `Game.10` sub 4, which the scripts put before each scene and before the action menu and the map. The button is grey while the message on screen is unread, while a skip runs and in a scene replay.
 - Buttons and side menu entries show the game's tooltips (`MesButtonHelp.hlg`) in its balloon.
 - Auto mode waits for the voice and keeps a message for the time the executable gives. Wheel down on a message goes on like a click.
 - The bar's pin (a saved setting, on by default) keeps the bar shown. With it off, the bar slides down out of the screen while the pointer is above it and returns when the pointer nears the bottom.
@@ -45,7 +45,7 @@ CG, scene and music modes (`Game.30` to `Game.32`) are engine screens with layou
 
 ## E-mote
 
-Anneliese is an E-mote 4 model (`.psb`, header encrypted): two files per costume, `ta`/`tb` + form + outfit (what the costume screen chooses between), with `_h0007` holding faces 0 to 7 and `_h0813` faces 8 to 13. [Eluna](https://github.com/xmoezzz/eluna) (MPL-2.0, from the Mikage-Next/eluna fork) decrypts them and runs their timelines and physics. Its sprites (textured triangles, six blend modes, stencil masks; DXT5 textures) are drawn by wgpu in the player, straight into the frame at window size, and by a small software rasterizer headless; both give the same picture. This game's key is built in; for other games the runtime searches the 2^32 keys once (a few seconds to a minute).
+Anneliese is an E-mote 4 model (`.psb`, header encrypted): two files per costume, `ta`/`tb` + form + outfit (what the costume screen chooses between), with `_h0007` holding faces 0 to 7 and `_h0813` faces 8 to 13. [Eluna](https://github.com/xmoezzz/eluna) (MPL-2.0, from the fork [Mikage-Next/eluna](https://github.com/Mikage-Next/eluna)) decrypts them and runs their timelines and physics. Its sprites (textured triangles, six blend modes, stencil masks; DXT5 textures) are drawn by wgpu in the player, straight into the frame at window size, and by a small software rasterizer headless; both give the same picture. This game's key is built in; for other games the runtime searches the 2^32 keys once (a few seconds to a minute).
 
 Two commands show her:
 
@@ -58,7 +58,7 @@ Two commands show her:
 
 The animation runs at 60 frames a second on the GPU (15 in software). Turning off E-mote animation in the settings keeps the picture still. Built without the default `emote` feature, the runtime leaves these pictures out.
 
-`Game.10` sub 4, called at the start of every H scene, is the original's scene skip point: with its "skip H scenes" setting on, it ends the scene there. That setting is not offered, so the call does nothing, as in the game with the setting off.
+`Game.10` sub 4 marks the start of a scene (126 places in the scripts). It ends a running jump of the bar's jump button and turns the scene skip setting off again; otherwise it does nothing.
 
 ## H mode
 
@@ -85,7 +85,7 @@ Addresses in `kimaten2.exe` of the build above. The code itself does not name th
 
 | What | Address |
 | --- | --- |
-| `Game.10` sub 4, scene skip point | 0x497410 |
+| `Game.10` sub 4, scene start | 0x497410 |
 | `Game.10`, Anneliese beside the protagonist (500, -930, size 0.35) | 0x45c170 |
 | `Game.40`, standing models | 0x4c6000 |
 | `Game.40` sub 8, move a model | 0x45aa00 |
@@ -101,6 +101,8 @@ Addresses in `kimaten2.exe` of the build above. The code itself does not name th
 | Button bar: button states (costume by byte 700) | 0x498640 |
 | Button bar: slide out and in, pointer check | 0x49a6b0, 0x49a800, 0x49df50 |
 | Button bar: pin setting (`MenuLock`) read and written | 0x426730, 0x426860 |
+| Jump: start (skip picture, scene skip on) | 0x497290 |
+| Click-wait icon: created, frames (heart or speaker) | 0x49c4a0, 0x4a1b70 |
 | H mode: object, init, frame | 0x542c60, 0x4844b0, 0x484a50 |
 | H mode: buttons, actions, held actions, climax | 0x4852f0, 0x486b10, 0x48a090, 0x48ab90 |
 | H mode: pick without repeat, voice queue, voice now | 0x48ba00, 0x48b6b0, 0x48b8e0 |

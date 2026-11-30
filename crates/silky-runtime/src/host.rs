@@ -352,10 +352,13 @@ pub struct Runtime {
     /// animation or effect wait, which neither skip mode nor a click ends
     /// (`Game.1000`'s wait is cut short by its keys only).
     pub k1_hold: bool,
-    /// きまぐれテンプテーション: the bar's jump button is running (skip to
-    /// the next choice), which the original treats as its scene skip
-    /// setting being on.
-    pub k1_scene_skip: bool,
+    /// The bar's jump button of きまぐれテンプテーション and
+    /// きまぐれテンプテーション2 is running, which the original treats as
+    /// its scene skip setting being on (the scripts read it too).
+    pub jump_scene_skip: bool,
+    /// きまぐれテンプテーション2: a scene start marker (`Game.10` sub 4)
+    /// ended the jump; the session stops skipping.
+    pub jump_stopped: bool,
     /// The colour covering the screen when 同級生 Remake's name entry
     /// opened: the page shows the background, and the cover comes back
     /// when it is done.
@@ -465,7 +468,8 @@ impl Runtime {
             k1_blink: false,
             k1_keywait: false,
             k1_hold: false,
-            k1_scene_skip: false,
+            jump_scene_skip: false,
+            jump_stopped: false,
             cover_under_name: None,
             town: None,
             sprites: Default::default(),
@@ -561,7 +565,7 @@ impl Runtime {
     /// The original's scene skip setting (`/Config/SceneSkip`), off unless
     /// a script wrote it.
     pub(crate) fn scene_skip(&self) -> bool {
-        scene_skip_on(&self.xml, self.k1_scene_skip)
+        scene_skip_on(&self.xml, self.jump_scene_skip)
     }
 
     /// Sets a configuration value.
@@ -1601,11 +1605,14 @@ impl Host for Runtime {
                     if let Some(Value::Str(path)) = args.last() {
                         match sub {
                             0 => {
-                                let value = self
-                                    .xml
-                                    .get(path)
-                                    .copied()
-                                    .unwrap_or((path == "/Config/Movie/Play") as i32);
+                                let value = if path == "/Config/SceneSkip" && self.jump_scene_skip {
+                                    1
+                                } else {
+                                    self.xml
+                                        .get(path)
+                                        .copied()
+                                        .unwrap_or((path == "/Config/Movie/Play") as i32)
+                                };
                                 vm.push(value);
                             }
                             1 => {

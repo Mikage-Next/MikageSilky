@@ -114,7 +114,7 @@ Commands of ふゆから、くるる。 general enough to try on a game not know
 | `10.6(file, file)` | | E-mote model of the companion: a costume's two files | Read |
 | `10.7(extra, face)`, `10.12`, `10.13(pose)`, `10.16(timeline)` | | Face, pose, `a` timeline | Read |
 | `10.9`, `10.11` | | Show, hide | Read |
-| `10.4` | | Scene skip point, setting off: nothing to do | Read |
+| `10.4` | | Scene start: ends a running jump of the bar's jump button | Read |
 | `10.17(number)` | | A number kept on the model, not used | Read |
 | `40.0(frames, size, file, file, slot)`, `40.12(…)` | | Standing E-mote model in a slot | Compared |
 | `40.1(slot, extra, face)`, `40.15(pose, slot)`, `40.14(timeline, slot)` | | Face, pose, `a` timeline | Read |

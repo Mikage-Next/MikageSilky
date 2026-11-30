@@ -15,8 +15,9 @@ for `_cht`). Pass `--lang zh-hans` to the player or the runner, or
 ## E-mote
 
 E-mote characters are drawn by Eluna, taken from the
-[Mikage-Next/eluna](https://github.com/Mikage-Next/eluna) fork (pinned in
-`crates/silky-runtime/Cargo.toml`).
+[Mikage-Next/eluna](https://github.com/Mikage-Next/eluna) fork, the `vendor/eluna`
+submodule as in silky-rs. Clone with `--recursive`, or run
+`git submodule update --init` after checkout.
 
 ## silky-mobile
 

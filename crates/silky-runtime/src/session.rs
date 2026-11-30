@@ -670,6 +670,12 @@ impl Session {
             } else {
                 self.vm.run(&mut self.rt, STEP_BUDGET).map_err(vm_error)?
             };
+            // きまぐれテンプテーション2: a scene start ended the jump.
+            if std::mem::take(&mut self.rt.jump_stopped) {
+                self.ui.skip = false;
+                self.skip_to_choice = false;
+                self.frame = None;
+            }
             match stop {
                 Stop::Yield => match self.rt.pause.take() {
                     Some(Pause::Text { .. }) => {
@@ -1013,8 +1019,20 @@ impl Session {
         }
     }
 
+    /// きまぐれテンプテーション2's jump button is grey while the message
+    /// is unread, while a skip or jump runs, and in a scene replay
+    /// (variable H 69).
+    fn refresh_jump_button(&mut self) {
+        let off = self.layout.is_kimaten2()
+            && (!self.rt.read_before || self.ui.skip || self.vm.var_h(69).int() != 0);
+        if off != self.ui.jump_off {
+            self.ui.jump_off = off;
+            self.frame = None;
+        }
+    }
+
     fn update_previous_choice(&mut self) {
-        self.ui.jump_off = self.layout.is_kimaten2() && !self.rt.read_before;
+        self.refresh_jump_button();
         let len = self.logged;
         self.ui.previous_choice = self.choice_points.iter().any(|p| p.0 < len)
             && matches!(self.state, State::Text | State::Choice);
@@ -2498,9 +2516,7 @@ impl Session {
         {
             return;
         }
-        // 同級生 Remake saves at its room and map screens too.
-        let at_panel = self.douk_system.is_some() && self.state == State::Choice;
-        let can_save = (self.state == State::Text || at_panel) && self.saves.is_some();
+        let can_save = self.can_save_here() && self.saves.is_some();
         if mode == Mode::Save && !can_save {
             return;
         }
@@ -2735,13 +2751,27 @@ impl Session {
         self.frame = None;
     }
 
+    /// Whether the game can be saved now: at a message, and also at
+    /// 同級生 Remake's room and map screens and at きまぐれテンプテーション2's
+    /// selections, action menu and map (the save holds the message before
+    /// them).
+    pub(crate) fn can_save_here(&self) -> bool {
+        let at_menu = self.state == State::Choice
+            && (self.douk_system.is_some()
+                || (self.layout.is_kimaten2()
+                    && (!self.ui.actions.is_empty()
+                        || self.ui.map.is_some()
+                        || !self.ui.choices.is_empty())));
+        self.state == State::Text || at_menu
+    }
+
     /// Whether `open_system` would open its screen now.
     pub(crate) fn can_open(&self, sys: room::Sys) -> bool {
         let at_panel = self.douk_system.is_some() && self.state == State::Choice;
         let ready = self.state == State::Text || at_panel;
         match sys {
             room::Sys::Settings | room::Sys::Load => true,
-            room::Sys::Save => ready && self.saves.is_some(),
+            room::Sys::Save => self.can_save_here() && self.saves.is_some(),
             room::Sys::Backlog => ready && !self.log.is_empty(),
             room::Sys::Schedule => {
                 self.douk_system.is_some() && self.ui.flag_list && !self.ui.classic
@@ -3743,7 +3773,7 @@ impl Session {
                     self.ui.skip = true;
                     self.skip_to_choice = true;
                     self.ui.auto = false;
-                    self.rt.k1_scene_skip = self.k1_jump_running();
+                    self.rt.jump_scene_skip = self.jump_running();
                 }
                 bar::PREVIOUS_CHOICE => self.previous_choice()?,
                 bar::CONFIG => self.room_system(room::Sys::Settings),
@@ -3835,17 +3865,27 @@ impl Session {
 
     /// Advances the clock by `ms`: animation, auto and skip modes. Returns
     /// whether the frame changed.
-    /// きまぐれテンプテーション: the bar's jump button is on, which the
-    /// original's script sees as the scene skip setting.
-    fn k1_jump_running(&self) -> bool {
-        self.layout.is_kimaten1() && self.ui.skip && self.skip_to_choice
+    /// The bar's jump button of きまぐれテンプテーション or
+    /// きまぐれテンプテーション2 is on, which the original's script sees as
+    /// the scene skip setting.
+    fn jump_running(&self) -> bool {
+        (self.layout.is_kimaten1() || self.layout.is_kimaten2())
+            && self.ui.skip
+            && self.skip_to_choice
     }
 
     pub fn tick(&mut self, ms: u64) -> Result<bool> {
         let before = self.ui.clock;
         self.ui.clock += ms;
-        self.rt.k1_scene_skip = self.k1_jump_running();
-        self.ui.voice = self.rt.voice_playing();
+        self.rt.jump_scene_skip = self.jump_running();
+        if self.layout.is_kimaten2() {
+            self.refresh_jump_button();
+        }
+        let voice = self.rt.voice_playing();
+        if voice != self.ui.voice {
+            self.ui.voice = voice;
+            self.ui.voice_since = self.ui.clock;
+        }
         // Calls recorded for a trace carry the session clock.
         self.vm.set_trace_tick(self.ui.clock);
         if self.script_quit && self.dialog.is_none() {
@@ -4257,7 +4297,12 @@ impl Session {
         if self.state == State::Text && !self.ui.window_hidden && self.ui.win_fx.is_none() {
             let st = &self.rt.system.settings;
             let text = self.rt.scene.text.as_deref().unwrap_or("");
-            let due = if self.ui.skip {
+            // きまぐれテンプテーション2's jump shows no read message: it
+            // goes on at once (the skip picture covers the screen).
+            let jump = self.layout.is_kimaten2() && self.skip_to_choice;
+            let due = if self.ui.skip && jump {
+                Some(0)
+            } else if self.ui.skip {
                 Some(st.skip_ms())
             } else if self.ui.auto && !self.rt.voice_playing() {
                 // Auto mode waits for the whole text and for the voice.
@@ -4725,6 +4770,133 @@ mod k1_wait_tests {
             key_wait,
             hold,
         }
+    }
+
+    /// きまぐれテンプテーション2's save button opens the save screen at a
+    /// message, an action menu, the map and a selection; a load screen
+    /// opened there switches to saving with its button. Needs the game
+    /// folder in `SILKY_KIMATEN2`.
+    #[test]
+    fn kimaten2_saves_at_its_menus() {
+        let Ok(game) = std::env::var("SILKY_KIMATEN2") else {
+            return;
+        };
+        let dir = std::env::temp_dir().join("silky-k2-save-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let game = silky_format::game::Game::open(&game).unwrap();
+        let config = Config {
+            language: Language::Japanese,
+            ..Default::default()
+        };
+        let mut s = Session::new(game, config, None, "start.mes").unwrap();
+        s.set_saves(Saves::new(&dir));
+        for _ in 0..10_000 {
+            match s.state {
+                State::Title => s.press(Button::Title(title::NEW_GAME)).unwrap(),
+                State::Text if !s.log.is_empty() => break,
+                State::Text => s.proceed().unwrap(),
+                _ => {}
+            }
+            s.tick(100).unwrap();
+        }
+        assert!(!s.log.is_empty(), "no message: {:?}", s.state);
+        let menus: [fn(&mut Ui); 4] = [
+            |_| {},
+            |ui| {
+                ui.actions = vec![crate::host::ActionButton {
+                    result: 1,
+                    icon: 1,
+                    tick: 0,
+                }]
+            },
+            |ui| {
+                ui.map = Some(crate::games::kimaten2::map::Map {
+                    second: false,
+                    back: false,
+                    bytes: vec![1; 30],
+                    panel: None,
+                })
+            },
+            |ui| ui.choices = vec![Default::default()],
+        ];
+        for (n, menu) in menus.iter().enumerate() {
+            // The first round stays at the message.
+            if n > 0 {
+                s.state = State::Choice;
+            }
+            s.ui.actions.clear();
+            s.ui.map = None;
+            s.ui.choices.clear();
+            menu(&mut s.ui);
+            s.press(Button::Bar(bar::SAVE)).unwrap();
+            assert!(
+                matches!(&s.screen, Some(Screen::SaveLoad(x)) if x.can_save && x.mode == Mode::Save)
+            );
+            s.screen = None;
+            s.press(Button::Bar(bar::LOAD)).unwrap();
+            // The screen's own save button, clicked where it is drawn.
+            let a = s
+                .screens
+                .save_load
+                .iter()
+                .find(|a| a.id == save_ids::SAVE_MODE);
+            let (x, y) = a
+                .map(|a| ((a.left + a.right) / 2, (a.top + a.bottom) / 2))
+                .expect("no save button");
+            s.pointer_move(x, y);
+            s.pointer_down(x, y).unwrap();
+            s.pointer_up(x, y).unwrap();
+            assert!(matches!(&s.screen, Some(Screen::SaveLoad(x)) if x.mode == Mode::Save));
+            s.screen = None;
+            let slot = format!("save{:03}", n + 1);
+            s.save(&slot).unwrap();
+            assert!(s.saves.as_ref().unwrap().list().contains(&slot));
+        }
+    }
+
+    /// きまぐれテンプテーション2's jump covers the screen with `skip.akb`
+    /// and ends at a scene start marker (`Game.10` sub 4). Needs the game
+    /// folder in `SILKY_KIMATEN2`.
+    #[test]
+    fn kimaten2_jump_shows_its_picture_and_ends_at_a_scene_start() {
+        let Ok(game) = std::env::var("SILKY_KIMATEN2") else {
+            return;
+        };
+        let game = silky_format::game::Game::open(&game).unwrap();
+        let config = Config {
+            language: Language::Japanese,
+            ..Default::default()
+        };
+        let mut s = Session::new(game, config, None, "start.mes").unwrap();
+        for _ in 0..10_000 {
+            match s.state {
+                State::Title => s.press(Button::Title(title::NEW_GAME)).unwrap(),
+                State::Text if !s.log.is_empty() => break,
+                State::Text => s.proceed().unwrap(),
+                _ => {}
+            }
+            s.tick(100).unwrap();
+        }
+        assert!(!s.log.is_empty());
+        let skip = s.rt.assets.image("skip.akb").unwrap();
+        let px = |c: &Canvas, x: u32, y: u32| {
+            let i = ((y * c.width + x) * 4) as usize;
+            c.rgba[i..i + 3].to_vec()
+        };
+        let want = {
+            let i = ((360 * skip.width + 640) * 4) as usize;
+            skip.rgba[i..i + 3].to_vec()
+        };
+        s.ui.skip = true;
+        s.skip_to_choice = true;
+        s.frame = None;
+        let f = s.frame().unwrap().rasterize();
+        assert_eq!(px(&f, 640, 360), want);
+        s.tick(1).unwrap();
+        assert!(s.rt.scene_skip());
+        assert!(s.rt.kimaten2_emote(&[silky_vm::Value::Int(0)], 4));
+        assert!(s.rt.jump_stopped && !s.rt.scene_skip());
     }
 
     #[test]
