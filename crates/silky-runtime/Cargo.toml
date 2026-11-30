@@ -19,7 +19,7 @@ gpu = ["emote", "dep:wgpu", "dep:pollster", "dep:bytemuck"]
 ffmpeg = []
 
 [dependencies]
-eluna = { package = "eluna_rs", git = "https://github.com/Mikage-Next/eluna", rev = "98947c8951b7cdbb76662c6b16f80333a4507e31", optional = true }
+eluna = { package = "eluna_rs", path = "../../vendor/eluna/crates/eluna", optional = true }
 bytemuck = { workspace = true, optional = true }
 chrono.workspace = true
 silky-format.workspace = true

@@ -734,7 +734,6 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 [[package]]
 name = "eluna_rs"
 version = "0.1.0"
-source = "git+https://github.com/Mikage-Next/eluna?rev=98947c8951b7cdbb76662c6b16f80333a4507e31#98947c8951b7cdbb76662c6b16f80333a4507e31"
 dependencies = [
  "flate2",
  "lz4_flex",

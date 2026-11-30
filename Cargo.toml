@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*"]
+# Eluna is a submodule with its own workspace; two of its tests fail upstream too.
+exclude = ["vendor"]
 resolver = "2"
 
 [workspace.package]
