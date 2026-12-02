@@ -206,7 +206,16 @@ fn sprite_mesh(sprite: &EmoteStaticSprite) -> Mesh {
         param: sprite.blend_parameter,
     };
     let corners = sprite.corner_colors.map(|c| corner_color(sprite, c));
-    let vertices = match &sprite.mesh {
+    // A plain quad under deforming ancestors bends with them, so it needs
+    // inner vertices: give it a flat grid as fine as the nearest
+    // ancestor's mesh.
+    let bent = sprite
+        .mesh
+        .is_none()
+        .then(|| sprite.mesh_chain.last())
+        .flatten()
+        .map(|e| EmoteMeshPatch::identity(e.patch.division_x, e.patch.division_y));
+    let vertices = match sprite.mesh.as_ref().or(bent.as_ref()) {
         Some(mesh) => mesh_vertices(sprite, mesh, corners),
         None => {
             let (l, t) = rect_origin(sprite);
@@ -300,7 +309,14 @@ fn transform(sprite: &EmoteStaticSprite, p: [f32; 2]) -> [f32; 2] {
     let x = sprite.center_x + dx * cos - dy * sin;
     let y = sprite.center_y + dx * sin + dy * cos;
     let m = sprite.world_transform;
-    [m[0] * x + m[1] * y + m[4], m[2] * x + m[3] * y + m[5]]
+    let mut w = [m[0] * x + m[1] * y + m[4], m[2] * x + m[3] * y + m[5]];
+    // The ancestors' meshes, innermost first, each in its own frame.
+    for entry in sprite.mesh_chain.iter().rev() {
+        if let Some(p) = entry.warp_world_point(w) {
+            w = p;
+        }
+    }
+    w
 }
 
 /// Top left corner of a sprite's rectangle. Eluna gives a sprite without
