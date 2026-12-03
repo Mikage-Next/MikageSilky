@@ -11,4 +11,10 @@ impl Session {
             && self.veil.is_none()
             && self.ui.k1.as_ref().is_some_and(|s| s.is_nanairo_mode())
     }
+
+    /// While the message window fades away: how opaque its parts are (the
+    /// window buttons fade with the band and the face window).
+    pub(crate) fn nanairo_window_fade(&self) -> Option<f32> {
+        super::effects::window_fading(&self.rt.scene.effects).map(|a| a as f32 / 255.0)
+    }
 }

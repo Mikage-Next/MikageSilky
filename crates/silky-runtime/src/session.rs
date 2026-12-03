@@ -4674,6 +4674,8 @@ impl Session {
                 self.was_covered = self.rt.scene.cover.is_some();
             }
             self.ui.jumping = self.skip_to_choice;
+            let fade = self.nanairo_window_fade();
+            let (text_shown, ui_alpha) = (text_shown || fade.is_some(), fade.unwrap_or(ui_alpha));
             if ui_alpha > 0.0 {
                 let bare = (ui_alpha < 1.0).then(|| frame.clone());
                 self.layout.draw(

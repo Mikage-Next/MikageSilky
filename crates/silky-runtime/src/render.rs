@@ -1065,7 +1065,9 @@ impl Renderer {
             let alpha = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
             let part = (0, 0, band.width, band.height);
             canvas.draw_part(&band, part, 0, window::TOP, false, alpha);
-            crate::games::nanairo::stage::draw(&mut canvas, assets, scene, self.text())?;
+            let fade = crate::games::nanairo::effects::window_fading(&scene.effects)
+                .map_or(1.0, |a| a as f32 / 255.0);
+            crate::games::nanairo::stage::draw(&mut canvas, assets, scene, self.text(), fade)?;
             if text {
                 self.draw_text_at(&mut canvas, scene, None, (0, 0));
             }

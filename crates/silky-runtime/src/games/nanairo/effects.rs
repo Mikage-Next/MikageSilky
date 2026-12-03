@@ -16,7 +16,9 @@
 use silky_format::game::Kind;
 use silky_vm::Flow;
 
-use super::video::{video, BRIGHTNESS_AS_OPACITY, GREEN_AS_OPACITY, OPAQUE, RED, WHITE};
+use super::video::{
+    video, video_with, BRIGHTNESS_AS_OPACITY, GREEN_AS_OPACITY, OPAQUE, RED, WHITE,
+};
 use crate::games::apeiria::anim::{Key, Look, Sprite, Stage, Step, TICK_MS};
 use crate::games::Call;
 use crate::host::{frames_ms, Pause, Runtime, Transition};
@@ -451,11 +453,14 @@ impl Runtime {
                 // effect, so no picture stands in for it.
                 let name = c.str(0).unwrap_or_default();
                 let look = if self.movie_playable(&name) {
+                    // A scene movie plays once; one with a script that
+                    // goes back to its start plays for ever.
+                    let again = self.movie_loops(&name);
                     if sub == 0 {
                         self.movie_sound(&name);
-                        video(&name, OPAQUE, WHITE)
+                        video_with(&name, OPAQUE, WHITE, again)
                     } else {
-                        video(&name, BRIGHTNESS_AS_OPACITY, WHITE)
+                        video_with(&name, BRIGHTNESS_AS_OPACITY, WHITE, again)
                     }
                 } else {
                     let stem = name.rsplit_once('.').map_or(name.as_str(), |n| n.0);

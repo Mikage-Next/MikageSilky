@@ -162,15 +162,17 @@ pub fn draw(
     assets: &mut Assets,
     scene: &Scene,
     text: Option<&TextRenderer>,
+    fade: f32,
 ) -> Result<()> {
+    let alpha = (fade.clamp(0.0, 1.0) * 255.0) as u8;
     if let (true, Some((body, face))) = (scene.portrait_visible, &scene.portrait) {
         let (l, t) = crop(body);
         let window = (l, t, 532, 544);
         let img = assets.image(body)?;
-        canvas.draw_scaled(&cut(&img, window, 255), PORTRAIT_AT.0, PORTRAIT_AT.1, 0.5);
+        canvas.draw_scaled(&cut(&img, window, alpha), PORTRAIT_AT.0, PORTRAIT_AT.1, 0.5);
         if let Some(face) = face {
             let img = assets.image(face)?;
-            canvas.draw_scaled(&cut(&img, window, 255), PORTRAIT_AT.0, PORTRAIT_AT.1, 0.5);
+            canvas.draw_scaled(&cut(&img, window, alpha), PORTRAIT_AT.0, PORTRAIT_AT.1, 0.5);
         }
     }
     if let (Some(name), Some(tr)) = (&scene.speaker_name, text) {

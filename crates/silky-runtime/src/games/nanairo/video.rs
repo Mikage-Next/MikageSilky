@@ -45,6 +45,32 @@ fn stream_name(descriptor: &[u8], script_name: &str) -> String {
     })
 }
 
+/// Entries of a descriptor's script: a table of ten offsets follows the
+/// stream's name (at 0x20c a count of ten, from 0x212 the offsets), each
+/// entry 0x114 bytes starting with its type.
+const SCRIPT_TABLE: usize = 0x212;
+const SCRIPT_ENTRY: usize = 0x114;
+/// The entry type that sends the movie back to its start.
+const REPEAT: i32 = 4;
+
+/// Whether the movie plays over and over: only when its descriptor's
+/// script has an entry that goes back to the start. A scene movie has an
+/// empty script and plays once.
+pub(super) fn loops(descriptor: &[u8]) -> bool {
+    let word = |at: usize| {
+        descriptor
+            .get(at..at + 4)
+            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let (Some(first), Some(end)) = (word(SCRIPT_TABLE), word(SCRIPT_TABLE + 4)) else {
+        return false;
+    };
+    let (first, end) = (first.max(0) as usize, end.max(0) as usize);
+    (first..end.min(descriptor.len()))
+        .step_by(SCRIPT_ENTRY)
+        .any(|at| word(at) == Some(REPEAT))
+}
+
 /// The MPEG stream of the movie a script names.
 pub fn stream(assets: &Assets, script_name: &str) -> Option<Vec<u8>> {
     let descriptor = assets.read(Kind::Movie, script_name).unwrap_or_default();
@@ -78,13 +104,18 @@ pub fn background_end(st: &mut Stage) {
     clear(st, BACKGROUND);
 }
 
-/// A movie sprite's look.
+/// A looping movie sprite's look.
 pub(super) fn video(name: &str, mode: u8, colour: [u8; 3]) -> Look {
+    video_with(name, mode, colour, true)
+}
+
+/// A movie sprite's look, looping or playing once.
+pub(super) fn video_with(name: &str, mode: u8, colour: [u8; 3], looped: bool) -> Look {
     Look::Video {
         name: name.to_string(),
         mode,
         colour,
-        looped: true,
+        looped,
     }
 }
 
@@ -93,6 +124,11 @@ impl Runtime {
     /// on unless a script or the settings turned it off).
     pub(crate) fn movies_on(&self) -> bool {
         self.xml.get("/Config/Movie/Play").copied().unwrap_or(1) != 0
+    }
+
+    /// Whether the movie a script names plays over and over (see [`loops`]).
+    pub(crate) fn movie_loops(&self, name: &str) -> bool {
+        loops(&self.assets.read(Kind::Movie, name).unwrap_or_default())
     }
 
     /// Whether the movie a script names can be played.
@@ -143,6 +179,26 @@ mod tests {
     fn without_a_descriptor_the_stream_has_the_scripts_name() {
         assert_eq!(stream_name(&[], "BG020002.mov"), "BG020002.vsd");
         assert_eq!(stream_name(&[2, 0, 0, 0, 0, 0], "A.mov"), "A.vsd");
+    }
+
+    /// A descriptor with a script of three entries (play, back to the
+    /// start, end), as the layer movies have, or with none.
+    #[test]
+    fn only_a_script_with_a_repeat_loops() {
+        let mut d = vec![0u8; 570];
+        d[0x20c] = 10;
+        d[0x212..0x216].copy_from_slice(&570i32.to_le_bytes());
+        d[0x216..0x21a].copy_from_slice(&(570 + 3 * 0x114i32).to_le_bytes());
+        assert!(!loops(&d));
+        for kind in [0, 4, 3] {
+            let mut e = vec![0u8; 0x114];
+            e[..4].copy_from_slice(&(kind as i32).to_le_bytes());
+            d.extend(e);
+        }
+        assert!(loops(&d));
+        d[570 + 0x114] = 3;
+        assert!(!loops(&d));
+        assert!(!loops(&[]));
     }
 
     #[test]

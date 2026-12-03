@@ -33,7 +33,7 @@ const B: u32 = 1;
 const C: u32 = 2;
 
 /// The rule picture of the wipes (number 18).
-const RULE: u32 = 18;
+pub(super) const RULE: u32 = 18;
 /// What the figure's bob moves by, in pixels, and how long a move takes.
 const BOB: i32 = 20;
 const BOB_FRAMES: i32 = 32;

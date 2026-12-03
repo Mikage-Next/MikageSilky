@@ -244,13 +244,24 @@ impl Runtime {
             34 => self.nanairo_staff(vm, c),
             // The calendar of a date change.
             39 => self.nanairo_calendar(vm, c),
-            // Takes every standing character away at once (with the scenes
-            // skipped it does nothing). The scripts never call it.
+            // Takes every standing character away: the screen as it was
+            // wipes into the one without them through the same rule as the
+            // event animator's, over the given number of frames (at least
+            // one, at the effect speed), and the script waits. The scripts
+            // never call it. With the scenes skipped it does nothing.
             1004 => {
-                if !self.scene_skip() {
-                    self.scene.characters.clear();
+                if self.scene_skip() {
+                    return self.done();
                 }
-                self.done()
+                self.scene.characters.clear();
+                let frames = super::effects::scaled(
+                    c.args.first().map_or(1, |_| c.int(0)).max(1),
+                    self.system.settings.effect_scale(),
+                );
+                Some(Ok(self.pause_for(
+                    crate::host::frames_ms(frames),
+                    Some(super::animator::RULE),
+                )))
             }
             // Housekeeping with no picture: 1007 empties a cache of loaded
             // objects, 1008 and 1009 (called once for each of 132 slots at
