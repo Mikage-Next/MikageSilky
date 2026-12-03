@@ -327,6 +327,9 @@ pub enum Step {
     Add(Sprite),
     /// Gives a sprite new keyframes (dropping those it had).
     Keys(u32, Vec<Key>),
+    /// Adds keyframes after those a sprite has, and goes on from the first
+    /// keyframe of the whole list (a list that was used up is gone).
+    Append(u32, Vec<Key>),
     /// Starts a timeline of these sprites.
     Start(u32, Vec<u32>),
     /// Waits until the timeline stops (the script waits with it).
@@ -365,6 +368,10 @@ pub struct Stage {
     /// Milliseconds the stage ran while a movie sprite was on it: the
     /// clock the movies play by.
     pub video_ms: u64,
+    /// The position in ms of movies that keep their own time (the
+    /// position of their sound), by sprite; a movie with no entry follows
+    /// [`Stage::video_ms`]. Empty unless a game fills it.
+    pub movie_clock: BTreeMap<u32, f64>,
     /// Sprites that are drawn into the background once their keyframes
     /// end, with what is drawn.
     pub to_background: Vec<(u32, super::panels::Paint)>,
@@ -575,6 +582,16 @@ impl Stage {
                 Step::Keys(id, keys) => {
                     if let Some(s) = self.sprite(id) {
                         s.keys = keys;
+                        s.next = 0;
+                        s.active = 0;
+                    }
+                }
+                Step::Append(id, keys) => {
+                    if let Some(s) = self.sprite(id) {
+                        if s.active == 0 && s.next >= s.keys.len() {
+                            s.keys.clear();
+                        }
+                        s.keys.extend(keys);
                         s.next = 0;
                         s.active = 0;
                     }

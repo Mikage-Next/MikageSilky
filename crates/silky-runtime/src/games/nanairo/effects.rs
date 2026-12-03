@@ -133,6 +133,21 @@ impl<'a> Fx<'a> {
         }
     }
 
+    /// Like [`Fx::play`], but the keyframes come after those the sprites
+    /// still have, and the whole list runs from its first keyframe. The
+    /// jumps in the new keyframes keep the numbers they were written with.
+    pub(super) fn play_after(&mut self, sprites: Vec<(u32, Vec<Key>)>, block: bool) {
+        let g = self.st.id();
+        let ids: Vec<u32> = sprites.iter().map(|(id, _)| *id).collect();
+        for (id, keys) in sprites {
+            self.steps.push(Step::Append(id, keys));
+        }
+        self.steps.push(Step::Start(g, ids));
+        if block {
+            self.steps.push(Step::Wait(g));
+        }
+    }
+
     /// Registers a step of the effect's own that keyframes can run.
     pub(super) fn user(&mut self, u: crate::games::apeiria::effects::User) -> u32 {
         let id = self.st.id();

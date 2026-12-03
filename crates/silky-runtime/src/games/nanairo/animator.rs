@@ -197,11 +197,13 @@ fn bob_a(fx: &mut Fx, a: u32, factor: f32) {
     });
     let mut keys = Vec::new();
     bob_still(&mut keys, 0, factor);
-    fx.play(vec![(a, keys)], false);
+    fx.play_after(vec![(a, keys)], false);
 }
 
-/// Sub 0 (and 10 without the fade in): A comes up at a quarter of its
-/// size, fading in while it rises 20 pixels, then bobs for ever.
+/// Sub 0: A comes up at a quarter of its size, fading in while it rises
+/// 20 pixels over 64 frames, then bobs for ever. Sub 10 is the bob alone:
+/// A is opaque at once and B is left as it is. Both add their keyframes to
+/// what A still has.
 ///
 /// The original sets A's size to 0.25 about the middle of the screen
 /// (640, 360) and animates no size after; how big that is on screen
@@ -216,21 +218,21 @@ fn bobbing(fx: &mut Fx, fade: bool, factor: f32) {
         s.alpha = if fade { 0 } else { 255 };
         s.shown = true;
     });
-    // Sub 0 hides B; sub 10 leaves it as it is.
+    let mut keys = Vec::new();
     if fade {
+        // Sub 0 hides B; sub 10 leaves it as it is.
         set_shown(fx, b, false);
+        keys.push(
+            Key::new(scaled(64, factor))
+                .show(true)
+                .moving((0, 100), (0, 100 - BOB))
+                .fade(0, 255),
+        );
     }
-    let mut first = Key::new(scaled(64, factor))
-        .show(true)
-        .moving((0, 100), (0, 100 - BOB));
-    if fade {
-        first = first.fade(0, 255);
-    }
-    let mut keys = vec![first];
-    // The first move ends 20 above the middle; the loop of the bob goes on
-    // from it.
+    // The bob goes on from 20 above the middle; the first key of sub 10
+    // is its first move.
     bob(&mut keys, 100, factor);
-    fx.play(vec![(a, keys)], false);
+    fx.play_after(vec![(a, keys)], false);
 }
 
 /// Subs 1 and 11: A pans sideways, fading out and in, 64 frames each way.
@@ -370,7 +372,7 @@ fn sway(fx: &mut Fx) {
     set_shown(fx, b, true);
     let mut keys = Vec::new();
     turns(&mut keys);
-    fx.play(vec![(a, keys)], false);
+    fx.play_after(vec![(a, keys)], false);
 }
 
 /// Sub 4 (it makes the script wait): A dissolves into the picture the
@@ -611,7 +613,7 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::games::apeiria::anim::{Stage, TICK_MS};
+    use crate::games::apeiria::anim::{flag, Stage, TICK_MS};
 
     fn play(st: &mut Stage, frames: u64) {
         st.advance(frames * TICK_MS);
@@ -677,8 +679,6 @@ mod tests {
     fn the_last_pictures_take_the_animator_away_after_16_frames() {
         for (sub, wait_at_half) in [(5, true), (6, false)] {
             let mut st = Stage::default();
-            animate(&mut st, 0, 1.0, None);
-            st.settle();
             animate(&mut st, 7, 1.0, None);
             let id = st.slots[&(ANIMATOR, A)];
             assert!(animate(&mut st, sub, 1.0, None));
@@ -869,5 +869,85 @@ mod tests {
             assert!(!animate(&mut st, sub, 1.0, None), "{sub}");
         }
         assert!(st.sprites.is_empty());
+    }
+
+    fn keys_of(st: &mut Stage) -> Vec<Key> {
+        slot(st, A).keys.clone()
+    }
+
+    #[test]
+    fn sub_10_is_the_bob_alone() {
+        let mut st = Stage::default();
+        animate(&mut st, 10, 1.0, None);
+        let keys = keys_of(&mut st);
+        // Six keys of the bob and its jump back to the first key; no
+        // 64 frame rise in front of them.
+        assert_eq!(keys.len(), 7);
+        assert_eq!(keys[0].frames, BOB_FRAMES);
+        assert_eq!(keys[6].jump, 0);
+        let mut st = Stage::default();
+        animate(&mut st, 0, 1.0, None);
+        let keys = keys_of(&mut st);
+        assert_eq!(keys.len(), 8);
+        assert_eq!(keys[0].frames, 64);
+        assert_eq!(keys[7].jump, 1);
+    }
+
+    #[test]
+    fn the_subs_that_add_keys_put_them_after_the_old_ones() {
+        let mut st = Stage::default();
+        animate(&mut st, 0, 1.0, None);
+        let old = keys_of(&mut st);
+        play(&mut st, 10);
+        for (sub, added) in [(7, 8), (12, 8), (17, 8), (10, 7), (13, 5), (0, 8)] {
+            let before = keys_of(&mut st);
+            assert!(animate(&mut st, sub, 1.0, None));
+            let keys = keys_of(&mut st);
+            assert_eq!(keys.len(), before.len() + added, "sub {sub}");
+            assert_eq!(keys[..before.len()], before[..], "sub {sub}");
+            // The list goes on from its first key.
+            assert_eq!(keys[0], old[0]);
+        }
+    }
+
+    #[test]
+    fn appended_jumps_keep_their_numbers_and_land_in_the_old_list() {
+        let mut st = Stage::default();
+        animate(&mut st, 0, 1.0, None);
+        let n = keys_of(&mut st).len();
+        animate(&mut st, 7, 1.0, None);
+        let keys = keys_of(&mut st);
+        // The jump of the bob of sub 7 says 0, not the place its list
+        // starts at in the whole list.
+        assert_eq!(keys[n + 7].jump, 0);
+        assert!(keys[n + 7].flags & flag::JUMP != 0);
+        // The old list's own jump is untouched.
+        assert_eq!(keys[n - 1].jump, 1);
+    }
+
+    #[test]
+    fn a_list_that_was_used_up_is_not_added_to() {
+        let mut st = Stage::default();
+        animate(&mut st, 4, 1.0, Some(FIGURE_C));
+        st.settle();
+        play(&mut st, 20);
+        assert!(!slot(&mut st, A).keys.is_empty());
+        animate(&mut st, 7, 1.0, None);
+        assert_eq!(keys_of(&mut st).len(), 8);
+    }
+
+    #[test]
+    fn the_subs_that_finish_the_motion_still_replace_the_keys() {
+        for sub in [1, 2, 3, 8] {
+            let mut fresh = Stage::default();
+            animate(&mut fresh, sub, 1.0, None);
+            let alone = keys_of(&mut fresh).len();
+            let mut st = Stage::default();
+            animate(&mut st, 0, 1.0, None);
+            play(&mut st, 10);
+            animate(&mut st, sub, 1.0, None);
+            st.settle();
+            assert_eq!(keys_of(&mut st).len(), alone, "sub {sub}");
+        }
     }
 }
