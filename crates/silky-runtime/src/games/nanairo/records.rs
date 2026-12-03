@@ -14,13 +14,16 @@
 //! running effects, which live on the effect stage: after a load the same
 //! records bring them back.
 
-use silky_vm::{Value, Vm};
+use silky_vm::{Flow, Value, Vm};
 
 use crate::games::Call;
-use crate::host::Runtime;
+use crate::host::{FollowUp, Pause, Runtime};
 
 /// Kinds of record the routine reads back, as the scripts number them.
 pub mod kind {
+    /// The screen cover: slot 0 is black, slot 1 white. A load puts the
+    /// cover up in that colour at once, and it stays up.
+    pub const COVER: i32 = 5;
     /// A picture in the background (`Game.14(10)`).
     pub const BACKGROUND: i32 = 0;
     /// A glow: `H0` the slot, `H1` the kind of glow.
@@ -198,6 +201,108 @@ pub(super) fn plan(records: &Records, movies_on: bool) -> Vec<Rebuild> {
         }
     }
     steps
+}
+
+/// Frames each cover fade takes on a load with no cover record.
+const LOAD_FADE_FRAMES: i32 = 16;
+
+/// How a load covers the screen while it brings the scene back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoadCover {
+    /// The cover record's colour is up at once, and stays up for the script
+    /// to take down.
+    Kept(u32),
+    /// The screen fades to black, the rebuild runs under it and the screen
+    /// fades back out to the scene.
+    Fade,
+    /// No fades (the scene skip setting): the scene shows at once.
+    Cut,
+}
+
+/// The cover of a load. A cover record (kind 5) is the colour it is put up
+/// in; with none the screen fades, unless the scene skip setting is on.
+pub(super) fn load_cover(records: &Records, scene_skip: bool) -> LoadCover {
+    if records.get(kind::COVER, 0).is_some() {
+        LoadCover::Kept(0x00_0000)
+    } else if records.get(kind::COVER, 1).is_some() {
+        LoadCover::Kept(0xff_ffff)
+    } else if scene_skip {
+        LoadCover::Cut
+    } else {
+        LoadCover::Fade
+    }
+}
+
+/// The steps of a load with no cover record, each after the one before:
+/// the fade in, the rebuild under the cover, the fade out, and the message
+/// shows again. The scripts do not run in between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoadStep {
+    /// The screen fades to black over [`LOAD_FADE_FRAMES`].
+    FadeIn,
+    /// The rebuild runs under the cover, which is then taken off.
+    Rebuild,
+    /// The scene fades in from the cover over [`LOAD_FADE_FRAMES`].
+    FadeOut,
+    /// The message the save was made at is shown.
+    Message,
+}
+
+impl LoadStep {
+    /// The step that follows this one, if any.
+    pub(crate) fn next(self) -> Option<LoadStep> {
+        match self {
+            LoadStep::FadeIn => Some(LoadStep::Rebuild),
+            LoadStep::Rebuild => Some(LoadStep::FadeOut),
+            LoadStep::FadeOut => Some(LoadStep::Message),
+            LoadStep::Message => None,
+        }
+    }
+}
+
+impl Runtime {
+    /// Starts the cover of a load (see [`load_cover`]). A cover record is
+    /// put up and the scene rebuilt under it at once. Otherwise the fades
+    /// are left to [`Runtime::nanairo_load_step`], which runs before the
+    /// message shows; the scene shows at once when the fades are skipped.
+    pub(crate) fn nanairo_load(&mut self, vm: &mut Vm) {
+        match load_cover(&self.scene.records, self.scene_skip()) {
+            LoadCover::Kept(colour) => {
+                self.scene.cover = Some(colour);
+                self.nanairo_rebuild(vm);
+            }
+            LoadCover::Cut => self.nanairo_rebuild(vm),
+            LoadCover::Fade => self.then = Some(FollowUp::NanairoLoad(LoadStep::FadeIn)),
+        }
+    }
+
+    /// One step of a load with no cover record, run as a follow-up. The
+    /// step after it is set first; the fades use the screen's own cover
+    /// and transition, at the effect speed, as `Screen.0` and `Screen.1` do.
+    pub(crate) fn nanairo_load_step(&mut self, vm: &mut Vm, step: LoadStep) -> Flow {
+        let flow = match step {
+            LoadStep::FadeIn => {
+                self.scene.cover = Some(0x00_0000);
+                self.transition(LOAD_FADE_FRAMES, None)
+            }
+            LoadStep::Rebuild => {
+                self.nanairo_rebuild(vm);
+                self.scene.cover = None;
+                Flow::Continue
+            }
+            LoadStep::FadeOut => self.transition(LOAD_FADE_FRAMES, None),
+            LoadStep::Message => {
+                self.pause = Some(Pause::Text {
+                    index: self.last_text.unwrap_or(0),
+                });
+                Flow::Yield
+            }
+        };
+        if let Some(next) = step.next() {
+            self.then = Some(FollowUp::NanairoLoad(next));
+        }
+        flow
+    }
 }
 
 impl Runtime {
@@ -454,5 +559,133 @@ mod tests {
     #[test]
     fn nothing_recorded_brings_nothing_back() {
         assert!(plan(&Records::default(), true).is_empty());
+    }
+
+    /// The steps a load takes after its first one, in order.
+    fn steps_from(first: LoadStep) -> Vec<LoadStep> {
+        let mut out = vec![first];
+        while let Some(next) = out.last().copied().and_then(LoadStep::next) {
+            out.push(next);
+        }
+        out
+    }
+
+    #[test]
+    fn a_load_with_no_cover_record_fades_in_rebuilds_and_fades_out() {
+        let r = Records::default();
+        assert_eq!(load_cover(&r, false), LoadCover::Fade);
+        assert_eq!(
+            steps_from(LoadStep::FadeIn),
+            vec![
+                LoadStep::FadeIn,
+                LoadStep::Rebuild,
+                LoadStep::FadeOut,
+                LoadStep::Message
+            ]
+        );
+        assert_eq!(LOAD_FADE_FRAMES, 16);
+    }
+
+    #[test]
+    fn with_scene_skip_a_load_with_no_cover_record_shows_at_once() {
+        assert_eq!(load_cover(&Records::default(), true), LoadCover::Cut);
+    }
+
+    #[test]
+    fn a_black_cover_record_is_up_at_once_and_stays() {
+        let mut r = Records::default();
+        r.put(kind::COVER, 0, Vec::new());
+        assert_eq!(load_cover(&r, false), LoadCover::Kept(0x00_0000));
+        assert_eq!(load_cover(&r, true), LoadCover::Kept(0x00_0000));
+    }
+
+    #[test]
+    fn a_white_cover_record_is_up_at_once_and_stays() {
+        let mut r = Records::default();
+        r.put(kind::COVER, 1, Vec::new());
+        assert_eq!(load_cover(&r, false), LoadCover::Kept(0xff_ffff));
+        assert_eq!(load_cover(&r, true), LoadCover::Kept(0xff_ffff));
+    }
+
+    /// A session of the game at its first message, or `None` without the
+    /// game folder (`SILKY_NANAIRO`).
+    fn session_at_a_message() -> Option<crate::session::Session> {
+        let folder = std::env::var("SILKY_NANAIRO").ok()?;
+        let game = silky_format::game::Game::open(&folder).unwrap();
+        let config = crate::host::Config {
+            language: crate::assets::Language::Japanese,
+            ..Default::default()
+        };
+        let mut s = crate::session::Session::new(game, config, None, "start.mes").unwrap();
+        for _ in 0..10_000 {
+            match s.state {
+                crate::session::State::Title => {
+                    let new_game = crate::ui::title::NEW_GAME;
+                    s.press(crate::ui::Button::Title(new_game)).unwrap()
+                }
+                crate::session::State::Text if !s.log.is_empty() => break,
+                crate::session::State::Text => s.proceed().unwrap(),
+                _ => {}
+            }
+            s.tick(100).unwrap();
+        }
+        assert!(!s.log.is_empty());
+        Some(s)
+    }
+
+    /// A load with no cover record, through a session of the game: the
+    /// screen fades to black over 16 frames, the rebuild runs under the
+    /// cover, the scene fades back in over 16 frames, and the message shows.
+    #[test]
+    fn a_load_fades_out_and_back_in_through_a_session() {
+        let Some(mut s) = session_at_a_message() else {
+            return;
+        };
+        assert_eq!(load_cover(&s.rt.scene.records, false), LoadCover::Fade);
+        let state = s.rt.save_state(&s.vm);
+        s.restore(state).unwrap();
+        assert_eq!(s.state, crate::session::State::Busy);
+        assert_eq!(s.rt.scene.cover, Some(0x00_0000));
+        let mut ms = 0;
+        while s.state == crate::session::State::Busy && ms < 5_000 {
+            s.tick(10).unwrap();
+            ms += 10;
+        }
+        assert_eq!(s.state, crate::session::State::Text);
+        assert!(s.rt.scene.cover.is_none());
+        assert!(!s.rt.load_running() && !s.log.is_empty());
+        let scale = s.rt.system.settings.effect_scale();
+        let two_fades = 2.0 * crate::host::frames_ms(LOAD_FADE_FRAMES) as f32 * scale;
+        assert!(
+            (ms as f32 - two_fades).abs() <= 40.0,
+            "{ms} ms for two fades of {two_fades} ms"
+        );
+    }
+
+    /// A cover record, black or white: the cover is up when the load
+    /// returns, at once and with no fade, and stays up while time passes.
+    #[test]
+    fn a_cover_record_stays_up_through_a_session_load() {
+        let Some(mut s) = session_at_a_message() else {
+            return;
+        };
+        for (slot, colour) in [(0, 0x00_0000), (1, 0xff_ffff)] {
+            s.rt.scene.records.put(kind::COVER, slot, Vec::new());
+            let state = s.rt.save_state(&s.vm);
+            s.restore(state).unwrap();
+            assert_eq!(s.state, crate::session::State::Text);
+            assert_eq!(s.rt.scene.cover, Some(colour));
+            s.tick(1_000).unwrap();
+            assert_eq!(s.rt.scene.cover, Some(colour));
+            s.rt.scene.records.delete(kind::COVER, slot);
+        }
+    }
+
+    #[test]
+    fn a_deleted_cover_record_no_longer_covers_a_load() {
+        let mut r = Records::default();
+        r.put(kind::COVER, 1, Vec::new());
+        r.delete(kind::COVER, 1);
+        assert_eq!(load_cover(&r, false), LoadCover::Fade);
     }
 }

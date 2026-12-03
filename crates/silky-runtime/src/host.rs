@@ -414,6 +414,9 @@ pub(crate) enum FollowUp {
     EndStaff,
     /// 景の海のアペイリア ～カサブランカの騎士～: the staff roll is over.
     EndRoll,
+    /// なないろリンカネーション: a load with no cover record brings the
+    /// scene back one step at a time (`games::nanairo::records`).
+    NanairoLoad(crate::games::nanairo::records::LoadStep),
 }
 
 pub(crate) fn host_error(msg: impl Into<String>) -> silky_vm::Error {
@@ -530,6 +533,7 @@ impl Runtime {
                 self.stop_music();
                 Flow::Continue
             }
+            FollowUp::NanairoLoad(step) => self.nanairo_load_step(vm, step),
         };
         if matches!(flow, Flow::Continue) {
             self.pause = None;
@@ -546,6 +550,12 @@ impl Runtime {
     /// Whether the staff roll is running.
     pub(crate) fn rolling(&self) -> bool {
         matches!(self.then, Some(FollowUp::EndRoll))
+    }
+
+    /// Whether a load is still bringing its scene back (the fades before
+    /// the message shows); the scripts do not run until it is done.
+    pub(crate) fn load_running(&self) -> bool {
+        matches!(self.then, Some(FollowUp::NanairoLoad(_)))
     }
 
     /// Notes that a cancel key or the secondary click cut the staff roll short.
@@ -739,7 +749,7 @@ impl Runtime {
             self.play(Bus::Music, Kind::Music, ch, &file)?;
         }
         if self.assets.game().title == Title::Nanairo {
-            self.nanairo_rebuild(vm);
+            self.nanairo_load(vm);
         }
         self.pause = None;
         self.option_count = 0;

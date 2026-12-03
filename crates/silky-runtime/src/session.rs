@@ -480,12 +480,15 @@ impl Session {
     }
 
     /// Puts back a game state and shows its message.
-    fn restore(&mut self, state: SaveState) -> Result<()> {
+    pub(crate) fn restore(&mut self, state: SaveState) -> Result<()> {
         let kept = state.clone();
         let kept_at_panel = state.at_panel;
+        // The screen as it was drawn, for a load's fade to start from.
+        let before = self.base.take();
         self.rt.load_state(&mut self.vm, state)?;
         self.apply_global_bytes();
-        if self.log.is_empty() {
+        // A loading scene logs its message when the message pauses below.
+        if self.log.is_empty() && !self.rt.load_running() {
             if let Some(text) = self.rt.scene.text.as_ref().filter(|t| !t.is_empty()) {
                 self.logged += 1;
                 self.log.push(LogEntry {
@@ -527,6 +530,12 @@ impl Session {
             self.town_ms = 0;
             self.town_input = Default::default();
             self.town_pointer_down = false;
+        }
+        // A load that fades its scene back in (なないろリンカネーション) runs
+        // those fades first; the message shows when they are done.
+        if self.rt.load_running() {
+            self.base = before;
+            self.run()?;
         }
         Ok(())
     }
