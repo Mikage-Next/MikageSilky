@@ -44,6 +44,8 @@ pub mod kind {
     /// A moving background: `H0` the movie, `H1` 0, `H2` the picture that
     /// stands in for it.
     pub const BACKGROUND_MOVIE: i32 = 14;
+    /// The ambient sound on effect channel 2: `H0` the file name.
+    pub const EFFECT_LOOP: i32 = 3;
 }
 
 /// The records of the store: a run of values for each kind and slot.
@@ -123,6 +125,8 @@ pub(super) enum Rebuild {
     BackgroundMovie(String, String),
     /// `Sprite.1(name, 2)`: a picture into the background layer.
     Picture(String),
+    /// `Effect.1(2, name)`: the ambient sound starts again from its start.
+    Effect(String),
 }
 
 fn ints(v: &[i32]) -> Vec<Value> {
@@ -199,6 +203,12 @@ pub(super) fn plan(records: &Records, movies_on: bool) -> Vec<Rebuild> {
             steps.push(Rebuild::Game(14, 10, vec![Value::Str(picture)]));
             steps.push(Rebuild::Game(14, 6, Vec::new()));
         }
+    }
+    // The ambient sound of effect channel 2 starts again. (The music comes
+    // back with the scene's own list of tracks, from their start, as the
+    // routine's call of the music function does.)
+    if let Some(name) = records.name(EFFECT_LOOP, 0, 0) {
+        steps.push(Rebuild::Effect(name));
     }
     steps
 }
@@ -383,18 +393,7 @@ impl Runtime {
             match step {
                 Rebuild::Game(command, sub, args) => {
                     let c = Call { command, sub, args };
-                    let done = self.nanairo_game(vm, &c);
-                    // The pulse picture's recreate is not carried out
-                    // everywhere: its first sub, waited out, ends in the
-                    // same picture.
-                    if done.is_none() && command == 1005 {
-                        let c = Call {
-                            command,
-                            sub: 0,
-                            args: Vec::new(),
-                        };
-                        let _ = self.nanairo_game(vm, &c);
-                    }
+                    let _ = self.nanairo_game(vm, &c);
                 }
                 Rebuild::BackgroundMovie(movie, picture) => {
                     if !self.nanairo_background_movie(&movie) {
@@ -412,6 +411,14 @@ impl Runtime {
                 }
                 Rebuild::Picture(name) => {
                     self.scene.layers.insert(super::BACKGROUND_SPRITE, name);
+                }
+                Rebuild::Effect(name) => {
+                    let _ = self.play(
+                        crate::audio::Bus::Effect,
+                        silky_format::game::Kind::Effect,
+                        2,
+                        &name,
+                    );
                 }
             }
             // Nothing the routine starts holds the script back: what it

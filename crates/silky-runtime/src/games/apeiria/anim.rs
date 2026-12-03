@@ -41,6 +41,9 @@ pub mod flag {
     pub const USER: u32 = 0x200_0000;
     /// Go on with an earlier keyframe.
     pub const JUMP: u32 = 0x1000_0000;
+    /// A place in the list that takes no time: the list goes on past it,
+    /// a jump can land on it, and a flush stops at it.
+    pub const MARKER: u32 = 0x2000_0000;
 }
 
 /// One keyframe.
@@ -80,6 +83,14 @@ impl Key {
             flags: flag::JUMP,
             frames: 1,
             jump: to,
+            ..Self::default()
+        }
+    }
+
+    /// A marker: no change, no time.
+    pub fn marker() -> Self {
+        Self {
+            flags: flag::MARKER,
             ..Self::default()
         }
     }
@@ -619,6 +630,53 @@ impl Stage {
         stepped || video
     }
 
+    /// Plays the keyframes the sprite has under way on to the next marker
+    /// at once (following jumps), sets the values they end on and clears
+    /// its list. Returns the frames that took, as they would have run.
+    pub fn run_to_marker(&mut self, id: u32) -> i32 {
+        let Some(i) = self.sprites.iter().position(|s| s.id == id) else {
+            return 0;
+        };
+        self.version += 1;
+        let mut spent = 0;
+        for _ in 0..256 {
+            let s = &self.sprites[i];
+            if s.active != 0 {
+                if s.active & flag::WAIT != 0 {
+                    spent += s.wait.max(0);
+                }
+                spent += (s.frames - s.frame + 1).max(0);
+                self.end_key(i);
+            }
+            // Where the list goes on: past jumps, up to a marker.
+            let s = &self.sprites[i];
+            let mut at = s.next;
+            let mut hops = 0;
+            let runs = loop {
+                match s.keys.get(at) {
+                    Some(k) if k.flags & flag::JUMP != 0 && hops < 64 => {
+                        at = k.jump;
+                        hops += 1;
+                    }
+                    Some(k) => break k.flags & (flag::MARKER | flag::JUMP) == 0,
+                    None => break false,
+                }
+            };
+            if !runs {
+                break;
+            }
+            self.load_next(i, false);
+            if self.sprites[i].active == 0 {
+                break;
+            }
+        }
+        let s = &mut self.sprites[i];
+        s.keys.clear();
+        s.next = 0;
+        s.active = 0;
+        spent
+    }
+
     /// Plays a timeline to the end of every sprite's keyframes, without
     /// the jumps, and stops it.
     fn finish(&mut self, g: u32) {
@@ -768,16 +826,31 @@ impl Stage {
         let Some(mut k) = s.keys.get(s.next).cloned() else {
             return;
         };
-        if k.flags & flag::JUMP != 0 {
-            if no_jump {
-                s.next = s.keys.len();
-                return;
+        // Jumps are followed and markers passed at once; a list of nothing
+        // but these (a jump to a marker that jumps) is given up.
+        for _ in 0..64 {
+            if k.flags & flag::JUMP != 0 {
+                if no_jump {
+                    s.next = s.keys.len();
+                    return;
+                }
+                s.next = k.jump;
+            } else if k.flags & flag::MARKER != 0 {
+                s.next += 1;
+            } else {
+                break;
             }
-            s.next = k.jump;
             match s.keys.get(s.next) {
                 Some(j) => k = j.clone(),
-                None => return,
+                None => {
+                    s.active = 0;
+                    return;
+                }
             }
+        }
+        if k.flags & (flag::JUMP | flag::MARKER) != 0 {
+            s.active = 0;
+            return;
         }
         s.next += 1;
         let f = k.flags & !flag::JUMP;

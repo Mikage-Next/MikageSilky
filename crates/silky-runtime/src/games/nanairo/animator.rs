@@ -9,11 +9,10 @@
 //! script wait are scaled by the effect speed setting, the others run in
 //! plain frames.
 //!
-//! What is approximate is said where it is: the markers of the original's
-//! key lists take no time there and a frame here, and the subs that
-//! first finish the motion of the one before (1, 2, 3, 8, 20, 30) replace
-//! it here, which shows nothing when they follow it at once, as the
-//! scripts call them.
+//! What is approximate is said where it is: the subs that first finish the
+//! motion of the one before (1, 11, 2, 3, 8, 18, 20, 30) run it on to its
+//! next marker at once here, where the original runs it in real time and
+//! the script waits; the time that takes is waited out as a pause.
 
 use silky_vm::Flow;
 
@@ -38,6 +37,8 @@ const BEAM_FIGURE: &str = "HG090205_h02.akb";
 /// Where each layer is remembered.
 const A: u32 = 0;
 const B: u32 = 1;
+/// The layer that only lets time pass.
+const WAIT: u32 = 7;
 
 /// The rule picture of the wipes (number 18).
 pub(super) const RULE: u32 = 18;
@@ -106,6 +107,34 @@ fn set_up(fx: &mut Fx) -> (u32, u32) {
     (a, b)
 }
 
+/// What the subs that finish the motion of the one before do after
+/// [`set_up`]: the key lists of A and B go on to their next marker (a key
+/// that takes no time) and are cleared. The original lets them run on, the
+/// script waiting, or ends them at once when the player clicks; here they
+/// are run at once, and the frames they would have taken are waited out
+/// before the new motion starts.
+fn finish_motion(fx: &mut Fx) {
+    let mut frames = 0;
+    for slot in [A, B] {
+        if let Some(id) = fx.alive(slot) {
+            frames = frames.max(fx.st.run_to_marker(id));
+        }
+    }
+    if frames > 0 {
+        let id = fx.sprite(WAIT, Look::Nothing, Z_EFFECT);
+        set_shown(fx, id, true);
+        fx.play(vec![(id, vec![Key::new(frames).show(true)])], true);
+        fx.remove(&[id]);
+    }
+}
+
+/// [`set_up`] and then [`finish_motion`].
+fn set_up_finish(fx: &mut Fx) -> (u32, u32) {
+    let ids = set_up(fx);
+    finish_motion(fx);
+    ids
+}
+
 /// What a layer shows now (what it is given first, if it is not on the
 /// stage yet).
 fn current(fx: &mut Fx, id: u32) -> Look {
@@ -132,10 +161,10 @@ fn bob(keys: &mut Vec<Key>, mid: i32, factor: f32) {
     let n = looped(BOB_FRAMES, factor);
     let start = keys.len();
     keys.push(Key::new(n).moving((0, mid), (0, mid - BOB)));
-    keys.push(Key::new(1).wait(1));
+    keys.push(Key::marker());
     keys.push(Key::new(n).moving((0, mid - BOB), (0, mid)));
     keys.push(Key::new(n).moving((0, mid), (0, mid + BOB)));
-    keys.push(Key::new(1).wait(1));
+    keys.push(Key::marker());
     keys.push(Key::new(n).moving((0, mid + BOB), (0, mid)));
     keys.push(Key::jump(start));
 }
@@ -146,13 +175,13 @@ fn bob(keys: &mut Vec<Key>, mid: i32, factor: f32) {
 fn bob_still(keys: &mut Vec<Key>, base: i32, factor: f32) {
     let n = looped(BOB_FRAMES, factor);
     let start = keys.len();
-    keys.push(Key::new(1).wait(1));
+    keys.push(Key::marker());
     keys.push(Key::new(n).moving((0, base), (0, base + BOB)));
     keys.push(Key::new(n).moving((0, base + BOB), (0, base)));
-    keys.push(Key::new(1).wait(1));
+    keys.push(Key::marker());
     keys.push(Key::new(n).moving((0, base), (0, base - BOB)));
     keys.push(Key::new(n).moving((0, base - BOB), (0, base)));
-    keys.push(Key::new(1).wait(1));
+    keys.push(Key::marker());
     keys.push(Key::jump(start));
 }
 
@@ -221,7 +250,7 @@ fn bobbing(fx: &mut Fx, fade: bool, factor: f32) {
 /// ever, from the place 50 high: in from the right and out to the left,
 /// in from the left and out to the right.
 fn pan(fx: &mut Fx, factor: f32) {
-    let (a, _) = set_up(fx);
+    let (a, _) = set_up_finish(fx);
     edit(fx, a, |s| {
         s.y = 100.0;
         s.scale = (0.25, 0.25);
@@ -274,7 +303,7 @@ fn pan(fx: &mut Fx, factor: f32) {
 /// the top left from where it was; then it bobs for ever round the top
 /// left. B is not touched.
 fn figure_in(fx: &mut Fx) {
-    let (a, _) = set_up(fx);
+    let (a, _) = set_up_finish(fx);
     let size = size_of(fx, a);
     let mut y = 0;
     edit(fx, a, |s| y = s.y as i32);
@@ -314,7 +343,7 @@ fn turns(keys: &mut Vec<Key>) {
 /// about (590, 502), then turns to and fro for ever (see [`turns`]). The
 /// script does not wait.
 fn sway_in(fx: &mut Fx) {
-    let (a, b) = set_up(fx);
+    let (a, b) = set_up_finish(fx);
     set_shown(fx, b, false);
     fx.steps.push(Step::Look(a, Look::picture(FIGURE_B)));
     fx.steps.push(Step::Look(b, Look::picture(LINES)));
@@ -424,7 +453,7 @@ fn leave(fx: &mut Fx, wipe: bool, factor: f32) {
 /// 14 frames a turn for ever. At once A crossfades over 4 frames from what
 /// it shows to the second figure (opaque, shown); B is over A.
 fn spin(fx: &mut Fx) {
-    let (a, b) = set_up(fx);
+    let (a, b) = set_up_finish(fx);
     fx.steps.push(Step::Look(b, Look::picture(BIG)));
     edit(fx, b, |s| {
         s.scale = (2.5, 2.5);
@@ -489,7 +518,7 @@ fn still(fx: &mut Fx) {
 /// first, and B wipes in through rule 18 over 128 frames, which the script
 /// waits for (once); sub 30 shows B at once.
 fn beam(fx: &mut Fx, hide: bool, factor: f32) {
-    let (a, b) = set_up(fx);
+    let (a, b) = set_up_finish(fx);
     fx.steps.push(Step::Look(a, Look::picture(BEAM_FIGURE)));
     stop(fx, a);
     set_shown(fx, a, !hide);
@@ -679,6 +708,7 @@ mod tests {
     fn the_sway_grows_and_turns_the_figure_while_the_lines_wipe_in() {
         let mut st = Stage::default();
         animate(&mut st, 0, 1.0, None);
+        animate(&mut st, 9, 1.0, None);
         assert!(animate(&mut st, 3, 1.0, None));
         assert_eq!(st.blocking_ms(), Some(0));
         let (a, lines) = (slot(&mut st, A), slot(&mut st, B));
@@ -717,13 +747,15 @@ mod tests {
     fn the_second_sub_works_on_the_first_layer_and_the_seventh_takes_a_picture() {
         let mut st = Stage::default();
         animate(&mut st, 0, 1.0, None);
+        animate(&mut st, 9, 1.0, None);
         assert!(!slot(&mut st, B).shown);
         assert!(animate(&mut st, 2, 1.0, None));
         assert_eq!(slot(&mut st, A).look, Look::picture(FIGURE_B));
         assert_eq!(slot(&mut st, A).alpha, 0);
         play(&mut st, 8 + 1);
         let a = slot(&mut st, A);
-        assert_eq!((a.alpha, a.scale, a.y), (255, (1.0, 1.0), 0.0));
+        assert_eq!((a.alpha, a.scale), (255, (1.0, 1.0)));
+        assert!((0.0..=1.0).contains(&a.y), "{}", a.y);
         assert!(!slot(&mut st, B).shown);
         // Then it bobs 20 pixels either side of the top left.
         let mut ys = Vec::new();
@@ -775,6 +807,7 @@ mod tests {
     fn the_beam_waits_once_then_scrolls_and_sub_30_does_not_wait() {
         let mut st = Stage::default();
         animate(&mut st, 7, 1.0, None);
+        animate(&mut st, 9, 1.0, None);
         assert!(animate(&mut st, 20, 1.0, None));
         assert!(!slot(&mut st, A).shown);
         let wait = st.blocking_ms().unwrap() / TICK_MS;
@@ -792,9 +825,48 @@ mod tests {
         assert_eq!(rows(&mut st), r + 20);
         let mut st = Stage::default();
         animate(&mut st, 7, 1.0, None);
+        animate(&mut st, 9, 1.0, None);
         assert!(animate(&mut st, 30, 1.0, None));
         assert_eq!(st.blocking_ms(), Some(0));
         assert!(slot(&mut st, A).shown && slot(&mut st, B).shown);
+    }
+
+    #[test]
+    fn a_marker_takes_no_time() {
+        use crate::games::apeiria::anim::{Key, Look, Sprite, Step};
+        let mut st = Stage::default();
+        st.play(vec![
+            Step::Add(Sprite::new(1, 0, Look::Nothing, 0)),
+            Step::Keys(
+                1,
+                vec![
+                    Key::new(2).show(true).moving((0, 0), (0, 10)),
+                    Key::marker(),
+                    Key::marker(),
+                    Key::new(2).moving((0, 10), (0, 20)),
+                ],
+            ),
+            Step::Start(2, vec![1]),
+            Step::Wait(2),
+        ]);
+        // Two frames and two frames; the markers between them cost nothing.
+        assert_eq!(st.blocking_ms(), Some(4 * TICK_MS));
+    }
+
+    #[test]
+    fn a_sub_that_follows_a_motion_first_runs_it_to_its_marker() {
+        let mut st = Stage::default();
+        animate(&mut st, 7, 1.0, None);
+        play(&mut st, 10);
+        assert!(animate(&mut st, 2, 1.0, None));
+        // The bob had 22 frames of its move down and 32 back before the
+        // marker; the script waits for them, A is at rest, and only then
+        // does the new picture come.
+        let wait = st.blocking_ms().unwrap() / TICK_MS;
+        assert!((53..=57).contains(&wait), "{wait}");
+        assert_eq!(slot(&mut st, A).y, 0.0);
+        st.settle();
+        assert_eq!(slot(&mut st, A).look, Look::picture(FIGURE_B));
     }
 
     #[test]

@@ -489,6 +489,33 @@ pub fn pulse_begin(st: &mut Stage, new: Option<&str>, factor: f32) {
     fx.run();
 }
 
+/// `Game.1005.3`: the effect picture is made again, shown at once and
+/// whole, and scrolls up for ever from its start (a load puts it back so).
+/// Nothing is waited for, and no new scene picture comes in.
+pub fn pulse_restore(st: &mut Stage) {
+    clear(st, PULSE);
+    let mut fx = Fx::new(st, PULSE);
+    let roll = Look::Roll {
+        source: Box::new(Look::picture(PULSE_PICTURE)),
+        rows: 0,
+    };
+    let id = fx.sprite(0, roll, Z_EFFECT);
+    if let Some(Step::Add(s)) = fx.steps.last_mut() {
+        s.shown = true;
+    }
+    let driver = fx.sprite(1, Look::Nothing, Z_EFFECT);
+    let u = fx.user(crate::games::apeiria::effects::User::Roll {
+        owner: PULSE,
+        sprite: driver,
+        target: id,
+    });
+    fx.play(
+        vec![(driver, vec![Key::new(1 << 20).show(true).user(u)])],
+        false,
+    );
+    fx.run();
+}
+
 /// `Game.1005.1`: the effect picture fades out over 96 frames, which the
 /// script waits for, and is taken away; it keeps scrolling while it
 /// fades. The new scene picture (`new`) fades in over the old screen in
@@ -555,7 +582,7 @@ impl Runtime {
                 | (1001, 0 | 1 | 2)
                 | (1002, 0 | 1 | 3 | 4)
                 | (1003, 0 | 1)
-                | (1005, 0 | 1)
+                | (1005, 0 | 1 | 3)
         );
         if !known {
             return None;
@@ -611,6 +638,10 @@ impl Runtime {
             (1003, _) => overlay_end(st, c.int(0), f),
             (1005, 0) => pulse_begin(st, new.as_deref(), f),
             (1005, 1) => pulse_end(st, new.as_deref(), f),
+            (1005, 3) => {
+                pulse_restore(st);
+                return self.done();
+            }
             (1005, _) => clear(st, PULSE),
             _ => return None,
         }
