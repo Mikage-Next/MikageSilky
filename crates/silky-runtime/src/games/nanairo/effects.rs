@@ -553,6 +553,20 @@ pub fn pulse_end(st: &mut Stage, new: Option<&str>, factor: f32) {
     fx.run();
 }
 
+/// Whether the call is an effect this module carries out. `Game.22.0` is
+/// one: the white flash plays before the picture is registered.
+pub(super) fn is_effect(command: i32, sub: i32) -> bool {
+    matches!(
+        (command, sub),
+        (22, 0..=2)
+            | (23, 0)
+            | (1001, 0 | 1 | 2)
+            | (1002, 0 | 1 | 3 | 4)
+            | (1003, 0 | 1)
+            | (1005, 0 | 1 | 3)
+    )
+}
+
 impl Runtime {
     /// Carries out the effect commands; `None` for the calls that are not
     /// read far enough to be carried out (they are reported). With the
@@ -575,16 +589,7 @@ impl Runtime {
         if c.command == 1006 {
             return self.nanairo_animator(c);
         }
-        let known = matches!(
-            (c.command, c.sub),
-            (22, 0..=2)
-                | (23, 0)
-                | (1001, 0 | 1 | 2)
-                | (1002, 0 | 1 | 3 | 4)
-                | (1003, 0 | 1)
-                | (1005, 0 | 1 | 3)
-        );
-        if !known {
+        if !is_effect(c.command, c.sub) {
             return None;
         }
         if self.scene_skip() {
@@ -980,6 +985,26 @@ mod tests {
         assert!((100..=160).contains(&st.sprites[0].alpha));
         st.settle();
         assert!(!kirara_up(&mut st));
+    }
+
+    #[test]
+    fn the_white_flash_is_an_effect_call_and_falls_in_a_straight_line() {
+        assert!(is_effect(22, 0));
+        let mut st = Stage::default();
+        veil_flash(&mut st, 1.0);
+        // The frame it takes to come up, then the fall: the opacity loses
+        // the same amount in each of the sixteen frames.
+        play(&mut st, 1);
+        let mut last = st.sprites[0].alpha as i32;
+        let mut steps = Vec::new();
+        for _ in 0..7 {
+            play(&mut st, 2);
+            let now = st.sprites[0].alpha as i32;
+            steps.push(last - now);
+            last = now;
+        }
+        let (lo, hi) = (*steps.iter().min().unwrap(), *steps.iter().max().unwrap());
+        assert!(lo > 0 && hi - lo <= 3, "{steps:?}");
     }
 
     #[test]

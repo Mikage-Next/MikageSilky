@@ -205,11 +205,11 @@ impl Runtime {
                 self.done()
             }
             CAPTURE => match c.sub {
-                // The screen is copied for the save picture, and the
-                // picture shown is registered.
+                // The white flash plays and the picture shown is
+                // registered.
                 0 => {
                     self.scene.cg.register(vm);
-                    self.done()
+                    self.nanairo_effects(c)
                 }
                 _ => None,
             },
