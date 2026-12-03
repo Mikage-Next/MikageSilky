@@ -142,16 +142,18 @@ The effects were compared under Wine by overall and cell luminance curves (the o
 
 ## Wine checks to do
 
-For a later session, each with what to capture:
+What the Wine captures of the original settled, and what is left. Each open item says what would settle it.
 
-- Snapshot content: in a game under Wine, open the save screen (right click is not needed; use the bar's save button) from the action menu, the evidence choice, the investigation, the option list and the map. Capture the save screen's background each time and compare it with the screen just before. Measure whether the menu buttons, the list bars and the map panels are in the background, and whether the message window and the bar are (they should not be).
-- Ctrl and Shift: at a message, hold Ctrl and capture the time to the next line with and without a voice; hold Shift and do the same. At the action menu, the option list and the map, hold each key for a second and see whether anything answers. During a `Game.1000` strip and an effect wait, hold each key and time the wait against its normal length.
-- Replay question: capture the frames from the right click to the box being fully up (is there a fade, how many frames), the sound each button makes (listen or read the audio log), and whether Enter or Escape do anything on the box.
+- Snapshot behind a system screen: the save screen opened from the action menu is opaque. The action menu's buttons, the message window and the bar do not show behind it (luminance correlation about 0 over the button box), and closing it with a right click restores the screen exactly. Open: whether the save slot's thumbnail includes the selection UI. Save to a slot from the action menu and compare the thumbnail stored in the save file with the screen. The other selection screens were not captured.
+- Ctrl and Shift: at the action menu, holding either for a second does nothing (no script call, no change on screen), so there is nothing to port there. At messages Shift behaves like no key (click to the next message about 0.36 s with and without it), and Ctrl skips. Open: whether the line's voice starts under Ctrl (the skipped lines in the capture differed). Capture the same line with and without Ctrl and read the audio log. The option list, the map and the waits during `Game.1000` and effects were not captured.
+- Replay question: in a replayed scene a right click changed the box region (338, 115) to (943, 391) within one frame (no fade, as ours), and Escape removed it with a fade of about 400 ms. Unconfirmed that it was the question box: the screen got brighter instead of dimmer, the yes and no buttons and Enter did not close it, and clicks advanced the text. Needs a capture where the box region can be looked at, plus the sound log. Ours closes at once on Escape, with no fade (as a right click or no).
+- Notebook help line: the original's ink runs from y 696 to 710 with the cell top at 695 (rows +1 to +15), first ink at x 647. Ours (16 cells, glyph 14, origin (668, 695), measured with a fallback gothic font): colour ink x 670, edge from x 669, edge rows +1 to +14. The exe blits the line's layer at x 668, with text starting at the layer's left, so the notebook's first ink cannot be at 647; that fits the Anne viewer's line (origin 648) less the edge pixel, so the capture was probably of that screen. The one row of height may be the font (MS Gothic against ours). Nothing changed. Capture the notebook's own line with the hovered text noted, and with MS Gothic.
 
 ## Not done yet
 
-- Snapshot behind a system screen: the exe takes it once, when a screen that allows it opens a save, load or settings screen. The capture hides the message window and the objects registered with the window manager, then renders the scene at 1280 by 720. Which selection screens are in that list is not settled (see "Wine checks to do").
-- Scene skip and waits: Ctrl (id 0x103) and Shift (id 0x102) are polled by the message window and the generic screen loop. Only one effect is settled: with Ctrl held, the message window does not start the line's voice. What the generic loop does on them, and whether any script command waits on them, is not settled (see "Wine checks to do").
+- Snapshot thumbnail of a save made from a selection screen (see "Wine checks to do").
+- Whether the line's voice starts under Ctrl (see above).
+- The replay question box's look and sound (see above).
 - Edged text (notice strips, notebook and Anne viewer help lines, Anne viewer rows): the exe's font is bold, two pixels under the cell, from the config's face (default MS Gothic), but the word that picks bold and the edge is not found in the code that writes the config. Bold and the edge are taken from what the original's frames show.
 
 ## Edged text
