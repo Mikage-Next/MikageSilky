@@ -738,6 +738,9 @@ impl Runtime {
         for (ch, file) in self.scene.music.clone() {
             self.play(Bus::Music, Kind::Music, ch, &file)?;
         }
+        if self.assets.game().title == Title::Nanairo {
+            self.nanairo_rebuild(vm);
+        }
         self.pause = None;
         self.option_count = 0;
         self.choices.clear();
@@ -1635,6 +1638,15 @@ impl Host for Runtime {
                     if let Some(changed) = crate::flag::call(&mut self.system.flags, vm, sub, &args)
                     {
                         self.system_changed |= changed;
+                        self.handled += 1;
+                        return Ok(Flow::Continue);
+                    }
+                }
+                if class == SAVE && title == Title::Nanairo {
+                    if let Some(r) = self.nanairo_save(vm, sub, &args) {
+                        if let Some(v) = r {
+                            vm.push(v);
+                        }
                         self.handled += 1;
                         return Ok(Flow::Continue);
                     }

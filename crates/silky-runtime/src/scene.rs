@@ -293,6 +293,10 @@ pub struct Scene {
     /// told to overlap in, and the motions waiting for the next commit.
     #[serde(default)]
     pub figures: crate::games::nanairo::figures::Figures,
+    /// なないろリンカネーション: what the scripts recorded in the `Save`
+    /// class, which a load puts the running effects up again from.
+    #[serde(default)]
+    pub records: crate::games::nanairo::records::Records,
     /// Snow falls (ふゆから、くるる。, command 115).
     #[serde(default)]
     pub snow: bool,

@@ -15,6 +15,7 @@ pub(crate) mod figures;
 pub mod keys;
 pub mod mode;
 pub mod music;
+pub(crate) mod records;
 pub mod scene;
 pub(crate) mod session;
 pub(crate) mod stage;
