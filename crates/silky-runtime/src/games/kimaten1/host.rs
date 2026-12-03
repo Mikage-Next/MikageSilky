@@ -23,6 +23,19 @@ impl Runtime {
         self.xml.get("/Config/System").copied().unwrap_or(0)
     }
 
+    /// Whether the game asks its dialog number `n` (`/Config/Dialog/NN/
+    /// Enable`, on by default). A dialog that is off answers yes by itself.
+    pub(crate) fn k1_dialog_asked(&self, n: u32) -> bool {
+        self.xml
+            .get(&format!("/Config/Dialog/{n:02}/Enable"))
+            .map_or(true, |&v| v != 0)
+    }
+
+    /// Writes the tick box of a dialog.
+    pub(crate) fn k1_set_dialog_asked(&mut self, n: u32, asked: bool) {
+        self.xml_set(&format!("/Config/Dialog/{n:02}/Enable"), asked as i32);
+    }
+
     /// Turns a 0 or 1 configuration value over; any other value stays.
     pub(crate) fn k1_flip_config(&mut self, path: &str) {
         flip_config(&mut self.xml, path);

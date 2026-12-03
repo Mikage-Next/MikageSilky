@@ -10,6 +10,7 @@ use super::itemsel::ItemSelect;
 use super::map::Map;
 use super::notebook::{Notebook, Voice};
 use super::omake::{Music, Omake};
+use super::replay::ReplayConfirm;
 use super::staff::Staff;
 use super::viewer::Viewer;
 use crate::assets::Assets;
@@ -70,6 +71,8 @@ pub enum Screen {
     Viewer(Box<Viewer>),
     /// The staff roll (`Game.990`).
     Staff(Staff),
+    /// "Return to the scene list?" over the message window of a replay.
+    ReplayConfirm(ReplayConfirm),
 }
 
 impl Screen {
@@ -114,6 +117,7 @@ impl Screen {
             Screen::NanairoScene(o) => o.hit(x, y),
             Screen::Viewer(v) => v.hit(x, y),
             Screen::Staff(s) => s.hit(x, y),
+            Screen::ReplayConfirm(d) => d.hit(x, y),
         }
     }
 
@@ -132,7 +136,7 @@ impl Screen {
             Screen::NanairoCg(o) => o.enabled(id),
             Screen::NanairoScene(o) => o.enabled(id),
             Screen::Viewer(v) => v.enabled(id),
-            Screen::Staff(_) => true,
+            Screen::Staff(_) | Screen::ReplayConfirm(_) => true,
         }
     }
 
@@ -164,6 +168,7 @@ impl Screen {
             Screen::NanairoScene(o) => o.click(id),
             Screen::Viewer(v) => v.click(id),
             Screen::Staff(s) => s.click(id),
+            Screen::ReplayConfirm(d) => d.click(id),
         }
     }
 
@@ -192,6 +197,7 @@ impl Screen {
             Screen::NanairoCg(o) => o.cancel(),
             Screen::NanairoScene(o) => o.cancel(),
             Screen::Viewer(v) => v.cancel(),
+            Screen::ReplayConfirm(d) => d.cancel(),
             _ => Click::None,
         }
     }
@@ -208,6 +214,12 @@ impl Screen {
             Screen::Omake(o) => o.follows_setting(),
             _ => false,
         }
+    }
+
+    /// Whether the screen is drawn over the message window and its bar
+    /// (the rest take the window away).
+    pub fn over_window(&self) -> bool {
+        matches!(self, Screen::ReplayConfirm(_))
     }
 
     /// Whether the buttons are put away by a right click.
@@ -250,6 +262,7 @@ impl Screen {
             Screen::NanairoScene(o) => o.take_sound(),
             Screen::Viewer(v) => v.take_sound(),
             Screen::Staff(_) => None,
+            Screen::ReplayConfirm(d) => d.take_sound(),
         }
     }
 
@@ -269,6 +282,7 @@ impl Screen {
             Screen::NanairoScene(o) => o.draw(canvas, assets, look),
             Screen::Viewer(v) => v.draw(canvas, assets, look),
             Screen::Staff(s) => s.draw(canvas, assets, look),
+            Screen::ReplayConfirm(d) => d.draw(canvas, assets, look),
         }
     }
 
@@ -289,6 +303,7 @@ impl Screen {
             Screen::NanairoScene(o) => (o.auto_pick(), "nscene"),
             Screen::Viewer(v) => (v.auto_pick(), "viewer"),
             Screen::Staff(_) => (Some(super::staff::END_NOW), "staff"),
+            Screen::ReplayConfirm(_) => (Some(super::replay::YES), "replay"),
         }
     }
 

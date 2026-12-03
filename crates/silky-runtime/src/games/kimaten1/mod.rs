@@ -23,6 +23,7 @@ pub mod notebook;
 pub mod notice;
 pub mod omake;
 mod render;
+pub mod replay;
 pub mod screen;
 pub(crate) mod session;
 pub mod staff;

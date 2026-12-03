@@ -1,5 +1,7 @@
 //! きまぐれテンプテーション: the session's parts that only this game uses.
 
+use crate::games::apeiria::REPLAY_VAR;
+use crate::games::kimaten1::replay::{self, ReplayConfirm};
 use crate::session::{Session, State};
 
 use crate::ui::{bar, Button};
@@ -8,8 +10,7 @@ use crate::Result;
 impl Session {
     /// A right click on a screen that goes by the right-click setting:
     /// buttons put away come back first; during a replay nothing else
-    /// happens (the original asks whether to return to the scene list,
-    /// which is not ported); then the setting decides.
+    /// happens; then the setting decides.
     pub(crate) fn k1_right_click(&mut self) -> Result<()> {
         use crate::games::kimaten1::Click;
         let mode = self.rt.k1_system_mode();
@@ -21,6 +22,8 @@ impl Session {
             let click = s.cancel();
             return self.k1_answer(click);
         }
+        // The screens of a replay ignore it; the message asks (see
+        // `k1_replay_ask`).
         if self.ui.k1_replay {
             return Ok(());
         }
@@ -39,6 +42,60 @@ impl Session {
             _ => {}
         }
         Ok(())
+    }
+
+    /// A right click or Escape at the message of a scene replay asks
+    /// whether to return to the scene list (a hook for the message wait's
+    /// right click). Returns whether it was taken. With the question
+    /// turned off by its tick box, the replay ends at once.
+    pub(crate) fn k1_replay_ask(&mut self) -> Result<bool> {
+        if !self.layout.is_kimaten1()
+            || self.state != State::Text
+            || self.dialog.is_some()
+            || self.screen.is_some()
+            || self.ui.k1_menu.is_some()
+            || self.vm.var_h(REPLAY_VAR).int() != 1
+        {
+            return Ok(false);
+        }
+        let asked = self.rt.k1_dialog_asked(replay::DIALOG);
+        if !asked {
+            self.leave_replay()?;
+            return Ok(true);
+        }
+        let areas = self
+            .rt
+            .assets
+            .data("DIALOG.AREA")
+            .ok()
+            .and_then(|d| silky_format::area::parse(&d).ok())
+            .unwrap_or_default();
+        self.ui.k1_menu = Some(crate::games::kimaten1::Screen::ReplayConfirm(
+            ReplayConfirm::new(areas, asked),
+        ));
+        self.ui.k1_under_since = self.ui.k1_since;
+        self.ui.k1_since = self.ui.clock;
+        self.ui.hover = None;
+        self.frame = None;
+        Ok(true)
+    }
+
+    /// Draws the replay question over the finished frame, if it is up.
+    pub(crate) fn k1_draw_over(&mut self, frame: &mut crate::render::Canvas) -> Result<()> {
+        let Some(s @ crate::games::kimaten1::Screen::ReplayConfirm(_)) = &self.ui.k1_menu else {
+            return Ok(());
+        };
+        let id = |b: Option<Button>| match b {
+            Some(Button::Kimaten1(id)) => Some(id),
+            _ => None,
+        };
+        let look = crate::games::kimaten1::Look {
+            hover: id(self.ui.hover),
+            pressed: id(self.ui.pressed),
+            ms: self.ui.clock.saturating_sub(self.ui.k1_since),
+            text: self.renderer.text(),
+        };
+        s.draw(frame, &mut self.rt.assets, &look)
     }
 
     /// Opens the notebook as a system screen over what is up (the message,
@@ -108,6 +165,12 @@ impl Session {
         // closes with is never an answer to the script.
         if let Some(s) = &mut self.ui.k1_menu {
             let is_book = matches!(s, crate::games::kimaten1::Screen::Notebook(_));
+            // The replay question keeps its tick box in the settings as
+            // soon as it is pressed.
+            let replay_asked = match s {
+                crate::games::kimaten1::Screen::ReplayConfirm(d) => Some(d.asked()),
+                _ => None,
+            };
             let sound = s.take_sound();
             let voice = s.take_voice();
             for (i, v) in s.take_bytes() {
@@ -118,6 +181,16 @@ impl Session {
             }
             self.k1_voice(voice);
             self.frame = None;
+            if let Some(asked) = replay_asked {
+                self.rt.k1_set_dialog_asked(replay::DIALOG, asked);
+                if click == Click::Result(replay::ANSWER_YES) {
+                    self.ui.k1_menu = None;
+                    self.ui.k1_since = self.ui.k1_under_since;
+                    self.ui.hover = None;
+                    self.base = None;
+                    return self.leave_replay();
+                }
+            }
             match click {
                 Click::Close | Click::Result(_) => {
                     self.ui.k1_menu = None;

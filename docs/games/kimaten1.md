@@ -24,7 +24,7 @@ The player and `silky-run snap` open it. Window, button bar, action menu, invest
 - The bar is thirteen buttons: save, load, quick save, quick load, voice loop, jump to the next selection, backlog, auto, skip read text, skip all text, settings, notebook, and one that folds the others away. A cross hides the window.
 - The fold button slides the bar down to y = 720 and back up to 682 over 12 passes at 60 a second. The exe does not block input meanwhile. It moves the twelve buttons in 12 equal integer steps, one per 15 ms animation pass (the first pass shows the start, the 13th lands on the end); the 15 ms is inferred from the constructor and from the sequel's identical rule.
 - The notebook button blinks when the notebook is unlocked (`Game.10` sub 15): cell 11 of `message_p.akb`, five rounds of 400 ms (lit, off, lit, off, lit). The button's tooltip balloon shows above it for the whole blink, and above any button the pointer is on while the tooltip setting is on (the balloon is built from pieces of `message_p.akb` and sized by its text, 18 pixel cells).
-- Greyed buttons follow live state every frame, by rules in the exe: history needs log lines; save is grey while a scene is replayed (h69) or h77 is set; load also needs some save slot; quick save is grey in a replay; quick load needs a quick save; the notebook button follows byte 899. The map's bar greys the same way and its buttons act when pressed. The option list keeps the inputs in its own fields: +0x8a4 is h69 (scene replay), +0x8c4 is taken as h77 (the exe never writes it), +0x6a4 means some save slot exists (slots 0 to 119) and +0x724 means a quick slot exists.
+- Greyed buttons follow live state every frame, by rules in the exe: history needs log lines; save is grey while a scene is replayed (h69) or h70 is set; load also needs some save slot; quick save is grey in a replay; quick load needs a quick save; the notebook button follows byte 899. The map's bar greys the same way and its buttons act when pressed. The option list keeps the inputs in its own fields: +0x8a4 is h69 (scene replay), +0x8c4 is h70 (no script or engine code ever writes it, so it stays 0), +0x6a4 means some save slot exists (slots 0 to 119) and +0x724 means a quick slot exists.
 - Skip mode (any of the skip buttons, not only scene skip) ends a message wait after the skip delay, but it does not end the animation and effect waits: they are blocking loops that watch only their own animations, and no key or click ends them. The `Game.1000` strip wait is a timer after its wipe with its own keys, and skip mode does not touch it. Ours matches: the waits of `Game.10`, `40`, `999`, `1001`, `1002` and the e-mote fades ignore skip and clicks, and `Game.1000` ignores skip.
 - Scene skip (the jump button) never shortens a wait that is already running. It only stops the guarded calls from starting and drops the 1 ms sleep inside loops; ours sets the same state, so the guarded calls are skipped during it.
 - The click-wait bat is four frames of 200 ms at (1126, window top + 90).
@@ -140,10 +140,18 @@ The notebook (opened from the action menu's bar, six entries new, the rest locke
 
 The effects were compared under Wine by overall and cell luminance curves (the original ran 11 to 35 frames a second, depending on load): types 0, 1, 2, 3, 4 and `1002` sub 1 match. `1002` sub 3 is too short for the capture to resolve. Types 5 to 8 and subs 2, 4, 5 and 6 were not captured, so they are not compared.
 
+## Wine checks to do
+
+For a later session, each with what to capture:
+
+- Snapshot content: in a game under Wine, open the save screen (right click is not needed; use the bar's save button) from the action menu, the evidence choice, the investigation, the option list and the map. Capture the save screen's background each time and compare it with the screen just before. Measure whether the menu buttons, the list bars and the map panels are in the background, and whether the message window and the bar are (they should not be).
+- Ctrl and Shift: at a message, hold Ctrl and capture the time to the next line with and without a voice; hold Shift and do the same. At the action menu, the option list and the map, hold each key for a second and see whether anything answers. During a `Game.1000` strip and an effect wait, hold each key and time the wait against its normal length.
+- Replay question: capture the frames from the right click to the box being fully up (is there a fade, how many frames), the sound each button makes (listen or read the audio log), and whether Enter or Escape do anything on the box.
+
 ## Not done yet
 
-- Option list and bar: the meaning of h77 (+0x8c4) is assumed. The "return to the scene list?" confirm on right click during a replay is not ported. We keep one quick slot where the exe has ten (100 to 109). The snapshot behind a system screen includes the selection UI in the original.
-- Scene skip and waits: waits on Ctrl and Shift are not ported.
+- Snapshot behind a system screen: the exe takes it once, when a screen that allows it opens a save, load or settings screen. The capture hides the message window and the objects registered with the window manager, then renders the scene at 1280 by 720. Which selection screens are in that list is not settled (see "Wine checks to do").
+- Scene skip and waits: Ctrl (id 0x103) and Shift (id 0x102) are polled by the message window and the generic screen loop. Only one effect is settled: with Ctrl held, the message window does not start the line's voice. What the generic loop does on them, and whether any script command waits on them, is not settled (see "Wine checks to do").
 - Effects (`Game.1002` sub 1): the exe puts the black at depth 0 and draws the strip pieces into the screen layer, which would put both under the standing text strips; the comparison with the original showed them over. We keep what was seen (black 500, pieces 501). Random positions cannot match a run of the original (the exe seeds from the clock).
 - Edged text (notice strips, notebook and Anne viewer help lines, Anne viewer rows): the exe's font is bold, two pixels under the cell, from the config's face (default MS Gothic), but the word that picks bold and the edge is not found in the code that writes the config. Bold and the edge are taken from what the original's frames show.
 
@@ -152,6 +160,11 @@ The effects were compared under Wine by overall and cell luminance curves (the o
 The notice strips, the notebook's help line and the Anne viewer's rows and help line share one text routine. It takes a cell (24, 20, 16 pixels; half as wide for half-width characters) and the top left of the first cell. It makes a GDI font from the config's face (`/Font/Face`, default MS Gothic, Shift-JIS character set) with height and width taken from the cell: a normal font is as high as the cell and half as wide with weight 400; the font the edged text uses is two pixels smaller each way with weight 700. A glyph is read as a grey bitmap from the font and placed in a box the cell less two pixels, with its baseline at the font's ascent. The edge is the glyph drawn eight times around the colour glyph, which sits one pixel in from the box's corner. So with a cell of 20 the glyphs are 18 pixel bold and the colour glyph starts at (1, 1) of the cell.
 
 Ours draws these screens the same way: the font height is the cell less two, the glyph is smeared one pixel to the right for the bold (fonts without a bold face are emboldened that way), the edge is the same smeared glyph eight times around, the colour glyph starts at (1, 1), and the baseline is the font's ascent share of the cell height. Bold and the edge are not read from the exe: the word that selects them (the config's text flags) is never written by code that was found, so they are taken from the original's frames, where the text is edged and its glyphs measure the cell less four, which fits a bold font two pixels under the cell. The other edged text (message window, option lists, balloons) still has its own measured sizes.
+
+## Quick slots and the replay question
+
+- The exe has ten quick slots (100 to 109), a stack with the newest at 100: a quick save moves every slot down one place (109 is dropped) and writes 100. Quick load reads 100. The save and load screen lists them as "Q.Save 01" to "10", newest first. Auto saves are the same kind of stack at 110 to 119, newest at 110. Ours: a quick save renames `quick` to `quick02` and so on up to `quick10` and writes `quick`; quick load reads `quick`; the quick tab lists all ten. The quick buttons grey by their own flag (+0x724, some quick slot exists), not by the slot number.
+- A right click or Escape at a message while a scene is replayed (h69 is 1) asks "return to the scene list?" (dialog 7). The box is 605 by 276 at (338, 115) with the dim layer over the whole screen, the question line, a yes button at (494, 295), a no button at (694, 295) and a tick box at (660, 351) that stops the question (the setting `/Config/Dialog/07/Enable`; with it off the right click leaves at once). The areas are in `dialog.area` (0 yes, 1 no, 256 tick box). Yes ends the replay: the message wait answers 1, which the scene script takes in G 16 as the sign to return. No and right click close the box. Yes plays `ses_001` and no `ses_002` (copied from the other confirm box of this sheet, not measured). The other screens of a replay ignore a right click. The box comes up with no fade (not measured).
 
 ## Skip, effect speed and right click
 
@@ -324,6 +337,12 @@ Addresses in `kimaten.exe` of the build above. The code itself does not name the
 | Strip wait (`Game.1000`): key list, timer after the wipe, start | 0x46ea90, 0x46ea00, 0x46e8e0 |
 | Message wait loop: skip delay, scene-skip sleep check | 0x42ae60, 0x42ac20 |
 | Input ids (Shift 0x102, Ctrl 0x103, held flag 0x108) | 0x4a02a0 |
+| Ctrl at a message start: no voice (two copies) | 0x47711a, 0x478d8b |
+| Quick save (stack of ten, writes 100), auto save (stack, writes 110), slot move (renames the three files) | 0x488510, 0x4886c0, 0x488f40 |
+| Slot file names (`SaveData%03u.dat`, `FLAG%03u`, `sel%03u`) | 0x4d90f0, 0x4d8ef0, 0x4d92f0 |
+| Replay question: build (title or scene list), build of the box, element states, press, dialog text table | 0x4bfa80, 0x45baf0, 0x45c130, 0x45bea0, 0x5368a4 |
+| Replay question: argument table (dialog 6 title, dialog 7 scene list; script names) | 0x53f83c |
+| Snapshot: capture, gate (bit 0 allowed, bit 1 taken) | 0x4a18e0, 0x4c0310 |
 | Effect classes: random numbers (rejection sampling) | 0x45d040 |
 | Effect classes: S0402 vtable, setup, init (depth pick, called each lap), update, per-row wave | 0x53a2bc, 0x45d950, 0x45da50, 0x45dad0, 0x45dc00 |
 | Effect classes: S04022 constructor, setup, init, update | 0x45de90, 0x45dfc0, 0x45e190, 0x45e590 |

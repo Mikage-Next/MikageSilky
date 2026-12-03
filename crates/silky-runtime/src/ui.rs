@@ -252,7 +252,7 @@ pub struct Ui {
     /// きまぐれテンプテーション: the quick save slot holds nothing (the
     /// quick load buttons are grey).
     pub k1_no_quick: bool,
-    /// きまぐれテンプテーション: variable H 77, a second lock on saving and
+    /// きまぐれテンプテーション: variable H 70, a second lock on saving and
     /// loading.
     pub k1_locked: bool,
     /// きまぐれテンプテーション: the bar's buttons slide down (folding) or
@@ -2237,7 +2237,12 @@ impl Layout {
         if let (Some(m), Some(k)) = (&ui.map, &self.kimaten2) {
             return k.draw_map(canvas, assets, ui, m);
         }
-        if let Some(s) = ui.k1_menu.as_ref().or(ui.k1.as_ref()) {
+        if let Some(s) = ui
+            .k1_menu
+            .as_ref()
+            .or(ui.k1.as_ref())
+            .filter(|s| !s.over_window())
+        {
             let id = |b: Option<Button>| match b {
                 Some(Button::Kimaten1(id)) => Some(id),
                 _ => None,

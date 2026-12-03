@@ -15,6 +15,8 @@ use crate::{Error, Result, SaveState};
 const VERSION: u32 = 1;
 /// Slot of the quick save.
 pub const QUICK: &str = "quick";
+/// Quick saves kept by a game that stacks them (`quick`, `quick02`..).
+pub const QUICK_SLOTS: u32 = 10;
 /// Auto saves (`auto01`..) kept before the oldest is replaced.
 pub const AUTO_SLOTS: u32 = 10;
 /// Thumbnail size.
@@ -36,6 +38,10 @@ impl Kind {
     pub fn of(slot: &str) -> Option<(Kind, u32)> {
         if slot == QUICK {
             return Some((Kind::Quick, 1));
+        }
+        if let Some(n) = slot.strip_prefix(QUICK) {
+            let n: u32 = n.parse().ok()?;
+            return (2..=QUICK_SLOTS).contains(&n).then_some((Kind::Quick, n));
         }
         let (kind, n) = if let Some(n) = slot.strip_prefix("save") {
             (Kind::Manual, n)
@@ -197,6 +203,27 @@ impl Saves {
             .collect()
     }
 
+    /// Name of the nth quick slot (1 is the newest, `quick`).
+    pub fn quick_slot(n: u32) -> String {
+        if n <= 1 {
+            QUICK.to_string()
+        } else {
+            format!("{QUICK}{n:02}")
+        }
+    }
+
+    /// Makes room for a new quick save: every quick save moves one place
+    /// down the stack and the last one falls off.
+    pub fn push_quick(&self) {
+        let last = Self::quick_slot(QUICK_SLOTS);
+        let _ = self.delete(&last);
+        for n in (1..QUICK_SLOTS).rev() {
+            let (from, to) = (Self::quick_slot(n), Self::quick_slot(n + 1));
+            let _ = std::fs::rename(self.path(&from), self.path(&to));
+            let _ = std::fs::rename(self.thumb_path(&from), self.thumb_path(&to));
+        }
+    }
+
     /// The next free numbered slot (`save001`, `save002`, ...).
     pub fn next_slot(&self) -> String {
         let used = self.list();
@@ -332,6 +359,30 @@ mod tests {
             Saves::new(&dir).with_auto_slots(5).next_auto_slot(),
             "auto04"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quick_saves_stack_ten_deep() {
+        assert_eq!(Kind::of("quick"), Some((Kind::Quick, 1)));
+        assert_eq!(Kind::of("quick07"), Some((Kind::Quick, 7)));
+        assert_eq!(Kind::of("quick11"), None);
+        assert_eq!(Kind::of("quickx"), None);
+        let dir = folder("quick");
+        let saves = Saves::new(&dir);
+        for i in 0..12u64 {
+            saves.push_quick();
+            let path = dir.join("quick.json");
+            std::fs::write(&path, format!("{i}")).unwrap();
+        }
+        assert_eq!(saves.list_kind(Kind::Quick).len(), 10);
+        // The newest is `quick`, the oldest kept is the tenth back.
+        let read = |n| {
+            std::fs::read_to_string(dir.join(format!("{}.json", Saves::quick_slot(n)))).unwrap()
+        };
+        assert_eq!(read(1), "11");
+        assert_eq!(read(2), "10");
+        assert_eq!(read(10), "2");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

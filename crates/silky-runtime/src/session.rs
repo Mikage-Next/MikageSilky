@@ -15,8 +15,8 @@ use silky_vm::{Stop, Vm};
 use crate::audio::Bus;
 use crate::games::apeiria::REPLAY_VAR;
 /// きまぐれテンプテーション: the variable of a second lock on saving and
-/// loading (H 77).
-const K1_LOCK_VAR: usize = 77;
+/// loading (H 70). No script writes it, so it stays 0.
+const K1_LOCK_VAR: usize = 70;
 use crate::games::doukyuusei::room;
 use crate::games::doukyuusei::town::CANCEL_VAR;
 use crate::games::doukyuusei::Panel as DoukPanel;
@@ -422,6 +422,9 @@ impl Session {
             Some(t) => Some(t.clone()),
             None => self.scene_thumb().ok(),
         };
+        if slot == save::QUICK && self.layout.is_kimaten1() {
+            saves.push_quick();
+        }
         saves.write_with_comment(slot, state, thumb.as_ref(), comment)?;
         self.ui.has_saves = true;
         self.ui.has_quick |= slot == save::QUICK;
@@ -1819,6 +1822,9 @@ impl Session {
         if self.replaying() {
             return self.ask(self.replay_action());
         }
+        if self.k1_replay_ask()? {
+            return Ok(());
+        }
         // The mail forward screen of 景の海のアペイリア does what the
         // settings say too.
         if self.mail_select_up() {
@@ -1864,6 +1870,9 @@ impl Session {
         }
         if self.replaying() {
             return self.ask(self.replay_action());
+        }
+        if self.k1_replay_ask()? {
+            return Ok(());
         }
         if self.mail_select_up() {
             return self.mail_select_secondary();
@@ -2079,7 +2088,7 @@ impl Session {
 
     /// Ends the waiting text with result 1, which the scene scripts take
     /// (in variable G 16) as the sign to return to the scene list.
-    fn leave_replay(&mut self) -> Result<()> {
+    pub(crate) fn leave_replay(&mut self) -> Result<()> {
         if self.state != State::Text {
             return Ok(());
         }
@@ -4575,7 +4584,7 @@ impl Session {
                 && self.state != State::Title
                 && self.ui.actions.is_empty()
                 && self.ui.map.is_none()
-                && self.ui.k1_menu.is_none()
+                && self.ui.k1_menu.as_ref().map_or(true, |s| s.over_window())
                 // The "comment unlocked" pop-up goes over the window.
                 && matches!(self.ui.panel, None | Some(DoukPanel::Unlocked(_)))
                 // 同級生 Remake puts its selections up without it.
@@ -4699,6 +4708,7 @@ impl Session {
                     frame = Canvas::blend_shared(&bare, &frame, ui_alpha, None);
                 }
             }
+            self.k1_draw_over(&mut frame)?;
             Ok(frame)
         }
     }
@@ -4769,6 +4779,13 @@ fn under_dialog(
 #[cfg(test)]
 mod k1_wait_tests {
     use super::*;
+
+    /// The second save lock is the variable +0x8c4 of the var table
+    /// (32-byte entries, value at +4): H 70.
+    #[test]
+    fn k1_lock_variable_is_h70() {
+        assert_eq!(K1_LOCK_VAR * 32 + 4, 0x8c4);
+    }
 
     fn busy(hold: bool, key_wait: bool) -> Busy {
         Busy {

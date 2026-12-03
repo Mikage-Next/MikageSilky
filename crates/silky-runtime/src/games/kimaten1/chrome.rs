@@ -69,7 +69,7 @@ pub fn bar_index(id: i32) -> Option<usize> {
 pub struct BarFacts {
     /// H 69: a scene of the scene list is replayed.
     pub replay: bool,
-    /// H 77: a second lock that greys the same buttons. No script sets it.
+    /// H 70: a second lock that greys the same buttons. No script sets it.
     pub locked: bool,
     /// The backlog has lines. The window's own log switch is on whenever a
     /// screen can be up, so it is not a separate input.
