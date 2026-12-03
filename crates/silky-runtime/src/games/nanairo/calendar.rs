@@ -10,8 +10,9 @@
 //!
 //! All the pieces are cut from `Interlude.akb`; `InterludeBG.akb` is a
 //! fine veil over the background. Times are frames of 16 ms at the
-//! effect speed. Moves and fades are taken to be even, and the layers
-//! that come in later start hidden.
+//! effect speed. Every phase's length, the disc's scale about its own
+//! centre and the even steps of the moves and fades are as the original
+//! has them; the layers that come in later start hidden.
 
 use silky_vm::Flow;
 
