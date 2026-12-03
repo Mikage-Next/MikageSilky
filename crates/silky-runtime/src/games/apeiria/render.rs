@@ -175,6 +175,20 @@ impl Renderer {
         Ok(())
     }
 
+    /// The layer of a clothes-change movie (`Game.999`): the movie's last
+    /// picture over the whole scene, fading out when the script says.
+    pub(crate) fn draw_movie_cover(
+        &mut self,
+        canvas: &mut Canvas,
+        p: &crate::games::apeiria::panels::Panels,
+    ) {
+        if let Some(c) = &p.movie_cover {
+            let a = c.out.as_ref().map_or(255, |t| t.value());
+            let part = (0, 0, c.image.width, c.image.height);
+            canvas.draw_part(&c.image, part, 0, 0, false, a);
+        }
+    }
+
     /// The explanation slides (`Game.991`). The slides' sprites lie under
     /// the standing characters, the background picture lowest, then the
     /// layer, then the blinking picture. With `kept` what a dropped slide

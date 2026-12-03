@@ -34,7 +34,9 @@ A set time after the line starts in the message window (the time counts from tha
 
 ### Movies
 
-With movies on (the starting setting), scripts ask for clothes-change movies (`Game.999`, `chNN_chg.vsd`) and move the screen copy a shake uses (`Sprite.13`). The movies are not played, so scenes look as with movies off, but `Movie.3` answers 1 after one, as the original does.
+With movies on (the starting setting), scripts ask for clothes-change movies (`Game.999`, `chNN_chg.vsd`) and move the screen copy a shake uses (`Sprite.13`). The movie is played: `Game.999` sub 0 (file) starts it on a layer of the screen's size (1280 x 720, at the corner, over the scene) unless `/Config/SceneSkip` is 1, and `Movie.3` waits for its end and answers 0 (it answers 1 only when the movie is cut short; with no movie playing it answers 0 at once). A click does not cut the movie. When it ends its last picture stays on the layer, and the script then sets up the new standing pictures behind it. Sub 1 fades the layer out over 32 frames, the script waiting (a click does not cut that either), and stops the movie. The runtime plays the movie full screen while `Movie.3` waits, which looks the same as the layer because the movie fills the screen, and keeps the last picture over the scene until sub 1.
+
+Not known: how the original lets a movie be cut short (the wait looks for a click or key only when a flag of the engine's state is set; the flag was not traced, so here nothing cuts it); whether the movie's layer lies over the standing pictures or among them (their priorities are 5 to 8, the movie's 6; the movie covers the whole screen, so only the pictures set up after it could show); and whether sub 1 waits when the scene skip is on (here it does not).
 
 ### Screen effects
 
@@ -162,6 +164,7 @@ Addresses in `apeiria.exe` of the build above. The code itself does not name the
 | Item panel (`Game.997`): handler, open, close | 0x48e4f0, 0x45a770, 0x45ab90 |
 | Explanation slides (`Game.991`): handler, make (sub 0), drop, copy a picture (2), fade in (3, 4), blink (5), fade out (7), into the scene (8), repeat (9), scroll (10, 12) | 0x48d5d0, 0x484c60, 0x46e100, 0x484d50, 0x484fc0, 0x485200, 0x485410, 0x46e260, 0x484e10, 0x485a50, 0x485790, 0x485910 |
 | Sprite animation: flush (run every key to its end), sprite lookup by priority | 0x4c0670, 0x4b8030 |
+| Clothes-change movie (`Game.999`): handler, play (also `Movie.0`), wait (`Movie.3`), stop the players | 0x48e9c0, 0x4abdc0 and 0x42c220, 0x4abf20, 0x42c500 |
 | DNA PC (`Game.1014`) | 0x4917e0, 0x452130, 0x451ff0 |
 | DNA PC system window: open, close | 0x452400, 0x452ae0 |
 | DNA strand: set up, fade in, fade out, frame, rows | 0x452d40, 0x452630, 0x452800, 0x4530d0, 0x453410 |

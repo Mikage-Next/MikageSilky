@@ -236,13 +236,26 @@ impl Runtime {
             // Set up calls of the library script (1003), and Casablanca's
             // 991, which has no slides to show.
             991 | 1003 => self.done(),
-            // (file) / (): a movie of a character changing clothes over
-            // the scene (`chNN_chg.vsd`), played when movies are on; 1
-            // closes it. Not played: the scene stays as with movies off,
-            // and `Movie.3` answers 1 as if it had played.
-            CHANGE_MOVIE if matches!(c.sub, 0 | 1) => {
-                self.movie_unplayed = c.sub == 0;
+            // (file): a movie of a character changing clothes over the
+            // scene (`chNN_chg.vsd`), played when movies are on and the
+            // scene skip is off. It runs by itself; `Movie.3` waits for
+            // its end.
+            CHANGE_MOVIE if c.sub == 0 => {
+                if !self.scene_skip() {
+                    self.movie = Some(c.str(0)?);
+                    self.movie_layer = true;
+                }
                 self.done()
+            }
+            // (): the movie's layer fades out over 32 frames while the
+            // script waits (a click does not cut it), then the movie is
+            // stopped.
+            CHANGE_MOVIE if c.sub == 1 => {
+                self.movie = None;
+                self.movie_layer = false;
+                let ms = self.scene.panels.cover_out();
+                self.k1_hold = ms > 0;
+                self.live_wait(ms)
             }
             // (): the list of conclusions drawn into the background
             // layer (see [`super::panels::CONCLUSIONS_SHEET`]).

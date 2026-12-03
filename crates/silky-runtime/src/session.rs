@@ -902,6 +902,7 @@ impl Session {
                         }
                         Err(e) => {
                             let name = self.rt.movie.clone().unwrap_or_default();
+                            self.rt.movie_layer = false;
                             self.rt.note_unhandled(format!("movie {name}: {e}"));
                             self.rt.answer_movie(&mut self.vm, false);
                         }
@@ -1684,6 +1685,10 @@ impl Session {
             }
         }
         if self.state == State::Movie {
+            // A clothes-change movie takes no click.
+            if self.rt.movie_layer {
+                return Ok(());
+            }
             return self.end_movie(true);
         }
         if let Some(Screen::Extras(e)) = &mut self.screen {
@@ -2234,7 +2239,9 @@ impl Session {
             return Ok(true);
         }
         if self.state == State::Movie {
-            self.end_movie(true)?;
+            if !self.rt.movie_layer {
+                self.end_movie(true)?;
+            }
             return Ok(true);
         }
         // 同級生 Remake's character picker leaves on a secondary click; the
@@ -2338,9 +2345,12 @@ impl Session {
     /// Ends the movie: `skipped` by a click, else it ran out. Doujin's
     /// `Movie.2` answers 1 only for a skip; the other games answer 1 either way.
     fn end_movie(&mut self, skipped: bool) -> Result<()> {
-        if self.movie.take().is_some() {
-            let answer =
-                skipped || self.rt.assets.game().title != silky_format::game::Title::Doujin;
+        if let Some(play) = self.movie.take() {
+            // 景の海のアペイリア's clothes-change movie answers 0 when it
+            // ran out.
+            let layer = self.apeiria_movie_ended(&play.movie);
+            let answer = !layer
+                && (skipped || self.rt.assets.game().title != silky_format::game::Title::Doujin);
             self.rt.answer_movie(&mut self.vm, answer);
             self.state = State::Busy;
             self.run()?;

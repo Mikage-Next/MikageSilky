@@ -318,6 +318,10 @@ pub struct Runtime {
     /// of `Movie.1`, or a game's own movie command); the next `Movie.3`
     /// answers 1 for it, as the original does after playing it.
     pub(crate) movie_unplayed: bool,
+    /// The movie set up is a clothes-change movie of 景の海のアペイリア
+    /// (`Game.999`): it plays on a layer, `Movie.3` waits for its end and
+    /// a click does not cut it short.
+    pub(crate) movie_layer: bool,
     /// Character jolts (command 13, sub 7) for the frontend to play: slot
     /// and four offsets.
     pub jolts: Vec<(i32, Jolt)>,
@@ -464,6 +468,7 @@ impl Runtime {
             read_before: false,
             movie: None,
             movie_unplayed: false,
+            movie_layer: false,
             pending_text: None,
             message_script: String::new(),
             actions: Vec::new(),

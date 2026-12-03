@@ -872,6 +872,7 @@ impl Renderer {
         if self.title.is_apeiria() {
             self.apeiria_vo_picture(&mut canvas, scene, assets)?;
             self.draw_panels(&mut canvas, &scene.panels, assets)?;
+            self.draw_movie_cover(&mut canvas, &scene.panels);
         }
         Ok(canvas)
     }

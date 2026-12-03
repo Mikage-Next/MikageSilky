@@ -9,6 +9,25 @@ use crate::ui::Button;
 use crate::{Extras, Result};
 
 impl Session {
+    /// 景の海のアペイリア: a clothes-change movie ran to its end. Its last
+    /// picture stays on the movie's layer, and `Movie.3` answers 0. Returns
+    /// whether it was one.
+    pub(crate) fn apeiria_movie_ended(&mut self, movie: &crate::movie::Movie) -> bool {
+        if !std::mem::take(&mut self.rt.movie_layer) {
+            return false;
+        }
+        let image = silky_format::akb::Image {
+            width: movie.width,
+            height: movie.height,
+            rgba: movie.rgba.clone(),
+        };
+        self.rt.scene.panels.cover_with(std::sync::Arc::new(image));
+        self.rt.movie = None;
+        self.base = None;
+        self.frame = None;
+        true
+    }
+
     /// 景の海のアペイリア: the next message ends the voice line's picture
     /// change (see [`crate::games::apeiria::vo::flush`]).
     pub(crate) fn apeiria_flush_vo(&mut self) {
