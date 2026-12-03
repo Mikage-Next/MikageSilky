@@ -307,7 +307,7 @@ impl TextRenderer {
         line.chars().map(|c| self.advance(c, size)).sum()
     }
 
-    fn draw_layers(
+    pub(crate) fn draw_layers(
         &self,
         canvas: &mut Canvas,
         line: &str,

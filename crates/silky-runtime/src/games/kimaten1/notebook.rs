@@ -90,11 +90,9 @@ const TITLE_POS: (i32, i32) = (492, 35);
 const TITLE_SIZE: (u32, u32) = (707, 77);
 const TITLE_ROWS: usize = 12;
 /// The help line: written from this corner, a 16 pixel cell for each full
-/// width character. The glyph size and baseline are measured from the
-/// original's frames (the executable only gives the cell).
+/// width character (see `glyph`).
 const INFO_CELL: f32 = 16.0;
-const INFO_TEXT: f32 = 12.0;
-const INFO_TEXT_POS: (f32, f32) = (668.0, 707.0);
+const INFO_TEXT_POS: (f32, f32) = (668.0, 695.0);
 const INFO_BAR: ((u32, u32, u32, u32), (i32, i32)) = ((364, 0, 513, 30), (540, 687));
 /// Scroll arrows: the shape in `archive00_p.akb` and where they go.
 const ARROW_SIZE: (u32, u32) = (49, 44);
@@ -828,18 +826,16 @@ impl Notebook {
             255,
         );
         if let (Some(tr), Some(info)) = (look.text, self.info(look.hover)) {
-            // 16 pixel cells; the glyphs are smaller, white with a black edge.
-            tr.with_fixed_cells(INFO_CELL / INFO_TEXT, |tr| {
-                tr.draw_outlined(
-                    canvas,
-                    &info,
-                    INFO_TEXT_POS.0,
-                    INFO_TEXT_POS.1,
-                    INFO_TEXT,
-                    [255, 255, 255, 255],
-                    [0, 0, 0, 255],
-                )
-            });
+            // 16 pixel cells, white with a black edge.
+            super::glyph::draw(
+                tr,
+                canvas,
+                &info,
+                INFO_CELL,
+                INFO_TEXT_POS,
+                [255, 255, 255, 255],
+                [0, 0, 0, 255],
+            );
         }
         Ok(())
     }

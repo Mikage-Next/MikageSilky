@@ -56,6 +56,8 @@ fn fs_main(v: VertexOut) -> @location(0) vec4<f32> {
     if ((mode & 0xF0u) == 0x10u) {
         rgb = min(rgb * 2.0, vec3<f32>(1.0));
     }
+    // The model's colour byte, per sprite.
+    rgb = min(rgb * v.mosaic.w, vec3<f32>(1.0));
     let low = mode & 0xFF0Fu;
     if (low == 3u || low == 4u || low == 8u) {
         rgb = rgb * c.a;
@@ -108,6 +110,8 @@ fn fs_buffered(v: VertexOut) -> @location(0) vec4<f32> {
     if ((mode & 0xF0u) == 0x10u) {
         rgb = min(rgb * 2.0, vec3<f32>(1.0));
     }
+    // The model's colour byte, per sprite.
+    rgb = min(rgb * v.mosaic.w, vec3<f32>(1.0));
     if (c.a <= 0.003) {
         discard;
     }

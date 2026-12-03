@@ -14,6 +14,7 @@ pub mod effects;
 mod emote;
 mod exselect;
 mod fade;
+mod glyph;
 pub mod fx;
 mod host;
 mod itemsel;

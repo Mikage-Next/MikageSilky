@@ -104,16 +104,11 @@ const BAR_TOP: i32 = 150;
 const BAR_HEIGHT: i32 = 405;
 const BAR_X: i32 = 1229;
 /// The help line is written in 16 pixel cells from (648, 696), the list's
-/// rows in 24 pixel cells from the row's top; white glyphs with a black
-/// edge one pixel wide, as in the notice strips and the notebook. The
-/// executable only gives the cells: the glyph size (the cell less four
-/// pixels) and the baseline (three quarters of the cell under its top)
-/// follow what was measured on those two screens.
+/// rows in 24 pixel cells from the row's top, as the game's other edged
+/// text (see `glyph`).
 const HELP_CELL: f32 = 16.0;
 const HELP_POS: (f32, f32) = (648.0, 696.0);
 const ROW_CELL: f32 = 24.0;
-const GLYPH_LESS: f32 = 4.0;
-const BASELINE: f32 = 0.75;
 
 const OUTFIT_NAMES: [&str; OUTFITS] = [
     "悪魔",
@@ -871,18 +866,15 @@ impl Viewer {
                     [255, 0, 0, alpha],
                     [255, 255, 0, alpha],
                 ][st as usize];
-                let glyph = ROW_CELL - GLYPH_LESS;
-                tr.with_fixed_cells(ROW_CELL / glyph, |tr| {
-                    tr.draw_outlined(
-                        canvas,
-                        &format!("アクション{:03}", n + 1),
-                        LIST_LEFT as f32,
-                        top as f32 + ROW_CELL * BASELINE,
-                        glyph,
-                        color,
-                        [0, 0, 0, alpha],
-                    )
-                });
+                super::glyph::draw(
+                    tr,
+                    canvas,
+                    &format!("アクション{:03}", n + 1),
+                    ROW_CELL,
+                    (LIST_LEFT as f32, top as f32),
+                    color,
+                    [0, 0, 0, alpha],
+                );
             }
         }
         let st = self.state(look, SCROLLBAR);
@@ -902,18 +894,15 @@ impl Viewer {
         };
         part(canvas, (1154, 672 + st * 33, 34, 33), (358, 273));
         if let (Some(tr), Some(line)) = (look.text, self.help(look.hover)) {
-            let glyph = HELP_CELL - GLYPH_LESS;
-            tr.with_fixed_cells(HELP_CELL / glyph, |tr| {
-                tr.draw_outlined(
-                    canvas,
-                    &line,
-                    HELP_POS.0,
-                    HELP_POS.1 + HELP_CELL * BASELINE,
-                    glyph,
-                    [255, 255, 255, alpha],
-                    [0, 0, 0, alpha],
-                )
-            });
+            super::glyph::draw(
+                tr,
+                canvas,
+                &line,
+                HELP_CELL,
+                HELP_POS,
+                [255, 255, 255, alpha],
+                [0, 0, 0, alpha],
+            );
         }
         if self.dialog {
             self.draw_dialog(canvas, assets, look)?;

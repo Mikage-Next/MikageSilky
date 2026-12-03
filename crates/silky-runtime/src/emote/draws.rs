@@ -41,9 +41,13 @@ pub struct Style {
     /// The frame's blend parameter (`bp`): for the mosaic, the number of
     /// cells across the picture the game draws into, or minus a cell size.
     pub param: f32,
+    /// Factor the finished colour is multiplied by per channel, clamped
+    /// to 1 before the blend: the game's colour byte on a model (1 leaves
+    /// the sprite as it is).
+    pub tint: f32,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Mesh {
     pub style: Style,
     /// Three vertices per triangle.
@@ -51,18 +55,27 @@ pub struct Mesh {
 }
 
 /// Masks of one stencil phase: 1 increments inside, 2 decrements.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct StencilGroup {
     pub phase: u32,
     pub masks: Vec<Mesh>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Draw {
     pub mesh: Mesh,
     pub stencil: Vec<StencilGroup>,
     pub stencil_initial: u8,
     pub stencil_final: u8,
+}
+
+/// Sets the colour factor of every drawn sprite (not the stencil masks,
+/// which write no colour): the model's colour byte, applied per sprite as
+/// the original's pixel shader does.
+pub fn tint(draws: &mut [Draw], factor: f32) {
+    for d in draws {
+        d.mesh.style.tint = factor;
+    }
 }
 
 /// The draws of `scene`, in order. Sprites whose texture is not in
@@ -204,6 +217,7 @@ fn sprite_mesh(sprite: &EmoteStaticSprite) -> Mesh {
             .stencil_wipe_enabled
             .then_some((info.stencil_wipe_scale, info.stencil_wipe_bias)),
         param: sprite.blend_parameter,
+        tint: 1.0,
     };
     let corners = sprite.corner_colors.map(|c| corner_color(sprite, c));
     // A plain quad under deforming ancestors bends with them, so it needs

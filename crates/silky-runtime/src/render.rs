@@ -463,7 +463,9 @@ impl Renderer {
             for (key, img, x, y) in self.emote_images(scene, assets) {
                 self.k1_low(canvas, scene, assets, lo, k1_depth(key));
                 let dx = emote_shift(scene, key) as f32;
-                draw_faded(canvas, &img, x + dx, y, emote_fx(scene, key));
+                // The colour byte is already in the picture, per mesh.
+                let fx = emote_fx(scene, key).map(|(alpha, _)| (alpha, 0x80));
+                draw_faded(canvas, &img, x + dx, y, fx);
             }
             return;
         }
@@ -483,9 +485,11 @@ impl Renderer {
                     match emote_fx(scene, key) {
                         None => canvas.draw_model(&frame),
                         Some(fx) => {
-                            if let Some((img, x, y)) = frame.rasterize() {
+                            // The colour byte works per mesh; the opacity on
+                            // the picture.
+                            if let Some((img, x, y)) = frame.rasterize_tinted(model_tint(fx.1)) {
                                 let dx = emote_shift(scene, key) as f32;
-                                draw_faded(canvas, &Arc::new(img), x + dx, y, Some(fx));
+                                draw_faded(canvas, &Arc::new(img), x + dx, y, Some((fx.0, 0x80)));
                             }
                         }
                     }
@@ -531,11 +535,13 @@ impl Renderer {
             };
             stage.apply(emote);
             if emote.visible {
-                out.extend(
-                    stage
-                        .image(self.emote_gpu.as_mut())
-                        .map(|(img, x, y)| (key, img, x, y)),
-                );
+                let image = match emote_fx(scene, key) {
+                    Some((_, byte)) if byte != 0x80 => {
+                        stage.image_tinted(self.emote_gpu.as_mut(), model_tint(byte))
+                    }
+                    _ => stage.image(self.emote_gpu.as_mut()),
+                };
+                out.extend(image.map(|(img, x, y)| (key, img, x, y)));
             }
         }
         out
@@ -958,7 +964,13 @@ impl Renderer {
         let mut lo = i32::MIN;
         #[cfg(feature = "emote")]
         self.draw_emotes(&mut canvas, scene, assets, &mut lo);
-        self.k1_low(&mut canvas, scene, assets, &mut lo, kimaten1::fx::LOW + 1);
+        self.k1_low(
+            &mut canvas,
+            scene,
+            assets,
+            &mut lo,
+            kimaten1::fx::COMPANION_DEPTH,
+        );
 
         for (id, name) in &scene.layers {
             if self.layer_under_characters(*id) {
@@ -1226,11 +1238,11 @@ pub(crate) fn overlay_rgba(canvas: &mut Canvas, top: &Image) {
 }
 
 /// Depth of the model under a key in きまぐれテンプテーション: slot 0 is at
-/// 3, the slots behind it lower, the companion above them.
+/// 3, the slots behind it lower, the companion far above them.
 #[cfg(feature = "emote")]
 fn k1_depth(key: i32) -> i32 {
     if key == COMPANION {
-        kimaten1::fx::LOW + 1
+        kimaten1::fx::COMPANION_DEPTH
     } else {
         3 - key.clamp(0, 3)
     }
@@ -1323,6 +1335,17 @@ fn draw_faded(canvas: &mut Canvas, img: &Arc<Image>, x: f32, y: f32, fx: Option<
         Arc::new(t)
     };
     canvas.draw_part(&img, (0, 0, img.width, img.height), x, y, false, alpha);
+}
+
+/// The factor the model's colour byte multiplies each colour channel by:
+/// twice the byte over 255, with 0x80 as it is.
+#[cfg(feature = "emote")]
+fn model_tint(byte: u8) -> f32 {
+    if byte == 0x80 {
+        1.0
+    } else {
+        byte as f32 * 2.0 / 255.0
+    }
 }
 
 /// One colour channel of a model picture under the model's colour byte.

@@ -593,7 +593,7 @@ impl GpuRaster {
                                 super::raster::mosaic_cell(s.param),
                                 at.dx + at.picture.0,
                                 at.dy + at.picture.1,
-                                0.0,
+                                s.tint,
                             ],
                         });
                     }
