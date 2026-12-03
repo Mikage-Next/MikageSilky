@@ -4203,6 +4203,7 @@ impl Session {
         }
         self.play_jolts();
         self.play_effects();
+        self.rt.nanairo_movie_clocks();
         if self.rt.scene.effects.advance(ms) {
             self.base = None;
             self.frame = None;

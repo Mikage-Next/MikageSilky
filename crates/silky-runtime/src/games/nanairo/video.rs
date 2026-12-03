@@ -4,11 +4,17 @@
 //! The scripts name a descriptor (`HG070502.mov`) in the movie archive; it
 //! holds the name of the stream (`HG070502.vsd`), an MPEG-1 picture of
 //! 1280 by 720 pixels with MP2 sound. A movie plays on the stage as a
-//! sprite whose picture follows the stage's clock.
+//! sprite whose picture follows the stage's clock. A layer movie that plays
+//! for ever is timed by its own sound instead, as the original's movies are
+//! (the picture shown is the one for the sound's position), and its sound
+//! starts again with its picture at each loop.
 
+use std::collections::BTreeMap;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 
 use crate::assets::Assets;
+use crate::audio::{Bus, Mixer, Pcm};
 use crate::games::apeiria::anim::{Look, Sprite, Stage, Step};
 use crate::host::Runtime;
 use silky_format::game::Kind;
@@ -119,7 +125,135 @@ pub(super) fn video_with(name: &str, mode: u8, colour: [u8; 3], looped: bool) ->
     }
 }
 
+/// Channel (of the second effect class) of the first layer movie's sound;
+/// each movie sprite has the channel of its number.
+const LAYER_CHANNEL: i32 = 1000;
+
+/// Where the sound of a layer movie stands.
+enum Sound {
+    /// Being decoded in the background.
+    Decoding(Receiver<Option<Arc<Pcm>>>),
+    /// Decoded; it plays from the start again whenever it ends.
+    Ready(Arc<Pcm>),
+    /// The clip has no sound to time it by: the stage's clock is used.
+    Silent,
+}
+
+struct Clip {
+    name: String,
+    sound: Sound,
+}
+
+/// The sound that gives the time of each layer movie on the stage.
+#[derive(Default)]
+pub(crate) struct LayerAudio {
+    clips: BTreeMap<u32, Clip>,
+}
+
+impl LayerAudio {
+    /// Sets the clock of every looping movie sprite of the stage to the
+    /// position of its sound (in ms), starting the sound with the movie and
+    /// again each time it ends, which is when the picture starts again too
+    /// (its clock goes back to 0). While the sound is still being decoded
+    /// the movie holds at its first picture; a movie without sound keeps no
+    /// clock and follows the stage's. `decode` gives what decodes the sound
+    /// of a named movie.
+    pub(crate) fn follow(
+        &mut self,
+        mixer: &Mixer,
+        st: &mut Stage,
+        mut decode: impl FnMut(&str) -> Box<dyn FnOnce() -> Option<Arc<Pcm>> + Send>,
+    ) {
+        if !mixer.enabled() {
+            return;
+        }
+        let wanted: Vec<(u32, String)> = st
+            .sprites
+            .iter()
+            .filter_map(|s| match &s.look {
+                Look::Video {
+                    name, looped: true, ..
+                } => Some((s.id, name.clone())),
+                _ => None,
+            })
+            .collect();
+        let gone: Vec<u32> = self
+            .clips
+            .iter()
+            .filter(|(id, c)| !wanted.iter().any(|(w, n)| w == *id && *n == c.name))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in gone {
+            self.clips.remove(&id);
+            mixer.stop(Bus::HEffect, sound_channel(id));
+            st.movie_clock.remove(&id);
+        }
+        for (id, name) in wanted {
+            let clip = self.clips.entry(id).or_insert_with(|| {
+                let job = decode(&name);
+                let (tx, rx) = channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(job());
+                });
+                st.movie_clock.insert(id, 0.0);
+                Clip {
+                    name,
+                    sound: Sound::Decoding(rx),
+                }
+            });
+            let ch = sound_channel(id);
+            if let Sound::Decoding(rx) = &clip.sound {
+                match rx.try_recv() {
+                    Ok(Some(pcm)) if !pcm.frames.is_empty() => {
+                        mixer.play(Bus::HEffect, ch, pcm.clone(), false);
+                        clip.sound = Sound::Ready(pcm);
+                        st.movie_clock.insert(id, 0.0);
+                    }
+                    Err(TryRecvError::Empty) => {}
+                    _ => clip.sound = Sound::Silent,
+                }
+            }
+            match &clip.sound {
+                Sound::Ready(pcm) => match mixer.position(Bus::HEffect, ch) {
+                    Some((pos, _)) => {
+                        st.movie_clock.insert(id, pos * 1000.0);
+                    }
+                    None => {
+                        mixer.play(Bus::HEffect, ch, pcm.clone(), false);
+                        st.movie_clock.insert(id, 0.0);
+                    }
+                },
+                Sound::Silent => {
+                    st.movie_clock.remove(&id);
+                }
+                Sound::Decoding(_) => {}
+            }
+        }
+    }
+}
+
+fn sound_channel(id: u32) -> i32 {
+    LAYER_CHANNEL + id as i32
+}
+
 impl Runtime {
+    /// Times the layer movies by their sound (see [`LayerAudio`]).
+    pub(crate) fn nanairo_movie_clocks(&mut self) {
+        if self.assets.game().title != silky_format::game::Title::Nanairo {
+            return;
+        }
+        let assets = &self.assets;
+        let mixer = &self.config.audio;
+        self.layer_audio
+            .follow(mixer, &mut self.scene.effects, |name| {
+                let stream = stream(assets, name).map(Arc::new);
+                Box::new(move || {
+                    let pcm = crate::movie::decode_audio(stream?).ok()?;
+                    Some(Arc::new(pcm))
+                })
+            });
+    }
+
     /// Whether the configuration has the movies on (`/Config/Movie/Play`,
     /// on unless a script or the settings turned it off).
     pub(crate) fn movies_on(&self) -> bool {
@@ -240,5 +374,158 @@ mod tests {
         assert_eq!(st.video_ms, 16);
         st.clear(BACKGROUND);
         assert!(!st.advance(16));
+    }
+
+    /// A movie's pictures, and how long it plays: (frames, ms of the
+    /// last one).
+    fn length() -> (u32, f64) {
+        let mut m = clip();
+        let mut n = 1;
+        let mut ms = 0.0;
+        while !m.ended && ms < 60_000.0 {
+            ms += 1.0;
+            if m.seek_forward(ms) {
+                n += 1;
+            }
+        }
+        (n, ms)
+    }
+
+    fn playing() -> (crate::games::apeiria::effects::Playing, Arc<Vec<u8>>) {
+        let stream = Arc::new(include_bytes!("../../../testdata/green32.mpg").to_vec());
+        let movie = crate::movie::Movie::open(stream.clone()).unwrap();
+        let image = crate::games::apeiria::effects::video_picture(&movie, OPAQUE, WHITE);
+        let p = crate::games::apeiria::effects::Playing {
+            name: "a.mov".into(),
+            movie,
+            origin: 0,
+            last: 0.0,
+            image,
+        };
+        (p, stream)
+    }
+
+    /// The picture is the one for the sound's position, whatever the
+    /// stage's clock says; a clock that goes back starts the movie again.
+    #[test]
+    fn the_picture_follows_the_clock_it_is_given() {
+        use crate::games::apeiria::effects::follow_movie;
+        let (n, end) = length();
+        let (mut p, stream) = playing();
+        // The stage's clock is far ahead but the sound is at the start.
+        assert_eq!(
+            follow_movie(&mut p, Some(0.0), 1_000_000, true, &stream),
+            Some(false)
+        );
+        assert!(!p.movie.ended);
+        let mut shown = 1;
+        let mut t = 0.0;
+        while t < end {
+            t += 1.0;
+            if follow_movie(&mut p, Some(t), 0, true, &stream) == Some(true) {
+                shown += 1;
+            }
+        }
+        assert_eq!(shown, n);
+        // The sound starts over: so does the picture, to its first frame.
+        assert_eq!(
+            follow_movie(&mut p, Some(0.0), 0, true, &stream),
+            Some(true)
+        );
+        assert!(!p.movie.ended);
+        assert_eq!(p.last, 0.0);
+        // Without a clock the stage's time counts from the start.
+        let (mut q, stream) = playing();
+        assert_eq!(follow_movie(&mut q, None, 0, true, &stream), Some(false));
+    }
+
+    fn silence(ms: u32) -> Arc<Pcm> {
+        Arc::new(Pcm {
+            rate: 1000,
+            frames: vec![[0.0, 0.0]; ms as usize],
+            loop_frames: None,
+        })
+    }
+
+    fn wait_for(mut done: impl FnMut() -> bool) {
+        for _ in 0..500 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("timed out");
+    }
+
+    fn layer_stage() -> Stage {
+        let mut st = Stage::default();
+        background_begin(&mut st, "BG.mov");
+        st
+    }
+
+    /// The movie's clock is the position of its sound, holds while the
+    /// sound is decoded, and goes back to 0 with the sound at each loop.
+    #[test]
+    fn the_sound_gives_the_clock_and_restarts_with_the_picture() {
+        let mixer = Mixer::new(1000);
+        let mut st = layer_stage();
+        let id = st.sprites[0].id;
+        let mut audio = LayerAudio::default();
+        let mut tick = |st: &mut Stage, audio: &mut LayerAudio| {
+            audio.follow(&mixer, st, |_| Box::new(|| Some(silence(100))));
+        };
+        tick(&mut st, &mut audio);
+        assert_eq!(st.movie_clock.get(&id), Some(&0.0));
+        // Decoded: the sound plays and the clock is its position.
+        wait_for(|| {
+            tick(&mut st, &mut audio);
+            mixer.is_playing(Bus::HEffect, sound_channel(id))
+        });
+        let mut out = vec![0f32; 2 * 40];
+        mixer.fill(&mut out, 2);
+        tick(&mut st, &mut audio);
+        let t = st.movie_clock[&id];
+        assert!((t - 40.0).abs() < 2.0, "{t}");
+        // The sound ends: it starts again, and the clock goes back.
+        let mut out = vec![0f32; 2 * 80];
+        mixer.fill(&mut out, 2);
+        tick(&mut st, &mut audio);
+        assert!(mixer.is_playing(Bus::HEffect, sound_channel(id)));
+        assert_eq!(st.movie_clock[&id], 0.0);
+        mixer.fill(&mut vec![0f32; 2 * 10], 2);
+        tick(&mut st, &mut audio);
+        assert!(st.movie_clock[&id] > 0.0 && st.movie_clock[&id] < 20.0);
+        // The movie goes: its sound and clock go with it.
+        st.clear(BACKGROUND);
+        tick(&mut st, &mut audio);
+        assert!(!mixer.is_playing(Bus::HEffect, sound_channel(id)));
+        assert!(st.movie_clock.is_empty());
+    }
+
+    /// A clip with no sound is timed by the stage's clock.
+    #[test]
+    fn a_movie_without_sound_keeps_the_stage_clock() {
+        let mixer = Mixer::new(1000);
+        let mut st = layer_stage();
+        let id = st.sprites[0].id;
+        let mut audio = LayerAudio::default();
+        for _ in 0..500 {
+            audio.follow(&mixer, &mut st, |_| Box::new(|| None));
+            if !st.movie_clock.contains_key(&id) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(!st.movie_clock.contains_key(&id));
+        assert!(!mixer.is_playing(Bus::HEffect, sound_channel(id)));
+    }
+
+    /// Other games, and headless runs, have no clocks.
+    #[test]
+    fn a_disabled_mixer_leaves_the_stage_clock() {
+        let mut st = layer_stage();
+        let mut audio = LayerAudio::default();
+        audio.follow(&Mixer::disabled(), &mut st, |_| Box::new(|| None));
+        assert!(st.movie_clock.is_empty());
     }
 }

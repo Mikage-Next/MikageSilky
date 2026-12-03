@@ -1942,12 +1942,45 @@ pub struct Drawn {
 }
 
 /// A movie a sprite shows.
-struct Playing {
-    name: String,
-    movie: crate::movie::Movie,
+pub(crate) struct Playing {
+    pub(crate) name: String,
+    pub(crate) movie: crate::movie::Movie,
     /// The stage's movie clock when it started.
-    origin: u64,
-    image: Arc<Image>,
+    pub(crate) origin: u64,
+    /// The last time a movie's own clock gave.
+    pub(crate) last: f64,
+    pub(crate) image: Arc<Image>,
+}
+
+/// Moves a playing movie to the picture its clock asks for. A movie with
+/// its own clock (`clock`, in ms: the position of its sound) shows the
+/// picture for that time, and starts again from its first picture when the
+/// clock goes back; otherwise the stage's movie clock `now` counts from
+/// the movie's start. Returns whether the picture changed.
+pub(crate) fn follow_movie(
+    p: &mut Playing,
+    clock: Option<f64>,
+    now: u64,
+    looped: bool,
+    stream: &Arc<Vec<u8>>,
+) -> Option<bool> {
+    if let Some(t) = clock {
+        let back = t + 1.0 < p.last;
+        p.last = t;
+        if back {
+            p.movie = crate::movie::Movie::open(stream.clone()).ok()?;
+            p.movie.seek_forward(t);
+            return Some(true);
+        }
+        return Some(p.movie.seek_forward(t));
+    }
+    let mut changed = p.movie.seek_forward(now.saturating_sub(p.origin) as f64);
+    if p.movie.ended && looped {
+        p.movie = crate::movie::Movie::open(stream.clone()).ok()?;
+        p.origin = now;
+        changed = true;
+    }
+    Some(changed)
 }
 
 /// The colour a movie of mode 2 takes where it is not opaque (stored as
@@ -2041,6 +2074,7 @@ impl Drawn {
                         (*mode, *colour),
                         *looped,
                         (s.started, stage.video_ms),
+                        stage.movie_clock.get(&s.id).copied(),
                         assets,
                     ) else {
                         continue;
@@ -2111,6 +2145,7 @@ impl Drawn {
         (mode, colour): (u8, [u8; 3]),
         looped: bool,
         (started, now): (u64, u64),
+        clock: Option<f64>,
         assets: &mut Assets,
     ) -> Option<Arc<Image>> {
         if !self.streams.contains_key(name) {
@@ -2128,17 +2163,13 @@ impl Drawn {
                     name,
                     movie,
                     origin: started,
+                    last: 0.0,
                     image,
                 },
             );
         }
         let p = self.movies.get_mut(&id)?;
-        let mut changed = p.movie.seek_forward(now.saturating_sub(p.origin) as f64);
-        if p.movie.ended && looped {
-            p.movie = crate::movie::Movie::open(stream).ok()?;
-            p.origin = now;
-            changed = true;
-        }
+        let changed = follow_movie(p, clock, now, looped, &stream)?;
         if changed {
             p.image = video_picture(&p.movie, mode, colour);
         }

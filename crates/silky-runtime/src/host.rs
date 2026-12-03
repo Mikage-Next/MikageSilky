@@ -260,6 +260,8 @@ pub struct Runtime {
     /// 同級生 Remake: the name a script gave its text table (`Game.24`, sub
     /// 2), without language and extension; kept until the next one.
     pub(crate) table_stem: Option<String>,
+    /// なないろリンカネーション: the sound that times the layer movies.
+    pub(crate) layer_audio: crate::games::nanairo::video::LayerAudio,
     /// The hero's name entered on the name screen (同級生 Remake).
     /// Set when a callback yields.
     pub pause: Option<Pause>,
@@ -434,6 +436,7 @@ impl Runtime {
             config,
             text_table: None,
             table_stem: None,
+            layer_audio: Default::default(),
             pause: None,
             ax: None,
             unhandled: BTreeMap::new(),
