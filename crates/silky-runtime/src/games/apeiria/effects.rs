@@ -144,6 +144,13 @@ pub enum User {
     /// 先輩が私の妄想にドージンする's puff of breath: the picture fades in
     /// to 196 over the first half of the keyframe and out over the rest.
     Breath { owner: u32, sprite: u32 },
+    /// An endless scroll: the [`Look::Roll`] of sprite `target` moves up
+    /// one row a frame of the keyframe `sprite` runs it in.
+    Roll {
+        owner: u32,
+        sprite: u32,
+        target: u32,
+    },
     /// One of きまぐれテンプテーション's own effects (see
     /// `kimaten1::fx`).
     K1(Box<crate::games::kimaten1::fx::Fx>),
@@ -238,6 +245,7 @@ impl User {
             | User::Swords { owner, .. }
             | User::Ramp { owner, .. }
             | User::Tint { owner, .. }
+            | User::Roll { owner, .. }
             | User::Breath { owner, .. } => *owner,
             User::K1(k) => k.owner,
         }
@@ -258,6 +266,7 @@ impl User {
             | User::Swords { sprite, .. }
             | User::Ramp { sprite, .. }
             | User::Tint { sprite, .. }
+            | User::Roll { sprite, .. }
             | User::Breath { sprite, .. } => *sprite,
             User::K1(k) => k.sprite,
         }
@@ -547,6 +556,14 @@ impl User {
                 if let Some(i) = find(sprites, *sprite) {
                     if let Look::Reveal { threshold, .. } = &mut sprites[i].look {
                         *threshold = f as f32 * *step;
+                    }
+                }
+                return;
+            }
+            User::Roll { target, .. } => {
+                if let Some(i) = find(sprites, *target) {
+                    if let Look::Roll { rows, .. } = &mut sprites[i].look {
+                        *rows = f;
                     }
                 }
                 return;
@@ -2316,6 +2333,15 @@ fn picture(
         } => {
             let src = picture(source, canvas, screen, assets)?;
             rastered(&src, *amp, *step, *phase)
+        }
+        Look::Roll { source, rows } => {
+            let mut img = picture(source, canvas, screen, assets)?;
+            let (w, h) = (img.width as usize * 4, img.height as usize);
+            if h > 0 {
+                let by = rows.rem_euclid(h as i32) as usize * w;
+                img.rgba.rotate_left(by);
+            }
+            img
         }
         // Drawn by its own path.
         Look::Video { .. } => return None,

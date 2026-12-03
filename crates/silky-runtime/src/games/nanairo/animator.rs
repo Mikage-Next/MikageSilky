@@ -2,10 +2,11 @@
 //! pictures of the scenes that have a figure over their background.
 //!
 //! The animator has two picture layers: A, a figure picture, and B, a
-//! second figure picture over it (a third, C, comes with subs 8, 20 and
-//! 30). Each sub changes what they show and starts a timeline of motion;
-//! only subs 4, 5 and 6 make the script wait. Frame counts are those of
-//! the original (1 frame is 16 ms), scaled by the effect speed setting.
+//! second figure picture over it (a third, C, comes with sub 8). Each sub
+//! changes what they show and starts a timeline of motion; only subs 4, 5,
+//! 6 and 20 make the script wait. Frame counts are those of the original
+//! (1 frame is 16 ms); the subs that make the script wait are scaled by
+//! the effect speed setting, the others run in plain frames.
 //!
 //! What is approximate is said where it is: the original's numbers that
 //! are not known are replaced by the plainest reading of what is known.
@@ -73,13 +74,14 @@ fn edit(fx: &mut Fx, id: u32, f: impl FnOnce(&mut Sprite)) {
     }
 }
 
-/// Puts a layer where the common set up has it: at the top left, full
-/// size.
-fn at_rest(fx: &mut Fx, id: u32) {
+/// Puts a layer back at the top left, and with `size` at full size.
+fn at_rest(fx: &mut Fx, id: u32, size: bool) {
     edit(fx, id, |s| {
         s.x = 0.0;
         s.y = 0.0;
-        s.scale = (1.0, 1.0);
+        if size {
+            s.scale = (1.0, 1.0);
+        }
     });
 }
 
@@ -89,11 +91,12 @@ fn set_shown(fx: &mut Fx, id: u32, shown: bool) {
 
 /// What nearly every sub does first: the animator is made if it is not
 /// there (the two figures, A over the background and B over A, B not
-/// shown yet), or put back to the top left at full size if it is.
+/// shown yet), or if it is, A put back to the top left and B to the top
+/// left at full size (A keeps its size).
 fn set_up(fx: &mut Fx) -> (u32, u32) {
     if let (Some(a), Some(b)) = (fx.alive(A), fx.alive(B)) {
-        at_rest(fx, a);
-        at_rest(fx, b);
+        at_rest(fx, a, false);
+        at_rest(fx, b, true);
         return (a, b);
     }
     let a = layer(fx, A, Look::picture(FIGURE_A), Z_EFFECT);
@@ -264,13 +267,14 @@ fn figure_in(fx: &mut Fx, factor: f32) {
     fx.play(vec![(b, keys)], false);
 }
 
-/// Subs 3 and 13: the figure picture and a picture of lines over it; the
-/// lines grow to twice their size in 8 frames (fading in too in sub 3),
-/// then turn 30 degrees one way and back and the other way and back, 12
-/// frames each, for ever.
+/// Subs 3 and 13: the figure picture (A) and a picture of lines over it
+/// (B); the lines grow to twice their size in 8 frames (fading in too in
+/// sub 3), while the figure turns 30 degrees one way and back and the
+/// other way and back, 12 frames each, for ever, about the point
+/// (590, 502).
 ///
-/// Unconfirmed: the lines are scaled and turned about the one point the
-/// original gives for the growing, and the figure stays still.
+/// Unconfirmed: which of the two layers the growing is on (here the
+/// lines, as the figure does not change size).
 fn sway(fx: &mut Fx, fade: bool, factor: f32) {
     let (a, b) = set_up(fx);
     fx.steps.push(Step::Look(a, Look::picture(FIGURE_B)));
@@ -284,17 +288,17 @@ fn sway(fx: &mut Fx, fade: bool, factor: f32) {
     if fade {
         grow = grow.fade(0, 255);
     }
-    let mut keys = vec![grow];
+    let mut keys = Vec::new();
     for (from, to) in [(0, 30), (30, 0), (0, -30), (-30, 0)] {
         keys.push(Key::new(step).turning(from, to, LINES_AT));
     }
-    keys.push(Key::jump(1));
+    keys.push(Key::jump(0));
+    edit(fx, a, |s| s.turn = 0.0);
     edit(fx, b, |s| {
         s.alpha = 255;
         s.shown = true;
-        s.turn = 0.0;
     });
-    fx.play(vec![(b, keys)], false);
+    fx.play(vec![(b, vec![grow]), (a, keys)], false);
 }
 
 /// Sub 4 (it makes the script wait): A dissolves into the picture the
@@ -394,8 +398,8 @@ fn spin(fx: &mut Fx, factor: f32) {
     fx.play(vec![(c, figure)], false);
 }
 
-/// Sub 9: the motion stops, the big picture is shown and the figure is
-/// not.
+/// Sub 9: the motion stops, the figure (A) is shown and the big picture
+/// (B) is not.
 fn freeze(fx: &mut Fx) {
     for slot in [A, B, C] {
         if let Some(id) = fx.alive(slot) {
@@ -403,10 +407,10 @@ fn freeze(fx: &mut Fx) {
         }
     }
     if let Some(a) = fx.alive(A) {
-        set_shown(fx, a, false);
+        set_shown(fx, a, true);
     }
     if let Some(b) = fx.alive(B) {
-        set_shown(fx, b, true);
+        set_shown(fx, b, false);
     }
 }
 
@@ -421,48 +425,43 @@ fn still(fx: &mut Fx, from: &str) {
     set_shown(fx, b, false);
 }
 
-/// Subs 20 and 30: a beam of light wipes in through rule 18 over 128
-/// frames, and the figure over it fades up from 52 to 169 and back over
-/// 128 frames each way, for ever. Sub 20 hides A and B first; sub 30
-/// leaves them.
-///
-/// Unconfirmed: what sub 30 does beside leaving A and B (the original
-/// gives it one more key of an unknown kind), and whether the beam's wipe
-/// repeats; it is played once here. The units of the 128 frames of the
-/// fade come from an earlier reading of the executable.
+/// Subs 20 and 30: the figure of the beam goes onto A at once, and B
+/// takes the beam picture, which scrolls up a row a frame for ever, the
+/// rows leaving at the top coming back at the bottom. Sub 20 hides A and B
+/// first, and B wipes in through rule 18 over 128 frames, which the script
+/// waits for (once); sub 30 shows B at once.
 fn beam(fx: &mut Fx, hide: bool, factor: f32) {
     let (a, b) = set_up(fx);
-    if hide {
-        set_shown(fx, a, false);
-        set_shown(fx, b, false);
-    }
-    let figure = layer(fx, C, Look::picture(BEAM_FIGURE), Z_THIRD);
-    fx.steps.push(Step::Look(b, Look::picture(BEAM)));
+    fx.steps.push(Step::Look(a, Look::picture(BEAM_FIGURE)));
+    stop(fx, a);
+    set_shown(fx, a, !hide);
+    let roll = Look::Roll {
+        source: Box::new(Look::picture(BEAM)),
+        rows: 0,
+    };
+    fx.steps.push(Step::Look(b, roll));
     edit(fx, b, |s| {
         s.scale = (1.0, 1.0);
         s.alpha = 255;
         s.turn = 0.0;
+        s.shown = true;
     });
-    stop(fx, a);
-    let f = looped(128, factor);
-    fx.play(
-        vec![(
-            b,
-            vec![Key::new(scaled(128, factor)).show(true).wiping(RULE, true)],
-        )],
-        false,
-    );
-    fx.play(
-        vec![(
-            figure,
-            vec![
-                Key::new(f).show(true).fade(52, 169),
-                Key::new(f).fade(169, 52),
-                Key::jump(0),
-            ],
-        )],
-        false,
-    );
+    let u = fx.user(User::Roll {
+        owner: ANIMATOR,
+        sprite: b,
+        target: b,
+    });
+    let scroll = vec![Key::new(1 << 20).user(u)];
+    if hide {
+        set_shown(fx, a, false);
+        set_shown(fx, b, false);
+        let n = scaled(128, factor);
+        let wipe = vec![Key::new(n).show(true).wiping(RULE, true)];
+        // The figure comes up as the wipe ends.
+        let figure = vec![Key::new(1).wait(n), Key::new(1).show(true)];
+        fx.play(vec![(b, wipe), (a, figure)], true);
+    }
+    fx.play(vec![(b, scroll)], false);
 }
 
 /// Carries a sub out on the stage. False for a sub that does nothing.
@@ -474,6 +473,12 @@ pub fn animate(
     plane: Option<&str>,
 ) -> bool {
     let mut fx = Fx::new(st, ANIMATOR);
+    // Only the subs the script waits for run at the effect speed.
+    let factor = if matches!(sub, 4 | 5 | 6 | 20) {
+        factor
+    } else {
+        1.0
+    };
     let plane = plane.unwrap_or(FIGURE_C).to_string();
     match sub {
         0 => bobbing(&mut fx, true, factor),
@@ -613,14 +618,16 @@ mod tests {
     }
 
     #[test]
-    fn the_sway_turns_both_ways_and_does_not_block() {
+    fn the_sway_turns_the_figure_both_ways_and_does_not_block() {
         let mut st = Stage::default();
         assert!(animate(&mut st, 3, 1.0, None));
         assert_eq!(st.blocking_ms(), Some(0));
         play(&mut st, 9 + 6);
         let lines = slot(&mut st, B);
         assert!((lines.scale.0 - 2.0).abs() < 1e-4);
-        assert!(lines.turn > 5.0 && lines.turn < 25.0, "{}", lines.turn);
+        let figure = slot(&mut st, A);
+        assert!(figure.turn > 5.0 && figure.turn < 25.0, "{}", figure.turn);
+        assert_eq!(figure.turn_at, (590.0, 502.0));
         play(&mut st, 48);
         assert!(slot(&mut st, B).shown);
         // Sub 13 has no fade in.
@@ -640,30 +647,38 @@ mod tests {
         assert_eq!((b.x, b.y), (-40.0, 140.0));
         assert!(b.turn > 0.0);
         assert_eq!(slot(&mut st, C).alpha, 255);
-        // Sub 9 stops it and shows only the big picture.
+        // Sub 9 stops it and shows only the figure.
         assert!(animate(&mut st, 9, 1.0, None));
         let turn = slot(&mut st, B).turn;
         play(&mut st, 30);
         assert_eq!(slot(&mut st, B).turn, turn);
-        assert!(slot(&mut st, B).shown && !slot(&mut st, A).shown);
+        assert!(slot(&mut st, A).shown && !slot(&mut st, B).shown);
     }
 
     #[test]
-    fn the_beam_pulses_between_52_and_169_and_sub_30_keeps_the_figures() {
+    fn the_beam_waits_once_then_scrolls_and_sub_30_does_not_wait() {
         let mut st = Stage::default();
         animate(&mut st, 7, 1.0, None);
         assert!(animate(&mut st, 20, 1.0, None));
         assert!(!slot(&mut st, A).shown);
-        assert_eq!(st.blocking_ms(), Some(0));
-        assert_eq!(slot(&mut st, C).alpha, 52);
-        play(&mut st, 128 + 1);
-        assert!(slot(&mut st, C).alpha >= 165);
-        play(&mut st, 128);
-        assert!(slot(&mut st, C).alpha <= 56);
+        let wait = st.blocking_ms().unwrap() / TICK_MS;
+        assert!((128..=130).contains(&wait), "{wait}");
+        st.settle();
+        assert!(slot(&mut st, A).shown);
+        assert_eq!(slot(&mut st, A).look, Look::picture(BEAM_FIGURE));
+        play(&mut st, 10);
+        let rows = |st: &mut Stage| match slot(st, B).look {
+            Look::Roll { rows, .. } => rows,
+            _ => -1,
+        };
+        let r = rows(&mut st);
+        play(&mut st, 20);
+        assert_eq!(rows(&mut st), r + 20);
         let mut st = Stage::default();
         animate(&mut st, 7, 1.0, None);
         assert!(animate(&mut st, 30, 1.0, None));
-        assert!(slot(&mut st, A).shown);
+        assert_eq!(st.blocking_ms(), Some(0));
+        assert!(slot(&mut st, A).shown && slot(&mut st, B).shown);
     }
 
     #[test]

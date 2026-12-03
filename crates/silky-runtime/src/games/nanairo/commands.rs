@@ -413,7 +413,7 @@ impl Runtime {
                 let size = scene.characters.get(&slot).map(|ch| ch.scale);
                 match (release, size) {
                     (0, Some(size)) => {
-                        figures::attach(&mut scene.effects, &[(kind, slot, size)], factor);
+                        figures::attach(&mut scene.effects, &[(kind, slot, size)], false, factor);
                         if let Some(movie) = petals {
                             figures::petals_movie(&mut scene.effects, movie);
                         }
@@ -441,7 +441,7 @@ impl Runtime {
                     })
                     .collect();
                 if !parts.is_empty() {
-                    figures::attach(&mut scene.effects, &parts, factor);
+                    figures::attach(&mut scene.effects, &parts, true, factor);
                     if let Some(movie) = petals {
                         figures::petals_movie(&mut scene.effects, movie);
                     }

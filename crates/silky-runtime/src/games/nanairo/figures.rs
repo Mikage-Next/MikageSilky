@@ -213,7 +213,7 @@ pub fn detach(st: &mut Stage) {
 /// picture in through a rule picture and scrolls it round; neither is
 /// read far enough to draw. The original plays a movie for the petals when
 /// movies are on (see [`petals_movie`]).
-pub fn attach(st: &mut Stage, parts: &[(i32, i32, i32)], factor: f32) {
+pub fn attach(st: &mut Stage, parts: &[(i32, i32, i32)], pair: bool, factor: f32) {
     detach(st);
     let mut fx = Fx::new(st, FX);
     let frames = scaled(FADE_FRAMES, factor);
@@ -236,7 +236,7 @@ pub fn attach(st: &mut Stage, parts: &[(i32, i32, i32)], factor: f32) {
         let id = fx.sprite(1 + n as u32, Look::picture(picture.0), picture.1);
         sprites.push(id);
         if let (0, Some(Step::Add(sprite))) = (kind, fx.steps.last_mut()) {
-            glow_place(sprite, slot, size);
+            glow_place(sprite, slot, size, pair);
         }
     }
     let keys = sprites
@@ -259,11 +259,23 @@ pub fn petals_movie(st: &mut Stage, name: &str) {
 
 /// Where the glow picture lies: its width is the figure's size, kept
 /// about the middle of the picture, and it is nudged to the figure's slot.
-fn glow_place(sprite: &mut Sprite, slot: i32, size: i32) {
+/// The centre slot's nudge is 80 times the size for the glow of one figure
+/// and, for the glow of two (`pair`), 80 to the right at full size and
+/// 80 to the left at any other; the right slot's is 376; the left slot's
+/// glow is not moved (the picture fills the screen, so it stays in the
+/// middle).
+fn glow_place(sprite: &mut Sprite, slot: i32, size: i32, pair: bool) {
     let s = size as f32 / 100.0;
     sprite.scale = (s, 1.0);
     sprite.scale_at = (640.0, 360.0);
     sprite.x = match slot {
+        0 if pair => {
+            if size == 100 {
+                80.0
+            } else {
+                -80.0
+            }
+        }
         0 => 80.0 * s,
         2 => 376.0,
         _ => 0.0,
@@ -399,14 +411,14 @@ mod tests {
     #[test]
     fn glow_comes_in_under_the_figures_and_petals_over() {
         let mut st = Stage::default();
-        attach(&mut st, &[(0, 0, 50)], 1.0);
+        attach(&mut st, &[(0, 0, 50)], false, 1.0);
         st.settle();
         let under: Vec<_> = st.sprites.iter().filter(|s| is_under(s)).collect();
         assert_eq!(under.len(), 2);
         let glow = st.sprites.iter().find(|s| s.z == Z_GLOW).unwrap();
         assert_eq!(glow.scale, (0.5, 1.0));
         assert_eq!(glow.x, 40.0);
-        attach(&mut st, &[(1, 0, 50)], 1.0);
+        attach(&mut st, &[(1, 0, 50)], false, 1.0);
         st.settle();
         assert_eq!(st.sprites.iter().filter(|s| is_under(s)).count(), 1);
         assert!(st.sprites.iter().any(|s| s.z == Z_PETALS));
@@ -415,9 +427,26 @@ mod tests {
     }
 
     #[test]
+    fn the_glow_of_two_figures_is_nudged_by_slot() {
+        let mut st = Stage::default();
+        attach(&mut st, &[(0, 1, 50), (0, 2, 50)], true, 1.0);
+        let xs: Vec<f32> = st
+            .sprites
+            .iter()
+            .filter(|s| s.z == Z_GLOW)
+            .map(|s| s.x)
+            .collect();
+        // The left slot's glow is not moved.
+        assert_eq!(xs, vec![0.0, 376.0]);
+        let mut st = Stage::default();
+        attach(&mut st, &[(0, 0, 50)], true, 1.0);
+        assert_eq!(st.sprites.iter().find(|s| s.z == Z_GLOW).unwrap().x, -80.0);
+    }
+
+    #[test]
     fn released_glow_fades_to_nothing() {
         let mut st = Stage::default();
-        attach(&mut st, &[(0, 2, 50)], 1.0);
+        attach(&mut st, &[(0, 2, 50)], false, 1.0);
         st.settle();
         st.advance(1000);
         assert!(st.sprites.iter().all(|s| s.alpha == 255 && s.shown));

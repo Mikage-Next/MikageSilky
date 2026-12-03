@@ -45,6 +45,10 @@ pub(super) const Z_SECOND: i32 = 6;
 pub(super) const Z_THIRD: i32 = 7;
 pub(super) const Z_FLASH: i32 = 10;
 
+/// The size of the screen.
+const SCREEN_W: u32 = 1280;
+const SCREEN_H: u32 = 720;
+
 /// The middle of the screen.
 pub(super) const CENTRE: (f32, f32) = (640.0, 360.0);
 
@@ -214,6 +218,37 @@ pub fn kirara_down(st: &mut Stage) {
     clear(st, KIRARA);
 }
 
+/// `Game.22.0`: the engine's full-screen sprite (the one `22.1` puts the
+/// sparkle picture on) goes through a fade in and a fade out of 16
+/// frames, which the script waits for. If the sprite is hidden it is
+/// first filled white and goes from clear to opaque in one frame; if it
+/// is up (the sparkle picture) that part is left out and the picture
+/// fades out, 255 to 0. It is hidden at the end.
+pub fn veil_flash(st: &mut Stage, factor: f32) {
+    let up = kirara_up(st);
+    let mut fx = Fx::new(st, KIRARA);
+    let id = match fx.alive(0) {
+        Some(id) => id,
+        None => {
+            let look = Look::Fill {
+                color: [255, 255, 255, 255],
+                w: SCREEN_W,
+                h: SCREEN_H,
+            };
+            fx.sprite(0, look, Z_FLASH)
+        }
+    };
+    let mut keys = Vec::new();
+    if !up {
+        keys.push(Key::new(1).show(true).fade(0, 255));
+    }
+    keys.push(Key::new(scaled(16, factor)).fade(255, 0));
+    keys.push(Key::new(1).show(false));
+    fx.play(vec![(id, keys)], true);
+    fx.remove(&[id]);
+    fx.run();
+}
+
 /// `Game.22.1`: the sparkle picture (a full-screen picture, opaque all
 /// over) is put up at once at 1.2 times its size about the middle, fully
 /// opaque: the screen shows it until `22.2` has played out.
@@ -365,15 +400,32 @@ fn fade_away(st: &mut Stage, owner: u32, z: i32, look: Look, frames: i32, factor
 }
 
 /// `Game.1005.0`: the effect picture fades in over 64 frames, which the
-/// script waits for, and then stays up; it is not a pulse.
+/// script waits for, and then stays up; it is not a pulse. From the
+/// start it scrolls up a row a frame for ever, the rows leaving at the top
+/// coming back in at the bottom.
 ///
-/// Not drawn: the picture also scrolls up a pixel a frame for ever, and
-/// the new scene picture (layer 6) comes up over the old screen in the same
-/// 64 frames; here the picture changes when the script loads it.
+/// Not drawn: the new scene picture (layer 6) comes up over the old
+/// screen in the same 64 frames; here the picture changes when the script
+/// loads it.
 pub fn pulse_begin(st: &mut Stage, factor: f32) {
     clear(st, PULSE);
     let mut fx = Fx::new(st, PULSE);
-    let id = fx.sprite(0, Look::picture(PULSE_PICTURE), Z_EFFECT);
+    let roll = Look::Roll {
+        source: Box::new(Look::picture(PULSE_PICTURE)),
+        rows: 0,
+    };
+    let id = fx.sprite(0, roll, Z_EFFECT);
+    let driver = fx.sprite(1, Look::Nothing, Z_EFFECT);
+    let u = fx.user(crate::games::apeiria::effects::User::Roll {
+        owner: PULSE,
+        sprite: driver,
+        target: id,
+    });
+    // The scroll runs on a timeline of its own, from the start.
+    fx.play(
+        vec![(driver, vec![Key::new(1 << 20).show(true).user(u)])],
+        false,
+    );
     fx.play(
         vec![(
             id,
@@ -384,10 +436,15 @@ pub fn pulse_begin(st: &mut Stage, factor: f32) {
     fx.run();
 }
 
-/// `Game.1005.1`: the effect picture fades out over 96 frames, which the
-/// script waits for, and is taken away. (The new scene picture comes up
-/// over 80 of them; not drawn.)
+/// `Game.1005.1`: the scroll stops where it is and the effect picture
+/// fades out over 96 frames, which the script waits for, and is taken
+/// away. (The new scene picture comes up over 80 of them; not drawn.)
 pub fn pulse_end(st: &mut Stage, factor: f32) {
+    let mut fx = Fx::new(st, PULSE);
+    if let Some(driver) = fx.alive(1) {
+        fx.remove(&[driver]);
+    }
+    fx.run();
     fade_away(
         st,
         PULSE,
@@ -422,7 +479,7 @@ impl Runtime {
         }
         let known = matches!(
             (c.command, c.sub),
-            (22, 1 | 2)
+            (22, 0..=2)
                 | (23, 0)
                 | (1001, 0 | 1 | 2)
                 | (1002, 0 | 1 | 3 | 4)
@@ -438,6 +495,7 @@ impl Runtime {
         let f = self.system.settings.effect_scale();
         let st = &mut self.scene.effects;
         match (c.command, c.sub) {
+            (22, 0) => veil_flash(st, f),
             (22, 1) => kirara_ready(st),
             (22, _) => kirara_flash(st, f),
             (23, _) => return self.nanairo_scroll(c),
@@ -719,16 +777,55 @@ mod tests {
         pulse_begin(&mut st, 1.0);
         let wait = st.blocking_ms().unwrap() / TICK_MS;
         assert!((62..=68).contains(&wait), "{wait}");
-        st.settle();
+        play(&mut st, 70);
         assert_eq!(st.blocking_ms(), Some(0));
         play(&mut st, 1000);
-        assert_eq!(st.sprites.len(), 1);
-        assert_eq!(st.sprites[0].alpha, 255);
+        let picture = |st: &Stage| {
+            st.sprites
+                .iter()
+                .find_map(|s| match s.look {
+                    Look::Roll { rows, .. } => Some((rows, s.alpha)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // It scrolls a row a frame, for ever.
+        let (rows, alpha) = picture(&st);
+        assert_eq!(alpha, 255);
+        play(&mut st, 10);
+        assert_eq!(picture(&st).0, rows + 10);
         pulse_end(&mut st, 1.0);
         let wait = st.blocking_ms().unwrap() / TICK_MS;
         assert!((94..=100).contains(&wait), "{wait}");
+        let (stopped, _) = picture(&st);
+        play(&mut st, 10);
+        assert_eq!(picture(&st).0, stopped);
         st.settle();
         assert!(st.sprites.is_empty());
+    }
+
+    #[test]
+    fn the_white_flash_comes_up_in_a_frame_and_fades_in_sixteen() {
+        let mut st = Stage::default();
+        veil_flash(&mut st, 1.0);
+        let wait = st.blocking_ms().unwrap() / TICK_MS;
+        assert!((17..=19).contains(&wait), "{wait}");
+        play(&mut st, 2);
+        let alpha = st.sprites[0].alpha;
+        assert!(alpha >= 200, "{alpha}");
+        play(&mut st, 8);
+        let alpha = st.sprites[0].alpha;
+        assert!((80..=150).contains(&alpha), "{alpha}");
+        st.settle();
+        assert!(st.sprites.is_empty());
+        // With the sparkle picture up there is no white and no rise.
+        kirara_ready(&mut st);
+        veil_flash(&mut st, 1.0);
+        play(&mut st, 8);
+        assert!(matches!(&st.sprites[0].look, Look::Picture { .. }));
+        assert!((100..=160).contains(&st.sprites[0].alpha));
+        st.settle();
+        assert!(!kirara_up(&mut st));
     }
 
     #[test]
