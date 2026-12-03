@@ -375,6 +375,10 @@ pub struct Stage {
     pub rng: u32,
     /// Casablanca's effects: they wipe in where Apeiria's fade.
     pub casablanca: bool,
+    /// The end of a keyframe leaves the scale and the turn where its last
+    /// step put them (the original's end routine sets only the place, the
+    /// showing and the opacity), instead of at the keyframe's end values.
+    pub last_step_ends: bool,
     /// The effect speed setting (0 normal, 1 fast, 2 off) for the
     /// timelines the script waits on (きまぐれテンプテーション: see
     /// [`speed_frames`]). Other titles leave it at 0.
@@ -782,6 +786,7 @@ impl Stage {
 
     /// Sets the end values of the keyframe under way.
     fn end_key(&mut self, i: usize) {
+        let stay = self.last_step_ends;
         let s = &mut self.sprites[i];
         let k = s.key.clone();
         if s.active & flag::WAIT != 0 {
@@ -797,10 +802,10 @@ impl Stage {
         if s.active & flag::FADE != 0 {
             s.alpha = k.alpha.1;
         }
-        if s.active & flag::TURN != 0 {
+        if s.active & flag::TURN != 0 && !stay {
             s.turn = k.turn.1 as f32;
         }
-        if s.active & flag::SCALE != 0 {
+        if s.active & flag::SCALE != 0 && !stay {
             s.scale = k.scale.1;
         }
         if s.active & flag::WIPE != 0 {
@@ -1014,6 +1019,28 @@ mod tests {
         // Three frames of waiting; the wait's last frame is the first of
         // the keyframe's two.
         assert_eq!(shown[..5], [true, true, true, false, false]);
+    }
+
+    #[test]
+    fn a_key_end_can_leave_scale_and_turn_at_the_last_step() {
+        let keys = || {
+            vec![Key::new(8)
+                .show(true)
+                .scaling((0.0, 0.0), (1.0, 1.0), (0.0, 0.0))
+                .turning(0, 80, (0.0, 0.0))
+                .moving((0, 0), (0, 80))]
+        };
+        let mut st = stage(keys());
+        st.advance(20 * TICK_MS);
+        let s = &st.sprites[0];
+        assert_eq!((s.scale.0, s.turn, s.y), (1.0, 80.0, 80.0));
+        // Place, showing and opacity still take their end values; scale and
+        // turn stay at the seventh step of eight.
+        let mut st = stage(keys());
+        st.last_step_ends = true;
+        st.advance(20 * TICK_MS);
+        let s = &st.sprites[0];
+        assert_eq!((s.scale.0, s.turn, s.y), (0.875, 70.0, 80.0));
     }
 
     #[test]

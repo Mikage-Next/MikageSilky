@@ -290,40 +290,60 @@ pub fn kirara_flash(st: &mut Stage, factor: f32) {
     fx.run();
 }
 
-/// `Game.1001.0`: a half clear copy of the screen starts at 1.2 times its
-/// size about the middle and shrinks to its own size over 16 frames, after
-/// a wait of two frames (the script waits); then the copy is gone.
+/// `Game.1001.0`: a half clear copy of the screen is up at once at 1.2
+/// times its size about the middle, stays there for the wait of two
+/// frames and the keyframe's own two, and shrinks to its own size over 16
+/// frames (the script waits); then the copy is gone.
 pub fn event_zoom(st: &mut Stage, factor: f32) {
     clear(st, EVENT);
     let mut fx = Fx::new(st, EVENT);
     let zoom = fx.sprite(0, Look::Screen, Z_ZOOM);
-    let keys = vec![Key::new(scaled(16, factor))
-        .wait(scaled(2, factor))
-        .show(true)
-        .fade(128, 128)
-        .scaling((1.2, 1.2), (1.0, 1.0), CENTRE)];
+    let keys = vec![
+        Key::new(scaled(2, factor))
+            .wait(scaled(2, factor))
+            .show(true)
+            .fade(128, 128)
+            .scaling((1.2, 1.2), (1.2, 1.2), CENTRE),
+        Key::new(scaled(16, factor)).scaling((1.2, 1.2), (1.0, 1.0), CENTRE),
+    ];
     fx.play(vec![(zoom, keys)], true);
     fx.remove(&[zoom]);
     fx.run();
 }
 
-/// `Game.1001.1`: the effect picture fades in over 24 frames and stays
-/// (the script does not wait). With the movie `movie` playing, its picture
-/// comes up as well, its brightness as opacity.
-///
-/// The original's key list also rolls the picture up a row a frame, but
-/// the same roll on the glow does not show in the original's recording, so
-/// it is not drawn.
+/// `Game.1001.1`: the effect fades in over 24 frames and stays (the
+/// script does not wait). With the movies off it is the picture, which
+/// also rolls up a row a frame for ever, the rows leaving at the top
+/// coming back at the bottom. With the movie `movie` playing it is only
+/// the movie's picture (the red fill, its green as the opacity), with no
+/// roll.
 pub fn event_in(st: &mut Stage, movie: Option<&str>, factor: f32) {
     let mut fx = Fx::new(st, EVENT);
     let frames = scaled(24, factor);
-    let effect = fx.sprite(1, Look::picture(EVENT_PICTURE), Z_EFFECT);
-    let mut keys = vec![(effect, vec![Key::new(frames).show(true).fade(0, 255)])];
+    let key = || Key::new(frames).show(true).fade(0, 255);
     if let Some(name) = movie {
         let second = fx.sprite(2, video(name, GREEN_AS_OPACITY, RED), Z_SECOND);
-        keys.push((second, vec![Key::new(frames).show(true).fade(0, 255)]));
+        fx.play(vec![(second, vec![key()])], false);
+        fx.run();
+        return;
     }
-    fx.play(keys, false);
+    let roll = Look::Roll {
+        source: Box::new(Look::picture(EVENT_PICTURE)),
+        rows: 0,
+    };
+    let effect = fx.sprite(1, roll, Z_EFFECT);
+    let driver = fx.sprite(3, Look::Nothing, Z_EFFECT);
+    let u = fx.user(crate::games::apeiria::effects::User::Roll {
+        owner: EVENT,
+        sprite: driver,
+        target: effect,
+    });
+    // The roll runs on a timeline of its own, from the start.
+    fx.play(
+        vec![(driver, vec![Key::new(1 << 20).show(true).user(u)])],
+        false,
+    );
+    fx.play(vec![(effect, vec![key()])], false);
     fx.run();
 }
 
@@ -343,8 +363,11 @@ pub fn event_out(st: &mut Stage, factor: f32) {
             (id, vec![Key::new(frames).show(false).fade(from, 0)])
         })
         .collect();
+    // The roll of the picture goes on while it fades.
+    let mut gone = ids.clone();
+    gone.extend(fx.alive(3));
     fx.play(fades, true);
-    fx.remove(&ids);
+    fx.remove(&gone);
     fx.run();
 }
 
@@ -834,12 +857,27 @@ mod tests {
         play(&mut st, 12);
         assert!((120..=135).contains(&st.sprites[0].alpha));
         play(&mut st, 500);
-        assert_eq!(st.sprites.len(), 1);
+        // The picture and the sprite that rolls it.
+        assert_eq!(st.sprites.len(), 2);
         assert_eq!(st.sprites[0].alpha, 255);
+        assert!(matches!(st.sprites[0].look, Look::Roll { .. }));
         // The end takes 24 frames and leaves nothing.
         event_out(&mut st, 1.0);
         let wait = st.blocking_ms().unwrap();
         assert!(wait >= 24 * TICK_MS && wait <= 26 * TICK_MS, "{wait}");
+        st.settle();
+        assert!(st.sprites.is_empty());
+    }
+
+    #[test]
+    fn the_event_movie_is_alone_and_does_not_roll() {
+        let mut st = Stage::default();
+        event_in(&mut st, Some("HG091010_H05.mov"), 1.0);
+        play(&mut st, 500);
+        assert_eq!(st.sprites.len(), 1);
+        assert!(!matches!(st.sprites[0].look, Look::Roll { .. }));
+        assert_eq!(st.sprites[0].alpha, 255);
+        event_out(&mut st, 1.0);
         st.settle();
         assert!(st.sprites.is_empty());
     }

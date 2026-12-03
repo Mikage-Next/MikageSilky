@@ -166,6 +166,9 @@ impl Runtime {
 
     /// This game's own commands. `None` for the others.
     pub(crate) fn nanairo_game(&mut self, vm: &mut Vm, c: &Call) -> Option<silky_vm::Result<Flow>> {
+        // The game's sprites keep their scale and turn where the last step
+        // of a keyframe left them.
+        self.scene.effects.last_step_ends = true;
         // Event pictures, effect pictures and scene movies.
         if matches!(c.command, 22 | 23 | 1001..=1003 | 1005 | 1006)
             && !(c.command == 22 && c.sub == 0)

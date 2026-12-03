@@ -155,17 +155,18 @@ fn stop(fx: &mut Fx, id: u32) {
     fx.steps.push(Step::Keys(id, Vec::new()));
 }
 
-/// The bob of the first subs: up, marker, down, down, marker, up, round
-/// again, 20 pixels either side of `mid`, 32 frames a move.
+/// The bob of the first subs, after their first move: from 20 above the
+/// middle `mid` down to it, a marker, 20 below and back, a marker, up to 20
+/// above, and round again from the first of these; 32 frames a move.
 fn bob(keys: &mut Vec<Key>, mid: i32, factor: f32) {
     let n = looped(BOB_FRAMES, factor);
     let start = keys.len();
-    keys.push(Key::new(n).moving((0, mid), (0, mid - BOB)));
-    keys.push(Key::marker());
     keys.push(Key::new(n).moving((0, mid - BOB), (0, mid)));
-    keys.push(Key::new(n).moving((0, mid), (0, mid + BOB)));
     keys.push(Key::marker());
+    keys.push(Key::new(n).moving((0, mid), (0, mid + BOB)));
     keys.push(Key::new(n).moving((0, mid + BOB), (0, mid)));
+    keys.push(Key::marker());
+    keys.push(Key::new(n).moving((0, mid), (0, mid - BOB)));
     keys.push(Key::jump(start));
 }
 
@@ -226,17 +227,9 @@ fn bobbing(fx: &mut Fx, fade: bool, factor: f32) {
         first = first.fade(0, 255);
     }
     let mut keys = vec![first];
-    // The loop of the bob goes on from the second move.
-    let mut rest = Vec::new();
-    bob(&mut rest, 100 - BOB, factor);
-    let base = keys.len();
-    for k in rest {
-        keys.push(if k.flags & crate::games::apeiria::anim::flag::JUMP != 0 {
-            Key::jump(base)
-        } else {
-            k
-        });
-    }
+    // The first move ends 20 above the middle; the loop of the bob goes on
+    // from it.
+    bob(&mut keys, 100, factor);
     fx.play(vec![(a, keys)], false);
 }
 
@@ -640,15 +633,15 @@ mod tests {
         play(&mut st, 64 + 1);
         let a = slot(&mut st, A);
         assert_eq!(a.alpha, 255);
-        assert!((78.0..=80.0).contains(&a.y), "{}", a.y);
-        // 20 pixels either side of 80, for ever.
+        assert!((80.0..=84.0).contains(&a.y), "{}", a.y);
+        // Then between 80 and 120, round 100, for ever.
         let mut ys = Vec::new();
         for _ in 0..400 {
             play(&mut st, 1);
             ys.push(slot(&mut st, A).y as i32);
         }
-        assert!(ys.iter().all(|y| (60..=100).contains(y)));
-        assert!(ys.iter().any(|&y| y <= 62) && ys.iter().any(|&y| y >= 98));
+        assert!(ys.iter().all(|y| (78..=120).contains(y)));
+        assert!(ys.iter().any(|&y| y <= 82) && ys.iter().any(|&y| y >= 118));
         // Sub 10 has no fade in.
         let mut st = Stage::default();
         assert!(animate(&mut st, 10, 1.0, None));
