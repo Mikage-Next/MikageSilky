@@ -801,7 +801,7 @@ impl Renderer {
             canvas.draw(&img, 0, 0, false);
         }
         if let Some(holo) = scene.holo.as_ref().filter(|h| h.shown) {
-            self.draw_holo(&mut canvas, holo, scene.vo_fade.as_ref(), assets)?;
+            self.draw_holo(&mut canvas, holo, assets)?;
         }
         // 景の海のアペイリア: the slides (priorities 0 to 2) lie under the
         // standing characters (5 to 8).
@@ -837,12 +837,6 @@ impl Renderer {
         for (slot, c) in chars {
             let img =
                 self.character_with(assets, &c.body, c.face.as_deref(), c.cheeks.as_deref())?;
-            // 景の海のアペイリア: a voice line's new picture comes in.
-            let img = if self.title.is_apeiria() {
-                self.apeiria_vo_character(assets, scene, *slot, img)?
-            } else {
-                img
-            };
             // A character put up at a lower opacity.
             let img = if c.alpha < 255 {
                 let mut rgba = img.rgba.clone();
