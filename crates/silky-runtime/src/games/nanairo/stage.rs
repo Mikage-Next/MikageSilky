@@ -27,6 +27,9 @@ pub(super) const OVERLAY_SPRITE: i32 = 6;
 /// A whole background copied onto the screen also takes the pictures laid
 /// over the background (`Game.14`) away.
 pub fn copied(scene: &mut Scene, a: &[i32]) {
+    if let [_, _, _, _, 0, _, _, _, _] = *a {
+        super::effects::screen_copied(&mut scene.effects);
+    }
     if let [_, source, 0, 0, target, 720, 1280, 0, 0] = *a {
         if source == super::BACKGROUND_SPRITE {
             if target == 0 {
@@ -43,6 +46,27 @@ pub fn copied(scene: &mut Scene, a: &[i32]) {
 fn id(body: &str) -> Option<String> {
     let b = body.to_ascii_lowercase();
     (b.starts_with('t') && b.len() > 3).then(|| b[1..3].to_string())
+}
+
+/// The kind of a character, from the two letters after the first letter of
+/// the body picture's name (the program stores it when it makes the figure):
+/// `iy` 0, `ai` 1, `ki` 2, `fu` 3, `ko` 4, `ao` 5, `az` 6, `yu` 7. Another
+/// name leaves the kind unset in the original; here it has none.
+pub fn kind(body: &str) -> Option<i32> {
+    let b = body.to_ascii_lowercase();
+    let b = b.as_bytes();
+    let letters = (*b.get(1)?, *b.get(2)?);
+    Some(match &[letters.0, letters.1] {
+        b"iy" => 0,
+        b"ai" => 1,
+        b"ki" => 2,
+        b"fu" => 3,
+        b"ko" => 4,
+        b"ao" => 5,
+        b"az" => 6,
+        b"yu" => 7,
+        _ => return None,
+    })
 }
 
 /// Lift of a character at full size.

@@ -29,6 +29,9 @@ const EVENT: u32 = 1001;
 const MOVIE: u32 = 1002;
 const OVERLAY: u32 = 1003;
 const PULSE: u32 = 1005;
+/// The old screen kept under the figures while the script has already put
+/// the next scene picture into sprite 2 (see [`screen_replaced`]).
+const CROSS: u32 = 10_005;
 /// The message window fading away (`MesWnd.2(0)`).
 const WINDOW: u32 = 2;
 pub(super) const ANIMATOR: u32 = 1006;
@@ -42,7 +45,10 @@ const Z_ZOOM: i32 = 0;
 const Z_MOVIE: i32 = 4;
 pub(super) const Z_EFFECT: i32 = 5;
 pub(super) const Z_SECOND: i32 = 6;
-pub(super) const Z_THIRD: i32 = 7;
+/// The new scene picture of `Game.1005` comes in below the effect picture;
+/// the old screen it covers lies under the figures.
+const Z_CROSS: i32 = 4;
+const Z_OLD: i32 = 1;
 pub(super) const Z_FLASH: i32 = 10;
 
 /// The size of the screen.
@@ -162,6 +168,7 @@ pub fn clear_all(st: &mut Stage) {
         MOVIE,
         OVERLAY,
         PULSE,
+        CROSS,
         ANIMATOR,
         ENDING,
         STAFF,
@@ -399,17 +406,61 @@ fn fade_away(st: &mut Stage, owner: u32, z: i32, look: Look, frames: i32, factor
     fx.run();
 }
 
+/// The script put `new` into sprite 2 while the screen still shows `old`
+/// (the screen changes only when sprite 2 is copied onto it): the old
+/// picture is kept, hidden, until the screen is copied over or `Game.1005`
+/// crosses to the new one. The first old picture stays when the script
+/// loads twice before the copy; a picture loaded again changes nothing.
+pub fn screen_replaced(st: &mut Stage, old: Option<&str>, new: &str) {
+    let Some(old) = old.filter(|old| !old.is_empty() && *old != new) else {
+        return;
+    };
+    let mut fx = Fx::new(st, CROSS);
+    if fx.alive(0).is_some() {
+        return;
+    }
+    fx.sprite(0, Look::picture(old), Z_OLD);
+    fx.run();
+}
+
+/// Sprite 2 was copied onto the screen (or the layer-6 copy of it was):
+/// the screen shows the new picture, so the old one is let go.
+pub fn screen_copied(st: &mut Stage) {
+    clear(st, CROSS);
+}
+
+/// Whether a sprite is the old screen, which lies under the figures.
+pub(super) fn is_old_screen(s: &Sprite) -> bool {
+    s.owner == CROSS
+}
+
+/// The two layers of the cross of `Game.1005`: the old screen, which
+/// stands as it was under the figures, and the new scene picture (layer 6)
+/// that fades in over everything below the effect picture. `None` without
+/// an old screen kept, or without a new picture, when there is nothing to
+/// cross.
+fn cross_layers(fx: &mut Fx, new: Option<&str>) -> Option<(u32, u32)> {
+    let old = fx.st.slots.get(&(CROSS, 0)).copied()?;
+    let new = new?;
+    fx.st.sprite(old)?.shown = true;
+    let layer = fx.sprite(2, Look::picture(new), Z_CROSS);
+    Some((old, layer))
+}
+
 /// `Game.1005.0`: the effect picture fades in over 64 frames, which the
 /// script waits for, and then stays up; it is not a pulse. From the
 /// start it scrolls up a row a frame for ever, the rows leaving at the top
 /// coming back in at the bottom.
 ///
-/// Not drawn: the new scene picture (layer 6) comes up over the old
-/// screen in the same 64 frames; here the picture changes when the script
-/// loads it.
-pub fn pulse_begin(st: &mut Stage, factor: f32) {
+/// In the same 64 frames the new scene picture (`new`, the copy the
+/// script made of sprite 2 in layer 6) fades in over the old screen, and
+/// over the standing figures; then it is copied into the screen and goes.
+/// Not drawn: the pictures composed over the old screen (they are not in
+/// the copy kept here).
+pub fn pulse_begin(st: &mut Stage, new: Option<&str>, factor: f32) {
     clear(st, PULSE);
     let mut fx = Fx::new(st, PULSE);
+    let frames = scaled(64, factor);
     let roll = Look::Roll {
         source: Box::new(Look::picture(PULSE_PICTURE)),
         rows: 0,
@@ -426,33 +477,53 @@ pub fn pulse_begin(st: &mut Stage, factor: f32) {
         vec![(driver, vec![Key::new(1 << 20).show(true).user(u)])],
         false,
     );
-    fx.play(
-        vec![(
-            id,
-            vec![Key::new(scaled(64, factor)).show(true).fade(0, 255)],
-        )],
-        true,
-    );
+    let mut keys = vec![(id, vec![Key::new(frames).show(true).fade(0, 255)])];
+    let crossed = cross_layers(&mut fx, new);
+    if let Some((_, layer)) = crossed {
+        keys.push((layer, vec![Key::new(frames).show(true).fade(0, 255)]));
+    }
+    fx.play(keys, true);
+    if let Some((old, layer)) = crossed {
+        fx.remove(&[old, layer]);
+    }
     fx.run();
 }
 
-/// `Game.1005.1`: the scroll stops where it is and the effect picture
-/// fades out over 96 frames, which the script waits for, and is taken
-/// away. (The new scene picture comes up over 80 of them; not drawn.)
-pub fn pulse_end(st: &mut Stage, factor: f32) {
+/// `Game.1005.1`: the effect picture fades out over 96 frames, which the
+/// script waits for, and is taken away; it keeps scrolling while it
+/// fades. The new scene picture (`new`) fades in over the old screen in
+/// the first 80 of them and is then copied into the screen.
+pub fn pulse_end(st: &mut Stage, new: Option<&str>, factor: f32) {
     let mut fx = Fx::new(st, PULSE);
-    if let Some(driver) = fx.alive(1) {
-        fx.remove(&[driver]);
+    let picture = match fx.alive(0) {
+        Some(id) => id,
+        None => {
+            let id = fx.sprite(0, Look::picture(PULSE_PICTURE), Z_EFFECT);
+            if let Some(Step::Add(s)) = fx.steps.last_mut() {
+                s.shown = true;
+            }
+            id
+        }
+    };
+    let from = fx.alpha(picture);
+    let mut keys = vec![(
+        picture,
+        vec![Key::new(scaled(96, factor)).show(false).fade(from, 0)],
+    )];
+    let crossed = cross_layers(&mut fx, new);
+    if let Some((_, layer)) = crossed {
+        keys.push((
+            layer,
+            vec![Key::new(scaled(80, factor)).show(true).fade(0, 255)],
+        ));
     }
+    let driver = fx.alive(1);
+    fx.play(keys, true);
+    let mut gone = vec![picture];
+    gone.extend(driver);
+    gone.extend(crossed.into_iter().flat_map(|(old, layer)| [old, layer]));
+    fx.remove(&gone);
     fx.run();
-    fade_away(
-        st,
-        PULSE,
-        Z_EFFECT,
-        Look::picture(PULSE_PICTURE),
-        96,
-        factor,
-    );
 }
 
 impl Runtime {
@@ -493,6 +564,7 @@ impl Runtime {
             return self.done();
         }
         let f = self.system.settings.effect_scale();
+        let new = self.scene.layers.get(&super::BACKGROUND_SPRITE).cloned();
         let st = &mut self.scene.effects;
         match (c.command, c.sub) {
             (22, 0) => veil_flash(st, f),
@@ -537,8 +609,8 @@ impl Runtime {
             }
             (1003, 0) => overlay_begin(st, &c.str(0)?, c.int(1), f),
             (1003, _) => overlay_end(st, c.int(0), f),
-            (1005, 0) => pulse_begin(st, f),
-            (1005, 1) => pulse_end(st, f),
+            (1005, 0) => pulse_begin(st, new.as_deref(), f),
+            (1005, 1) => pulse_end(st, new.as_deref(), f),
             (1005, _) => clear(st, PULSE),
             _ => return None,
         }
@@ -774,7 +846,7 @@ mod tests {
     #[test]
     fn the_effect_picture_comes_up_and_goes_away() {
         let mut st = Stage::default();
-        pulse_begin(&mut st, 1.0);
+        pulse_begin(&mut st, None, 1.0);
         let wait = st.blocking_ms().unwrap() / TICK_MS;
         assert!((62..=68).contains(&wait), "{wait}");
         play(&mut st, 70);
@@ -794,12 +866,63 @@ mod tests {
         assert_eq!(alpha, 255);
         play(&mut st, 10);
         assert_eq!(picture(&st).0, rows + 10);
-        pulse_end(&mut st, 1.0);
+        pulse_end(&mut st, None, 1.0);
         let wait = st.blocking_ms().unwrap() / TICK_MS;
         assert!((94..=100).contains(&wait), "{wait}");
-        let (stopped, _) = picture(&st);
+        // It goes on scrolling while it fades.
+        let (rows, _) = picture(&st);
         play(&mut st, 10);
-        assert_eq!(picture(&st).0, stopped);
+        assert_eq!(picture(&st).0, rows + 10);
+        st.settle();
+        assert!(st.sprites.is_empty());
+    }
+
+    #[test]
+    fn the_new_scene_crosses_over_the_old_screen() {
+        let alpha_of = |st: &Stage, owner: u32, z: i32| {
+            st.sprites
+                .iter()
+                .find(|s| s.owner == owner && s.z == z)
+                .map(|s| (s.alpha, s.shown))
+        };
+        let mut st = Stage::default();
+        // Nothing is kept for the first picture, or for the same one.
+        screen_replaced(&mut st, None, "new.akb");
+        screen_replaced(&mut st, Some("new.akb"), "new.akb");
+        assert!(st.sprites.is_empty());
+        // The old screen is kept, hidden, from the load; the first one
+        // stays when the script loads again.
+        screen_replaced(&mut st, Some("old.akb"), "mid.akb");
+        screen_replaced(&mut st, Some("mid.akb"), "new.akb");
+        assert_eq!(st.sprites.len(), 1);
+        assert!(!st.sprites[0].shown);
+        assert!(super::super::figures::is_under(&st.sprites[0]));
+        assert!(matches!(&st.sprites[0].look, Look::Picture { name, .. } if name == "old.akb"));
+        // Copying the screen over lets it go.
+        screen_copied(&mut st);
+        assert!(st.sprites.is_empty());
+        // `1005.0`: the new picture fades in over the old screen in 64
+        // frames, and is then in the screen.
+        screen_replaced(&mut st, Some("old.akb"), "new.akb");
+        pulse_begin(&mut st, Some("new.akb"), 1.0);
+        assert_eq!(alpha_of(&st, CROSS, Z_OLD), Some((255, true)));
+        let (alpha, shown) = alpha_of(&st, PULSE, Z_CROSS).unwrap();
+        assert!(shown && alpha <= 8, "{alpha}");
+        play(&mut st, 32);
+        let (alpha, _) = alpha_of(&st, PULSE, Z_CROSS).unwrap();
+        assert!((118..=138).contains(&alpha), "{alpha}");
+        st.settle();
+        assert_eq!(alpha_of(&st, PULSE, Z_CROSS), None);
+        assert_eq!(alpha_of(&st, CROSS, Z_OLD), None);
+        // `1005.1` the same in 80 frames, while the picture goes in 96.
+        screen_replaced(&mut st, Some("new.akb"), "next.akb");
+        pulse_end(&mut st, Some("next.akb"), 1.0);
+        play(&mut st, 40);
+        let (alpha, _) = alpha_of(&st, PULSE, Z_CROSS).unwrap();
+        assert!((118..=138).contains(&alpha), "{alpha}");
+        play(&mut st, 40);
+        assert_eq!(alpha_of(&st, PULSE, Z_CROSS).unwrap().0, 255);
+        assert!(st.sprites.iter().any(|s| s.z == Z_EFFECT));
         st.settle();
         assert!(st.sprites.is_empty());
     }

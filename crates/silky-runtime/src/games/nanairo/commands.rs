@@ -426,21 +426,23 @@ impl Runtime {
             // The glow is taken away at once.
             14 if c.args.is_empty() => figures::detach(&mut scene.effects),
             // (_, fade, slot, slot): the glow of two figures: a green glow
-            // behind 葵, petals for the others.
+            // behind a figure of kind 5, petals for kind 1, nothing for
+            // the other kinds.
             15 if c.args.len() == 4 && c.int(1) == 0 => {
+                // The screen darkens whenever both figures stand, even if
+                // neither of their kinds has a glow.
+                let both = [c.int(3), c.int(2)]
+                    .into_iter()
+                    .all(|slot| scene.characters.contains_key(&slot));
                 let parts: Vec<(i32, i32, i32)> = [c.int(3), c.int(2)]
                     .into_iter()
                     .filter_map(|slot| {
                         let ch = scene.characters.get(&slot)?;
-                        let kind = if ch.body.to_ascii_lowercase().starts_with("tao") {
-                            0
-                        } else {
-                            1
-                        };
+                        let kind = figures::glow_kind(&ch.body)?;
                         Some((kind, slot, ch.scale))
                     })
                     .collect();
-                if !parts.is_empty() {
+                if both {
                     figures::attach(&mut scene.effects, &parts, true, factor);
                     if let Some(movie) = petals {
                         figures::petals_movie(&mut scene.effects, movie);

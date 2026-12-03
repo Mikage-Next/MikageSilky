@@ -1430,6 +1430,14 @@ impl Host for Runtime {
                     {
                         // A new background takes the moving one away.
                         self.scene.effects.background_changed();
+                        if let Some(new) = args[1].as_str() {
+                            let old = self.scene.layers.get(&layer);
+                            crate::games::nanairo::effects::screen_replaced(
+                                &mut self.scene.effects,
+                                old.map(String::as_str),
+                                new,
+                            );
+                        }
                     }
                     match args[1].as_str() {
                         Some(name) if !name.is_empty() => {

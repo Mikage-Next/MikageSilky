@@ -1,27 +1,34 @@
 //! The event animator of なないろリンカネーション (`Game.1006`): the moving
 //! pictures of the scenes that have a figure over their background.
 //!
-//! The animator has two picture layers: A, a figure picture, and B, a
-//! second figure picture over it (a third, C, comes with sub 8). Each sub
-//! changes what they show and starts a timeline of motion; only subs 4, 5,
-//! 6 and 20 make the script wait. Frame counts are those of the original
-//! (1 frame is 16 ms); the subs that make the script wait are scaled by
-//! the effect speed setting, the others run in plain frames.
+//! The animator has two picture layers: A, the figure, and B, a second
+//! picture over it (the lines, the big turning picture or the beam). Both
+//! are made hidden. Each sub changes what they show and starts a timeline
+//! of motion; only subs 4, 5, 6 and 20 make the script wait. Frame counts
+//! are those of the original (1 frame is 16 ms); the subs that make the
+//! script wait are scaled by the effect speed setting, the others run in
+//! plain frames.
 //!
-//! What is approximate is said where it is: the original's numbers that
-//! are not known are replaced by the plainest reading of what is known.
+//! What is approximate is said where it is: the markers of the original's
+//! key lists take no time there and a frame here, and the subs that
+//! first finish the motion of the one before (1, 2, 3, 8, 20, 30) replace
+//! it here, which shows nothing when they follow it at once, as the
+//! scripts call them.
 
 use silky_vm::Flow;
 
-use super::effects::{clear, looped, scaled, Fx, ANIMATOR, CENTRE, Z_EFFECT, Z_SECOND, Z_THIRD};
+use super::effects::{clear, looped, scaled, Fx, ANIMATOR, CENTRE, Z_EFFECT, Z_SECOND};
 use crate::games::apeiria::anim::{Key, Look, Sprite, Step};
 use crate::games::apeiria::effects::User;
 use crate::games::Call;
 use crate::host::Runtime;
 
-/// The pictures of the animator.
+/// The pictures of the animator. What a fresh animator's layer A shows
+/// first.
 const FIGURE_A: &str = "HG090201_h01.akb";
+/// The figure of subs 2, 3, 7, 12, 13 and 17 and what B shows first.
 const FIGURE_B: &str = "HG090202_h01.akb";
+/// The figure of subs 8, 18 and 19.
 const FIGURE_C: &str = "HG090202_h02.akb";
 const LINES: &str = "HG090203.akb";
 const BIG: &str = "HG090204.akb";
@@ -31,31 +38,26 @@ const BEAM_FIGURE: &str = "HG090205_h02.akb";
 /// Where each layer is remembered.
 const A: u32 = 0;
 const B: u32 = 1;
-const C: u32 = 2;
 
 /// The rule picture of the wipes (number 18).
 pub(super) const RULE: u32 = 18;
 /// What the figure's bob moves by, in pixels, and how long a move takes.
 const BOB: i32 = 20;
 const BOB_FRAMES: i32 = 32;
-/// The middle `Game.1006.3` scales and turns the lines about.
-const LINES_AT: (f32, f32) = (590.0, 502.0);
+/// The middle `Game.1006.3` and `.13` scale and turn the figure about.
+const SWAY_AT: (f32, f32) = (590.0, 502.0);
+/// The rule picture the lines of sub 3 wipe in through.
+const LINES_RULE: u32 = 8;
 
-/// The layer in `slot`, put up with `look` if it is not there yet (shown
-/// when it is made), or given `look` if it is.
+/// The layer in `slot`, put up hidden with `look` if it is not there yet,
+/// or given `look` if it is.
 fn layer(fx: &mut Fx, slot: u32, look: Look, z: i32) -> u32 {
     match fx.alive(slot) {
         Some(id) => {
             fx.steps.push(Step::Look(id, look));
             id
         }
-        None => {
-            let id = fx.sprite(slot, look, z);
-            if let Some(Step::Add(s)) = fx.steps.last_mut() {
-                s.shown = true;
-            }
-            id
-        }
+        None => fx.sprite(slot, look, z),
     }
 }
 
@@ -90,8 +92,8 @@ fn set_shown(fx: &mut Fx, id: u32, shown: bool) {
 }
 
 /// What nearly every sub does first: the animator is made if it is not
-/// there (the two figures, A over the background and B over A, B not
-/// shown yet), or if it is, A put back to the top left and B to the top
+/// there (the two layers, both hidden, A showing the first figure and B
+/// the second), or if it is, A put back to the top left and B to the top
 /// left at full size (A keeps its size).
 fn set_up(fx: &mut Fx) -> (u32, u32) {
     if let (Some(a), Some(b)) = (fx.alive(A), fx.alive(B)) {
@@ -101,10 +103,22 @@ fn set_up(fx: &mut Fx) -> (u32, u32) {
     }
     let a = layer(fx, A, Look::picture(FIGURE_A), Z_EFFECT);
     let b = layer(fx, B, Look::picture(FIGURE_B), Z_SECOND);
-    if let Some(Step::Add(s)) = fx.steps.last_mut() {
-        s.shown = false;
-    }
     (a, b)
+}
+
+/// What a layer shows now (what it is given first, if it is not on the
+/// stage yet).
+fn current(fx: &mut Fx, id: u32) -> Look {
+    let mut look = Look::Nothing;
+    edit(fx, id, |s| look = s.look.clone());
+    look
+}
+
+/// The size a layer has now.
+fn size_of(fx: &mut Fx, id: u32) -> (f32, f32) {
+    let mut size = (1.0, 1.0);
+    edit(fx, id, |s| size = s.scale);
+    size
 }
 
 /// Stops a layer where it is.
@@ -126,22 +140,24 @@ fn bob(keys: &mut Vec<Key>, mid: i32, factor: f32) {
     keys.push(Key::jump(start));
 }
 
-/// The bob of subs 7, 12, 14 and 17: down 20 over 32 frames, back, a
-/// marker, a hold of 64 frames and a marker, round again.
-fn bob_down(keys: &mut Vec<Key>, factor: f32) {
+/// The bob of subs 2, 7, 12, 14 and 17, round the place `base`: a marker,
+/// down 20 and back, a marker, up 20 and back, a marker, round again from
+/// the first marker; 32 frames a move.
+fn bob_still(keys: &mut Vec<Key>, base: i32, factor: f32) {
     let n = looped(BOB_FRAMES, factor);
     let start = keys.len();
-    keys.push(Key::new(n).moving((0, 0), (0, BOB)));
-    keys.push(Key::new(n).moving((0, BOB), (0, 0)));
     keys.push(Key::new(1).wait(1));
-    keys.push(Key::new(1).wait(n));
-    keys.push(Key::new(1).wait(n));
+    keys.push(Key::new(n).moving((0, base), (0, base + BOB)));
+    keys.push(Key::new(n).moving((0, base + BOB), (0, base)));
+    keys.push(Key::new(1).wait(1));
+    keys.push(Key::new(n).moving((0, base), (0, base - BOB)));
+    keys.push(Key::new(n).moving((0, base - BOB), (0, base)));
     keys.push(Key::new(1).wait(1));
     keys.push(Key::jump(start));
 }
 
 /// Layer A the way the bob of subs 7, 12, 14 and 17 starts it: full
-/// size, opaque, shown.
+/// size about the middle of the screen, opaque, shown.
 fn bob_a(fx: &mut Fx, a: u32, factor: f32) {
     edit(fx, a, |s| {
         s.scale = (1.0, 1.0);
@@ -150,7 +166,7 @@ fn bob_a(fx: &mut Fx, a: u32, factor: f32) {
         s.shown = true;
     });
     let mut keys = Vec::new();
-    bob_down(&mut keys, factor);
+    bob_still(&mut keys, 0, factor);
     fx.play(vec![(a, keys)], false);
 }
 
@@ -170,11 +186,10 @@ fn bobbing(fx: &mut Fx, fade: bool, factor: f32) {
         s.alpha = if fade { 0 } else { 255 };
         s.shown = true;
     });
-    // B is shown, but clear: sub 2 fades it in.
-    edit(fx, b, |s| {
-        s.alpha = 0;
-        s.shown = true;
-    });
+    // Sub 0 hides B; sub 10 leaves it as it is.
+    if fade {
+        set_shown(fx, b, false);
+    }
     let mut first = Key::new(scaled(64, factor))
         .show(true)
         .moving((0, 100), (0, 100 - BOB));
@@ -254,51 +269,86 @@ fn pan(fx: &mut Fx, factor: f32) {
     fx.play(vec![(a, keys)], false);
 }
 
-/// Sub 2: B shows its figure, fading in over 8 frames, then bobs.
-fn figure_in(fx: &mut Fx, factor: f32) {
-    let (_, b) = set_up(fx);
-    fx.steps.push(Step::Look(b, Look::picture(FIGURE_B)));
-    let mut keys = vec![Key::new(scaled(8, factor)).show(true).fade(0, 255).scaling(
-        (1.0, 1.0),
-        (1.0, 1.0),
-        CENTRE,
-    )];
-    bob(&mut keys, 0, factor);
-    fx.play(vec![(b, keys)], false);
+/// Sub 2: A takes the second figure and, over 8 frames, fades in from
+/// clear, grows to full size about the middle of the screen and rises to
+/// the top left from where it was; then it bobs for ever round the top
+/// left. B is not touched.
+fn figure_in(fx: &mut Fx) {
+    let (a, _) = set_up(fx);
+    let size = size_of(fx, a);
+    let mut y = 0;
+    edit(fx, a, |s| y = s.y as i32);
+    fx.steps.push(Step::Look(a, Look::picture(FIGURE_B)));
+    let mut keys =
+        vec![Key::new(8)
+            .fade(0, 255)
+            .moving((0, y), (0, 0))
+            .scaling(size, (1.0, 1.0), CENTRE)];
+    // The bob goes on from the marker after the first key.
+    let mut rest = Vec::new();
+    bob_still(&mut rest, 0, 1.0);
+    for k in rest {
+        keys.push(if k.flags & crate::games::apeiria::anim::flag::JUMP != 0 {
+            Key::jump(1)
+        } else {
+            k
+        });
+    }
+    fx.play(vec![(a, keys)], false);
 }
 
-/// Subs 3 and 13: the figure picture (A) and a picture of lines over it
-/// (B); the lines grow to twice their size in 8 frames (fading in too in
-/// sub 3), while the figure turns 30 degrees one way and back and the
-/// other way and back, 12 frames each, for ever, about the point
-/// (590, 502).
-///
-/// Unconfirmed: which of the two layers the growing is on (here the
-/// lines, as the figure does not change size).
-fn sway(fx: &mut Fx, fade: bool, factor: f32) {
+/// The four turns of subs 3 and 13: the figure turns 30 degrees one way
+/// and back and the other way and back, 12 frames each, about the point
+/// (590, 502), for ever from the first turn (`from`).
+fn turns(keys: &mut Vec<Key>) {
+    let from = keys.len();
+    for (a, b) in [(0, 30), (30, 0), (0, -30), (-30, 0)] {
+        keys.push(Key::new(12).turning(a, b, SWAY_AT));
+    }
+    keys.push(Key::jump(from));
+}
+
+/// Sub 3: A takes the second figure and B the lines. The lines wipe in
+/// through rule picture 8 over 14 frames; at the same time the figure
+/// fades in to opaque and grows from the size it has to twice that size
+/// about (590, 502), then turns to and fro for ever (see [`turns`]). The
+/// script does not wait.
+fn sway_in(fx: &mut Fx) {
+    let (a, b) = set_up(fx);
+    set_shown(fx, b, false);
+    fx.steps.push(Step::Look(a, Look::picture(FIGURE_B)));
+    fx.steps.push(Step::Look(b, Look::picture(LINES)));
+    edit(fx, b, |s| s.alpha = 255);
+    let alpha = fx.alpha(a);
+    let size = size_of(fx, a);
+    let mut keys = vec![Key::new(14)
+        .fade(alpha, 255)
+        .scaling(size, (2.0, 2.0), SWAY_AT)];
+    // The turns go round from the key after the first.
+    turns(&mut keys);
+    fx.play(
+        vec![(b, vec![Key::new(14).wiping(LINES_RULE, true)]), (a, keys)],
+        false,
+    );
+}
+
+/// Sub 13: the same as sub 3 with the end of it at once: the figure is
+/// opaque at twice its size about (590, 502), A and B are shown, and the
+/// figure turns to and fro for ever. The lines do not wipe in.
+fn sway(fx: &mut Fx) {
     let (a, b) = set_up(fx);
     fx.steps.push(Step::Look(a, Look::picture(FIGURE_B)));
     fx.steps.push(Step::Look(b, Look::picture(LINES)));
-    stop(fx, a);
-    set_shown(fx, a, true);
-    let step = looped(12, factor);
-    let mut grow = Key::new(scaled(8, factor))
-        .show(true)
-        .scaling((1.0, 1.0), (2.0, 2.0), LINES_AT);
-    if fade {
-        grow = grow.fade(0, 255);
-    }
-    let mut keys = Vec::new();
-    for (from, to) in [(0, 30), (30, 0), (0, -30), (-30, 0)] {
-        keys.push(Key::new(step).turning(from, to, LINES_AT));
-    }
-    keys.push(Key::jump(0));
-    edit(fx, a, |s| s.turn = 0.0);
-    edit(fx, b, |s| {
+    edit(fx, a, |s| {
         s.alpha = 255;
+        s.scale = (2.0, 2.0);
+        s.scale_at = SWAY_AT;
         s.shown = true;
     });
-    fx.play(vec![(b, vec![grow]), (a, keys)], false);
+    set_shown(fx, b, true);
+    let mut keys = Vec::new();
+    turns(&mut keys);
+    fx.play(vec![(a, keys)], false);
 }
 
 /// Sub 4 (it makes the script wait): A dissolves into the picture the
@@ -364,44 +414,52 @@ fn leave(fx: &mut Fx, wipe: bool, factor: f32) {
     let gone: Vec<u32> = sprites.iter().map(|(id, _)| *id).collect();
     fx.play(sprites, true);
     // The animator is released; the picture the script put on the
-    // background layer stays (the third layer, C, is kept too).
+    // background layer stays.
     fx.remove(&gone);
 }
 
-/// Subs 8 and 18: the big picture (B) comes in turning once, over 14
-/// frames, at two and a half times its size, and goes on turning; the
-/// figure (C) fades in over it.
-fn spin(fx: &mut Fx, factor: f32) {
-    let (_, b) = set_up(fx);
-    let c = layer(fx, C, Look::picture(FIGURE_C), Z_THIRD);
+/// Subs 8 and 18: B takes the big picture (`HG090204.akb`) at two and a
+/// half times its size at (-40, 140); over 14 frames it fades in from
+/// clear turning once about the middle of the screen, then turns round
+/// 14 frames a turn for ever. At once A crossfades over 4 frames from what
+/// it shows to the second figure (opaque, shown); B is over A.
+fn spin(fx: &mut Fx) {
+    let (a, b) = set_up(fx);
     fx.steps.push(Step::Look(b, Look::picture(BIG)));
-    let n = looped(14, factor);
-    let big = (2.5, 2.5);
-    let place = (-40, 140);
-    set_shown(fx, b, true);
+    edit(fx, b, |s| {
+        s.scale = (2.5, 2.5);
+        s.scale_at = CENTRE;
+        s.x = -40.0;
+        s.y = 140.0;
+        s.alpha = 255;
+    });
     let keys = vec![
-        Key::new(n)
-            .show(true)
-            .fade(0, 255)
-            .turning(0, 360, CENTRE)
-            .scaling(big, big, CENTRE)
-            .moving(place, place),
-        Key::new(n).turning(0, 360, CENTRE),
+        Key::new(14).show(true).fade(0, 255).turning(0, 360, CENTRE),
+        Key::new(14).turning(0, 360, CENTRE),
         Key::jump(1),
     ];
-    let figure = vec![
-        Key::new(1).wait(n).show(true).fade(0, 0),
-        Key::new(n).fade(0, 255),
-    ];
-    edit(fx, c, |s| s.alpha = 0);
     fx.play(vec![(b, keys)], false);
-    fx.play(vec![(c, figure)], false);
+    let from = current(fx, a);
+    edit(fx, a, |s| s.alpha = 255);
+    let u = fx.user(User::Morph {
+        owner: ANIMATOR,
+        sprite: a,
+    });
+    fx.steps.push(Step::Look(
+        a,
+        Look::Mix {
+            from: Box::new(from),
+            to: Box::new(Look::picture(FIGURE_C)),
+            mix: 0,
+        },
+    ));
+    fx.play(vec![(a, vec![Key::new(4).show(true).user(u)])], false);
 }
 
 /// Sub 9: the motion stops, the figure (A) is shown and the big picture
 /// (B) is not.
 fn freeze(fx: &mut Fx) {
-    for slot in [A, B, C] {
+    for slot in [A, B] {
         if let Some(id) = fx.alive(slot) {
             stop(fx, id);
         }
@@ -414,13 +472,13 @@ fn freeze(fx: &mut Fx) {
     }
 }
 
-/// Sub 19: the motion stops and the figure of the background layer stands
-/// still; B is hidden. (No script uses it.)
-fn still(fx: &mut Fx, from: &str) {
+/// Sub 19: the motion stops, A takes the third figure and is shown, B is
+/// hidden. (No script uses it.)
+fn still(fx: &mut Fx) {
     let (a, b) = set_up(fx);
     stop(fx, a);
     stop(fx, b);
-    fx.steps.push(Step::Look(a, Look::picture(from)));
+    fx.steps.push(Step::Look(a, Look::picture(FIGURE_C)));
     set_shown(fx, a, true);
     set_shown(fx, b, false);
 }
@@ -484,21 +542,21 @@ pub fn animate(
         0 => bobbing(&mut fx, true, factor),
         10 => bobbing(&mut fx, false, factor),
         1 | 11 => pan(&mut fx, factor),
-        2 => figure_in(&mut fx, factor),
-        3 => sway(&mut fx, true, factor),
-        13 => sway(&mut fx, false, factor),
+        2 => figure_in(&mut fx),
+        3 => sway_in(&mut fx),
+        13 => sway(&mut fx),
         4 => dissolve(&mut fx, &plane),
         14 => take(&mut fx, &plane, factor),
         5 => leave(&mut fx, false, factor),
         6 => leave(&mut fx, true, factor),
         7 | 12 | 17 => {
-            let (a, b) = set_up(&mut fx);
-            fx.steps.push(Step::Look(b, Look::picture(FIGURE_B)));
+            let (a, _) = set_up(&mut fx);
+            fx.steps.push(Step::Look(a, Look::picture(FIGURE_B)));
             bob_a(&mut fx, a, factor);
         }
-        8 | 18 => spin(&mut fx, factor),
+        8 | 18 => spin(&mut fx),
         9 => freeze(&mut fx),
-        19 => still(&mut fx, &plane),
+        19 => still(&mut fx),
         20 => beam(&mut fx, true, factor),
         30 => beam(&mut fx, false, factor),
         _ => return false,
@@ -618,41 +676,99 @@ mod tests {
     }
 
     #[test]
-    fn the_sway_turns_the_figure_both_ways_and_does_not_block() {
+    fn the_sway_grows_and_turns_the_figure_while_the_lines_wipe_in() {
         let mut st = Stage::default();
+        animate(&mut st, 0, 1.0, None);
         assert!(animate(&mut st, 3, 1.0, None));
         assert_eq!(st.blocking_ms(), Some(0));
-        play(&mut st, 9 + 6);
-        let lines = slot(&mut st, B);
-        assert!((lines.scale.0 - 2.0).abs() < 1e-4);
+        let (a, lines) = (slot(&mut st, A), slot(&mut st, B));
+        assert_eq!(a.look, Look::picture(FIGURE_B));
+        assert_eq!(lines.look, Look::picture(LINES));
+        assert!(lines.shown);
+        play(&mut st, 7);
+        assert!(slot(&mut st, B).wipe.is_some());
+        let half = slot(&mut st, A);
+        assert!(half.scale.0 > 0.9 && half.scale.0 < 1.4, "{:?}", half.scale);
+        play(&mut st, 8 + 6);
         let figure = slot(&mut st, A);
+        assert!((figure.scale.0 - 2.0).abs() < 1e-4);
+        assert_eq!(figure.alpha, 255);
+        assert!(slot(&mut st, B).wipe.is_none() && slot(&mut st, B).shown);
         assert!(figure.turn > 5.0 && figure.turn < 25.0, "{}", figure.turn);
-        assert_eq!(figure.turn_at, (590.0, 502.0));
-        play(&mut st, 48);
-        assert!(slot(&mut st, B).shown);
-        // Sub 13 has no fade in.
+        assert_eq!(figure.turn_at, SWAY_AT);
+        // The turns go to and fro for ever.
+        let mut turns = Vec::new();
+        for _ in 0..200 {
+            play(&mut st, 1);
+            turns.push(slot(&mut st, A).turn);
+        }
+        assert!(turns.iter().any(|&t| t > 25.0) && turns.iter().any(|&t| t < -25.0));
+        // Sub 13 is the end of it at once.
         let mut st = Stage::default();
         assert!(animate(&mut st, 13, 1.0, None));
-        assert_eq!(slot(&mut st, B).alpha, 255);
+        let (a, lines) = (slot(&mut st, A), slot(&mut st, B));
+        assert_eq!((a.scale, a.alpha, a.shown), ((2.0, 2.0), 255, true));
+        assert!(lines.shown && lines.wipe.is_none());
+        play(&mut st, 6);
+        assert!(slot(&mut st, A).turn > 5.0);
     }
 
     #[test]
-    fn the_spin_turns_the_big_picture_and_shows_the_figure() {
+    fn the_second_sub_works_on_the_first_layer_and_the_seventh_takes_a_picture() {
+        let mut st = Stage::default();
+        animate(&mut st, 0, 1.0, None);
+        assert!(!slot(&mut st, B).shown);
+        assert!(animate(&mut st, 2, 1.0, None));
+        assert_eq!(slot(&mut st, A).look, Look::picture(FIGURE_B));
+        assert_eq!(slot(&mut st, A).alpha, 0);
+        play(&mut st, 8 + 1);
+        let a = slot(&mut st, A);
+        assert_eq!((a.alpha, a.scale, a.y), (255, (1.0, 1.0), 0.0));
+        assert!(!slot(&mut st, B).shown);
+        // Then it bobs 20 pixels either side of the top left.
+        let mut ys = Vec::new();
+        for _ in 0..300 {
+            play(&mut st, 1);
+            ys.push(slot(&mut st, A).y as i32);
+        }
+        assert!(ys.iter().all(|y| (-20..=20).contains(y)));
+        assert!(ys.iter().any(|&y| y >= 19) && ys.iter().any(|&y| y <= -19));
+        // Sub 7 takes the second figure into A and leaves B alone.
+        let mut st = Stage::default();
+        assert!(animate(&mut st, 7, 1.0, None));
+        let (a, b) = (slot(&mut st, A), slot(&mut st, B));
+        assert_eq!(a.look, Look::picture(FIGURE_B));
+        assert!(a.shown && !b.shown);
+        assert_eq!(b.look, Look::picture(FIGURE_B));
+    }
+
+    #[test]
+    fn the_spin_turns_the_big_picture_over_a_figure_that_crossfades_in() {
         let mut st = Stage::default();
         assert!(animate(&mut st, 8, 1.0, None));
         assert_eq!(st.blocking_ms(), Some(0));
+        play(&mut st, 2);
+        assert!(matches!(slot(&mut st, A).look, Look::Mix { .. }));
         play(&mut st, 40);
         let b = slot(&mut st, B);
         assert_eq!(b.scale, (2.5, 2.5));
         assert_eq!((b.x, b.y), (-40.0, 140.0));
-        assert!(b.turn > 0.0);
-        assert_eq!(slot(&mut st, C).alpha, 255);
+        assert!(b.turn > 0.0 && b.shown);
+        let a = slot(&mut st, A);
+        assert_eq!(
+            (a.look, a.alpha, a.shown),
+            (Look::picture(FIGURE_C), 255, true)
+        );
+        assert!(!st.slots.contains_key(&(ANIMATOR, 2)));
         // Sub 9 stops it and shows only the figure.
         assert!(animate(&mut st, 9, 1.0, None));
         let turn = slot(&mut st, B).turn;
         play(&mut st, 30);
         assert_eq!(slot(&mut st, B).turn, turn);
         assert!(slot(&mut st, A).shown && !slot(&mut st, B).shown);
+        // Sub 19 puts the third figure on A.
+        assert!(animate(&mut st, 19, 1.0, None));
+        assert_eq!(slot(&mut st, A).look, Look::picture(FIGURE_C));
     }
 
     #[test]

@@ -195,7 +195,17 @@ fn steps(p: &Pending) -> Vec<(i32, i32)> {
 
 /// Whether a glow sprite lies under the standing characters.
 pub fn is_under(s: &crate::games::apeiria::anim::Sprite) -> bool {
-    s.owner == FX && s.z < UNDER
+    (s.owner == FX && s.z < UNDER) || super::effects::is_old_screen(s)
+}
+
+/// The glow a figure of this body gets from `13.15`: the green glow (0)
+/// for character kind 5, petals (1) for kind 1, nothing for any other.
+pub fn glow_kind(body: &str) -> Option<i32> {
+    match super::stage::kind(body)? {
+        5 => Some(0),
+        1 => Some(1),
+        _ => None,
+    }
 }
 
 /// Takes the glow away at once (13.14).
@@ -424,6 +434,27 @@ mod tests {
         assert!(st.sprites.iter().any(|s| s.z == Z_PETALS));
         detach(&mut st);
         assert!(st.sprites.is_empty());
+    }
+
+    #[test]
+    fn the_glow_goes_by_character_kind() {
+        assert_eq!(glow_kind("tao11.akb"), Some(0));
+        assert_eq!(glow_kind("tai11.akb"), Some(1));
+        for other in [
+            "tiy11.akb",
+            "tki11.akb",
+            "tfu11.akb",
+            "tko11.akb",
+            "taz11.akb",
+            "tyu11.akb",
+        ] {
+            assert_eq!(glow_kind(other), None, "{other}");
+        }
+        // Only the shade stands when neither figure has a glow.
+        let mut st = Stage::default();
+        attach(&mut st, &[], true, 1.0);
+        st.settle();
+        assert_eq!(st.sprites.len(), 1);
     }
 
     #[test]
