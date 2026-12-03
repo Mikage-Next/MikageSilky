@@ -127,6 +127,9 @@ pub struct Session {
     modes_at_choice: (bool, bool),
     /// Skip runs to the next selection, through unread text too.
     pub(crate) skip_to_choice: bool,
+    /// Whether Ctrl is held down (なないろリンカネーション: it goes on through
+    /// the text by itself).
+    pub(crate) ctrl_held: bool,
     /// The player clicked while the message was still appearing.
     reveal_all: bool,
     /// Characters of the message drawn; `None` for all.
@@ -284,6 +287,7 @@ impl Session {
             choice_points: Vec::new(),
             modes_at_choice: (false, false),
             skip_to_choice: false,
+            ctrl_held: false,
             reveal_all: false,
             shown_chars: None,
             system_stored: 0,
@@ -1106,7 +1110,7 @@ impl Session {
     }
 
     /// Time the whole message takes to appear.
-    fn reveal_ms(&self) -> u64 {
+    pub(crate) fn reveal_ms(&self) -> u64 {
         if let Some(ms) = crate::games::doujin::comic::typing_ms(&self.rt) {
             return ms;
         }
@@ -1233,6 +1237,11 @@ impl Session {
     fn walking(&self) -> bool {
         use crate::games::doukyuusei::Panel;
         self.screen.is_none() && self.dialog.is_none() && matches!(self.ui.panel, Some(Panel::Town))
+    }
+
+    /// Ctrl went down or up.
+    pub fn set_ctrl(&mut self, held: bool) {
+        self.ctrl_held = held;
     }
 
     /// Arrow keys held ([`crate::games::doukyuusei::town::dir`] bits) and
@@ -4323,6 +4332,8 @@ impl Session {
                 Some(0)
             } else if self.ui.skip {
                 Some(st.skip_ms())
+            } else if let Some(ms) = self.nanairo_ctrl_advance_ms() {
+                Some(ms)
             } else if self.ui.auto && !self.rt.voice_playing() {
                 // Auto mode waits for the whole text and for the voice.
                 Some(

@@ -352,6 +352,7 @@ pub fn event_in(st: &mut Stage, movie: Option<&str>, factor: f32) {
         owner: EVENT,
         sprite: driver,
         target: effect,
+        down: false,
     });
     // The roll runs on a timeline of its own, from the start.
     fx.play(
@@ -509,6 +510,7 @@ pub fn pulse_begin(st: &mut Stage, new: Option<&str>, factor: f32) {
         owner: PULSE,
         sprite: driver,
         target: id,
+        down: false,
     });
     // The scroll runs on a timeline of its own, from the start.
     fx.play(
@@ -546,6 +548,7 @@ pub fn pulse_restore(st: &mut Stage) {
         owner: PULSE,
         sprite: driver,
         target: id,
+        down: false,
     });
     fx.play(
         vec![(driver, vec![Key::new(1 << 20).show(true).user(u)])],

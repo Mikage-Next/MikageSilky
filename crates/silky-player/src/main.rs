@@ -475,6 +475,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.ctrl = m.state().control_key();
+                self.session.set_ctrl(self.ctrl);
                 self.fast = m.state().shift_key() || m.state().control_key();
                 self.session.set_held_keys(self.held, self.fast);
             }

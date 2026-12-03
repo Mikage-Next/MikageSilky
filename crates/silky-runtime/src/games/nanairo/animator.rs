@@ -375,32 +375,22 @@ fn sway(fx: &mut Fx) {
     fx.play_after(vec![(a, keys)], false);
 }
 
-/// Sub 4 (it makes the script wait): A dissolves into the picture the
-/// script put on the background layer, 22 of 255 at a time, in 12 steps.
-fn dissolve(fx: &mut Fx, to: &str) {
-    let (a, b) = set_up(fx);
-    let _ = b;
-    let mut from = Look::picture(FIGURE_A);
-    edit(fx, a, |s| {
-        if s.look != Look::Nothing {
-            from = s.look.clone();
-        }
-    });
-    let sprite = a;
-    let u = fx.user(User::Morph {
-        owner: ANIMATOR,
-        sprite,
-    });
-    fx.steps.push(Step::Look(
-        a,
-        Look::Mix {
-            from: Box::new(from),
-            to: Box::new(Look::picture(to)),
-            mix: 0,
-        },
-    ));
+/// Sub 4 (it makes the script wait): 12 steps pass with A showing what it
+/// showed, its motion going on, and then A takes the picture the script put
+/// on the background layer, at once. The original shows no blend in
+/// between: a recording of it holds the old picture for the whole wait and
+/// switches in one frame.
+fn wait_then_switch(fx: &mut Fx, to: &str, factor: f32) {
+    let (a, _) = set_up(fx);
     set_shown(fx, a, true);
-    fx.play(vec![(a, vec![Key::new(12).show(true).user(u)])], true);
+    let id = fx.sprite(WAIT, Look::Nothing, Z_EFFECT);
+    set_shown(fx, id, true);
+    fx.play(
+        vec![(id, vec![Key::new(scaled(12, factor)).show(true)])],
+        true,
+    );
+    fx.remove(&[id]);
+    fx.steps.push(Step::Look(a, Look::picture(to)));
 }
 
 /// Sub 14: A takes the background layer's picture at once, and bobs.
@@ -532,6 +522,7 @@ fn beam(fx: &mut Fx, hide: bool, factor: f32) {
         owner: ANIMATOR,
         sprite: b,
         target: b,
+        down: false,
     });
     let scroll = vec![Key::new(1 << 20).user(u)];
     if hide {
@@ -569,7 +560,7 @@ pub fn animate(
         2 => figure_in(&mut fx),
         3 => sway_in(&mut fx),
         13 => sway(&mut fx),
-        4 => dissolve(&mut fx, &plane),
+        4 => wait_then_switch(&mut fx, &plane, factor),
         14 => take(&mut fx, &plane, factor),
         5 => leave(&mut fx, false, factor),
         6 => leave(&mut fx, true, factor),
@@ -663,12 +654,19 @@ mod tests {
     }
 
     #[test]
-    fn the_dissolve_takes_twelve_frames_and_ends_on_the_picture() {
+    fn the_wait_then_switch_waits_twelve_frames_and_then_switches_at_once() {
         let mut st = Stage::default();
         animate(&mut st, 7, 1.0, None);
+        let old = slot(&mut st, A).look;
         assert!(animate(&mut st, 4, 1.0, Some("HG090202_h02.akb")));
         let wait = st.blocking_ms().unwrap() / TICK_MS;
         assert!((12..=14).contains(&wait), "{wait}");
+        // No blend: A shows its old picture until the wait is over, and the
+        // bob goes on meanwhile.
+        play(&mut st, 6);
+        let a = slot(&mut st, A);
+        assert_eq!(a.look, old);
+        assert!(a.y != 0.0);
         st.settle();
         let a = slot(&mut st, A);
         assert_eq!(a.look, Look::picture("HG090202_h02.akb"));
@@ -928,7 +926,7 @@ mod tests {
     #[test]
     fn a_list_that_was_used_up_is_not_added_to() {
         let mut st = Stage::default();
-        animate(&mut st, 4, 1.0, Some(FIGURE_C));
+        animate(&mut st, 8, 1.0, None);
         st.settle();
         play(&mut st, 20);
         assert!(!slot(&mut st, A).keys.is_empty());

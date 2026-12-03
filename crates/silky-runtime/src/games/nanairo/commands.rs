@@ -284,6 +284,8 @@ impl Runtime {
             .movie_playable(super::figures::PETALS_MOVIE)
             .then_some(super::figures::PETALS_MOVIE);
         let scene = &mut self.scene;
+        // Whether the call leaves the script waiting for the stage.
+        let mut wait = false;
         match c.sub {
             // (time, size, name, slot)
             0 if c.args.len() == 4 => {
@@ -416,10 +418,13 @@ impl Runtime {
                 let size = scene.characters.get(&slot).map(|ch| ch.scale);
                 match (release, size) {
                     (0, Some(size)) => {
-                        figures::attach(&mut scene.effects, &[(kind, slot, size)], false, factor);
-                        if let Some(movie) = petals {
-                            figures::petals_movie(&mut scene.effects, movie);
-                        }
+                        wait = figures::attach(
+                            &mut scene.effects,
+                            &[(kind, slot, size)],
+                            false,
+                            factor,
+                            petals,
+                        );
                     }
                     (1, _) if fade != 0 => figures::release(&mut scene.effects, factor),
                     (1, _) => figures::detach(&mut scene.effects),
@@ -446,14 +451,14 @@ impl Runtime {
                     })
                     .collect();
                 if both {
-                    figures::attach(&mut scene.effects, &parts, true, factor);
-                    if let Some(movie) = petals {
-                        figures::petals_movie(&mut scene.effects, movie);
-                    }
+                    wait = figures::attach(&mut scene.effects, &parts, true, factor, petals);
                 }
             }
             15 => {}
             _ => return None,
+        }
+        if wait {
+            return self.nanairo_effect_wait();
         }
         self.done()
     }

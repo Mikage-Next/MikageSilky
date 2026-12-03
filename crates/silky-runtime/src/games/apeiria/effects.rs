@@ -145,11 +145,13 @@ pub enum User {
     /// to 196 over the first half of the keyframe and out over the rest.
     Breath { owner: u32, sprite: u32 },
     /// An endless scroll: the [`Look::Roll`] of sprite `target` moves up
-    /// one row a frame of the keyframe `sprite` runs it in.
+    /// (or, with `down`, down) one row a frame of the keyframe `sprite`
+    /// runs it in.
     Roll {
         owner: u32,
         sprite: u32,
         target: u32,
+        down: bool,
     },
     /// One of きまぐれテンプテーション's own effects (see
     /// `kimaten1::fx`).
@@ -560,10 +562,10 @@ impl User {
                 }
                 return;
             }
-            User::Roll { target, .. } => {
+            User::Roll { target, down, .. } => {
                 if let Some(i) = find(sprites, *target) {
                     if let Look::Roll { rows, .. } = &mut sprites[i].look {
-                        *rows = f;
+                        *rows = if *down { -f } else { f };
                     }
                 }
                 return;

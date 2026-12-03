@@ -187,9 +187,9 @@ impl Track {
 ///   second each.
 /// - 13.33 to 120 s: the strip of credits goes up from just under the
 ///   screen (1.229375 pixels a step) until its end has left the screen.
-/// - 120 s: the logo (`staff_p8.akb`, white lettering) is up. At 121 s it
-///   drops to the foot of the screen and climbs back over seven seconds
-///   (3.4286 pixels a step).
+/// - 120 s: the logo (`staff_p8.akb`, white lettering) is below the
+///   screen. From 121 s it climbs over seven seconds (3.4286 pixels a
+///   step) until it is in its place.
 /// - 127 to 129 s: the ending's picture fades in (4.25 a step), and the
 ///   logo goes from white to black from 128 to 129 s; it stays black
 ///   over the picture. The roll ends at [`ROLL_MS`].
@@ -232,8 +232,9 @@ pub fn roll(st: &mut Stage, picture: &str, strip: &str) {
     }
     credits.alpha_at(120_000, 0);
 
-    // The logo: up at 120 s, and from 121 s lower and rising.
-    let mut logo = Track::new(0, HOME);
+    // The logo: below the screen from 120 s (a recording shows nothing of
+    // it on the screen then), rising from 121 s.
+    let mut logo = Track::new(0, (0, 720));
     logo.alpha_at(120_000, 255);
     let mut n = 0;
     while step_start(n) < 7000 {
@@ -419,9 +420,17 @@ mod tests {
             .unwrap();
         assert!(strip.y < -800.0 && strip.y > -1200.0, "{}", strip.y);
         assert_eq!(strip.x, 352.0);
-        // The logo is up at 120 s and low a second later.
+        // The logo is below the screen at 120 s and still low a second later.
         st.advance(60_500);
         assert!(shown(&st, "staff_p8.akb"));
+        let at = |st: &Stage| {
+            st.sprites
+                .iter()
+                .find(|s| matches!(&s.look, Look::Picture { name, .. } if name == "staff_p8.akb"))
+                .unwrap()
+                .y
+        };
+        assert_eq!(at(&st), 720.0);
         st.advance(1_500);
         let logo = st
             .sprites

@@ -9,7 +9,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::games::apeiria::anim::{Key, Look, Sprite, Stage, Step};
+use crate::games::apeiria::anim::{Key, Look, Sprite, Stage, Step, TICK_MS};
+use crate::games::apeiria::effects::User;
 
 use super::effects::{scaled, Fx};
 
@@ -28,6 +29,8 @@ const FADE_FRAMES: i32 = 24;
 /// big.
 const SHADE: [u8; 4] = [0, 0, 0, 0xc0];
 const SCREEN: (u32, u32) = (1280, 720);
+/// The rule picture the green glow comes in through.
+const GLOW_RULE: u32 = 18;
 /// Glow of the first kind (green light with sparks) and petals.
 const GLOW_PICTURE: &str = "teffect.akb";
 const PETALS_PICTURE: &str = "tai-effect.akb";
@@ -214,16 +217,26 @@ pub fn detach(st: &mut Stage) {
 }
 
 /// Starts the glow (13.13 with its second value 1, and 13.15): the screen
-/// behind the figures darkens, and a picture fades in over 24 frames for
+/// behind the figures darkens over 24 frames, and a picture comes in for
 /// each of `parts`, a kind, a slot and the size of the figure there. Kind
-/// 0 is a green glow behind the figure, squeezed to the figure's size;
-/// kind 1 is petals over the whole screen.
+/// 0 is a green glow behind the figure, squeezed to the figure's size,
+/// that comes in through a rule picture over the same 24 frames; kind 1 is
+/// petals over the whole screen, which fade in over 24 frames of their own
+/// and drift down a row a frame for ever (with the movies on, `movie` is
+/// their picture and they do not drift).
 ///
-/// The fades are even steps. Not done: the original brings the glow
-/// picture in through a rule picture and scrolls it round; neither is
-/// read far enough to draw. The original plays a movie for the petals when
-/// movies are on (see [`petals_movie`]).
-pub fn attach(st: &mut Stage, parts: &[(i32, i32, i32)], pair: bool, factor: f32) {
+/// The script waits for the darkening and the green glow (24 frames, a
+/// click ends it); the petals start when it is over and the script does
+/// not wait for them. Returns whether the script waits (the glow of two
+/// figures waits only when one of them has the green glow). Not done: the
+/// green glow's own scroll, which the original does not show.
+pub fn attach(
+    st: &mut Stage,
+    parts: &[(i32, i32, i32)],
+    pair: bool,
+    factor: f32,
+    movie: Option<&str>,
+) -> bool {
     detach(st);
     let mut fx = Fx::new(st, FX);
     let frames = scaled(FADE_FRAMES, factor);
@@ -236,35 +249,57 @@ pub fn attach(st: &mut Stage, parts: &[(i32, i32, i32)], pair: bool, factor: f32
         },
         Z_SHADE,
     );
-    let mut sprites = vec![shade];
+    let mut first = vec![(shade, vec![Key::new(frames).show(true).fade(0, 255)])];
+    let mut later = Vec::new();
+    let mut green = false;
     for (n, &(kind, slot, size)) in parts.iter().enumerate() {
-        let picture = match kind {
-            0 => (GLOW_PICTURE, Z_GLOW),
-            1 => (PETALS_PICTURE, Z_PETALS),
-            _ => continue,
-        };
-        let id = fx.sprite(1 + n as u32, Look::picture(picture.0), picture.1);
-        sprites.push(id);
-        if let (0, Some(Step::Add(sprite))) = (kind, fx.steps.last_mut()) {
-            glow_place(sprite, slot, size, pair);
+        match kind {
+            0 => {
+                let id = fx.sprite(1 + n as u32, Look::picture(GLOW_PICTURE), Z_GLOW);
+                if let Some(Step::Add(sprite)) = fx.steps.last_mut() {
+                    glow_place(sprite, slot, size, pair);
+                }
+                first.push((
+                    id,
+                    vec![Key::new(frames).show(true).wiping(GLOW_RULE, true)],
+                ));
+                green = true;
+            }
+            1 => {
+                // With the movies on, the petals are the movie's picture
+                // (its green is the opacity of white) and do not roll.
+                let look = match movie {
+                    Some(name) => super::video::video(
+                        name,
+                        super::video::GREEN_AS_OPACITY,
+                        super::video::WHITE,
+                    ),
+                    None => Look::Roll {
+                        source: Box::new(Look::picture(PETALS_PICTURE)),
+                        rows: 0,
+                    },
+                };
+                let id = fx.sprite(1 + n as u32, look, Z_PETALS);
+                let driver = fx.sprite(8 + n as u32, Look::Nothing, Z_PETALS);
+                let u = fx.user(User::Roll {
+                    owner: FX,
+                    sprite: driver,
+                    target: id,
+                    down: true,
+                });
+                later.push((id, vec![Key::new(frames).show(true).fade(0, 255)]));
+                later.push((driver, vec![Key::new(1 << 20).show(true).user(u)]));
+            }
+            _ => {}
         }
     }
-    let keys = sprites
-        .into_iter()
-        .map(|id| (id, vec![Key::new(frames).show(true).fade(0, 255)]))
-        .collect();
-    fx.play(keys, false);
+    let wait = green || !pair;
+    fx.play(first, wait);
+    if !later.is_empty() {
+        fx.play(later, false);
+    }
     fx.run();
-}
-
-/// With the movies on, the petals are the movie's picture (its green is
-/// the opacity of white) instead of the still picture.
-pub fn petals_movie(st: &mut Stage, name: &str) {
-    for s in st.sprites.iter_mut().filter(|s| s.owner == FX) {
-        if matches!(&s.look, Look::Picture { name: n, .. } if n == PETALS_PICTURE) {
-            s.look = super::video::video(name, super::video::GREEN_AS_OPACITY, super::video::WHITE);
-        }
-    }
+    wait
 }
 
 /// Where the glow picture lies: its width is the figure's size, kept
@@ -421,19 +456,61 @@ mod tests {
     #[test]
     fn glow_comes_in_under_the_figures_and_petals_over() {
         let mut st = Stage::default();
-        attach(&mut st, &[(0, 0, 50)], false, 1.0);
+        attach(&mut st, &[(0, 0, 50)], false, 1.0, None);
         st.settle();
         let under: Vec<_> = st.sprites.iter().filter(|s| is_under(s)).collect();
         assert_eq!(under.len(), 2);
         let glow = st.sprites.iter().find(|s| s.z == Z_GLOW).unwrap();
         assert_eq!(glow.scale, (0.5, 1.0));
         assert_eq!(glow.x, 40.0);
-        attach(&mut st, &[(1, 0, 50)], false, 1.0);
+        attach(&mut st, &[(1, 0, 50)], false, 1.0, None);
         st.settle();
         assert_eq!(st.sprites.iter().filter(|s| is_under(s)).count(), 1);
         assert!(st.sprites.iter().any(|s| s.z == Z_PETALS));
         detach(&mut st);
         assert!(st.sprites.is_empty());
+    }
+
+    #[test]
+    fn the_green_glow_wipes_in_and_the_petals_start_after_it() {
+        let mut st = Stage::default();
+        let wait = attach(&mut st, &[(1, 1, 100), (0, 2, 100)], true, 1.0, None);
+        // The script waits for the shade and the glow (24 frames); the
+        // petals are not shown until that is over.
+        assert!(wait);
+        let ms = st.blocking_ms().unwrap();
+        assert!(ms >= 24 * TICK_MS && ms <= 25 * TICK_MS, "{ms}");
+        assert!(!st.sprites.iter().any(|s| s.z == Z_PETALS && s.shown));
+        st.advance(12 * TICK_MS);
+        let glow = st.sprites.iter().find(|s| s.z == Z_GLOW).unwrap();
+        // It comes in through rule picture 18, not by fading.
+        assert!(matches!(glow.wipe, Some((18, _, _))));
+        assert_eq!(glow.alpha, 255);
+        st.advance(13 * TICK_MS);
+        let glow = st.sprites.iter().find(|s| s.z == Z_GLOW).unwrap();
+        assert!(glow.wipe.is_none() && glow.shown);
+        // The petals fade in over 24 frames of their own and roll down a
+        // row a frame.
+        let petals = |st: &Stage| {
+            st.sprites
+                .iter()
+                .find(|s| s.z == Z_PETALS)
+                .cloned()
+                .unwrap()
+        };
+        st.advance(12 * TICK_MS);
+        let half = petals(&st);
+        assert!(half.alpha > 100 && half.alpha < 160, "{}", half.alpha);
+        assert!(matches!(half.look, Look::Roll { rows, .. } if rows <= -10));
+        st.advance(24 * TICK_MS);
+        assert_eq!(petals(&st).alpha, 255);
+    }
+
+    #[test]
+    fn the_glow_of_two_figures_without_green_does_not_wait() {
+        let mut st = Stage::default();
+        assert!(!attach(&mut st, &[(1, 1, 100)], true, 1.0, None));
+        assert!(attach(&mut st, &[(1, 1, 100)], false, 1.0, None));
     }
 
     #[test]
@@ -452,7 +529,7 @@ mod tests {
         }
         // Only the shade stands when neither figure has a glow.
         let mut st = Stage::default();
-        attach(&mut st, &[], true, 1.0);
+        attach(&mut st, &[], true, 1.0, None);
         st.settle();
         assert_eq!(st.sprites.len(), 1);
     }
@@ -460,7 +537,7 @@ mod tests {
     #[test]
     fn the_glow_of_two_figures_is_nudged_by_slot() {
         let mut st = Stage::default();
-        attach(&mut st, &[(0, 1, 50), (0, 2, 50)], true, 1.0);
+        attach(&mut st, &[(0, 1, 50), (0, 2, 50)], true, 1.0, None);
         let xs: Vec<f32> = st
             .sprites
             .iter()
@@ -470,14 +547,14 @@ mod tests {
         // The left slot's glow is not moved.
         assert_eq!(xs, vec![0.0, 376.0]);
         let mut st = Stage::default();
-        attach(&mut st, &[(0, 0, 50)], true, 1.0);
+        attach(&mut st, &[(0, 0, 50)], true, 1.0, None);
         assert_eq!(st.sprites.iter().find(|s| s.z == Z_GLOW).unwrap().x, -80.0);
     }
 
     #[test]
     fn released_glow_fades_to_nothing() {
         let mut st = Stage::default();
-        attach(&mut st, &[(0, 2, 50)], false, 1.0);
+        attach(&mut st, &[(0, 2, 50)], false, 1.0, None);
         st.settle();
         st.advance(1000);
         assert!(st.sprites.iter().all(|s| s.alpha == 255 && s.shown));
