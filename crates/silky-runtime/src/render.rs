@@ -790,6 +790,10 @@ impl Renderer {
                 }
             }
         }
+        // 景の海のアペイリア: what a dropped slide left in the background.
+        if self.title.is_apeiria() {
+            self.draw_slides(&mut canvas, &scene.panels, assets, true)?;
+        }
         // 景の海のアペイリア: the DNA PC's monitor and the hologram panel
         // lie under the characters.
         if scene.panels.monitor {
@@ -798,6 +802,11 @@ impl Renderer {
         }
         if let Some(holo) = scene.holo.as_ref().filter(|h| h.shown) {
             self.draw_holo(&mut canvas, holo, scene.vo_fade.as_ref(), assets)?;
+        }
+        // 景の海のアペイリア: the slides (priorities 0 to 2) lie under the
+        // standing characters (5 to 8).
+        if self.title.is_apeiria() {
+            self.draw_slides(&mut canvas, &scene.panels, assets, false)?;
         }
         // Characters: canvas scaled by size percent, centred on the slot's
         // position; the top edge follows the engine's formula

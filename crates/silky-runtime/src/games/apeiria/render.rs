@@ -18,7 +18,6 @@ impl Renderer {
         assets: &mut Assets,
     ) -> Result<()> {
         use crate::games::apeiria::panels::*;
-        self.draw_slides(canvas, p, assets)?;
         if let Some(s) = &p.swarm {
             let spots = spots(s.shown.len());
             let f = s.factor();
@@ -176,13 +175,18 @@ impl Renderer {
         Ok(())
     }
 
-    /// The explanation slides (`Game.991`): their background, the layer's
-    /// picture at its place, and the picture over it.
+    /// The explanation slides (`Game.991`). The slides' sprites lie under
+    /// the standing characters, the background picture lowest, then the
+    /// layer, then the blinking picture. With `kept` what a dropped slide
+    /// left in the background is drawn (right over the background); without
+    /// it the live slides are: their background, the layer's picture at its
+    /// place, and the picture over it.
     pub(crate) fn draw_slides(
         &mut self,
         canvas: &mut Canvas,
         p: &crate::games::apeiria::panels::Panels,
         assets: &mut Assets,
+        kept: bool,
     ) -> Result<()> {
         use crate::games::apeiria::slides::{Slides, BACKGROUNDS};
         // Draws lines `rows` of a picture whose top sits at `at`, as far
@@ -208,25 +212,40 @@ impl Renderer {
             fading: Option<(&str, u32, (i32, i32), u8)>,
         ) -> Result<()> {
             let cover = fading.map_or(0, |f| f.1);
+            // The layer's lines under the new picture, as the layer holds
+            // them: what no picture copied is nothing.
+            let mut old = Image {
+                width: 1280,
+                height: cover,
+                rgba: vec![0; 1280 * cover as usize * 4],
+            };
             for (i, (name, h)) in pictures.iter().enumerate() {
                 let lo = pictures.get(i + 1).map_or(0, |p| p.1);
                 let img = assets.image(name)?;
                 if fading.is_some() && lo < cover {
-                    // Where the new picture comes, this one goes.
-                    let a = fading.map_or(255, |f| 255 - f.3);
-                    put(canvas, &img, at, (lo, cover.min(*h)), a);
+                    // Where the new picture comes, this one is taken into
+                    // the cross-fade; below it, it stays as it is.
+                    let w = img.width.min(1280) as usize;
+                    for y in lo..cover.min(*h).min(img.height) {
+                        let (s, d) = (y as usize * img.width as usize * 4, y as usize * 1280 * 4);
+                        old.rgba[d..d + w * 4].copy_from_slice(&img.rgba[s..s + w * 4]);
+                    }
                     put(canvas, &img, at, (cover.max(lo), *h), 255);
                 } else {
                     put(canvas, &img, at, (lo, *h), 255);
                 }
             }
             if let Some((name, h, at, a)) = fading {
-                put(canvas, &assets.image(name)?, at, (0, h), a);
+                // Each channel, alpha too, goes linearly from the old line
+                // to the new one.
+                let new = assets.image(name)?;
+                let mixed = Arc::new(cross_fade(&old, &new, a));
+                put(canvas, &mixed, at, (0, h), 255);
             }
             Ok(())
         }
         // What an earlier slide left in the scene.
-        if let Some(k) = &p.slides_kept {
+        if let Some(k) = p.slides_kept.as_ref().filter(|_| kept) {
             canvas.draw(
                 &assets.image(BACKGROUNDS[k.kind.clamp(0, 1) as usize])?,
                 0,
@@ -246,7 +265,7 @@ impl Renderer {
                 None,
             )?;
         }
-        let Some(s) = p.slides.as_ref() else {
+        let Some(s) = p.slides.as_ref().filter(|_| !kept) else {
             return Ok(());
         };
         let layer = |canvas: &mut Canvas, s: &Slides, assets: &mut Assets| -> Result<()> {

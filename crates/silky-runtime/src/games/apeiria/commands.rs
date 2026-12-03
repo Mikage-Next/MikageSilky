@@ -682,9 +682,10 @@ impl Runtime {
                 }
                 0
             }
+            // (): the running scroll or blink goes to its end.
             (6, 0) => {
                 if let Some(s) = &mut self.scene.panels.slides {
-                    s.stop();
+                    s.flush();
                 }
                 0
             }
@@ -700,7 +701,7 @@ impl Runtime {
             (8, 1) => {
                 let panels = &mut self.scene.panels;
                 if let Some(s) = &mut panels.slides {
-                    s.stop();
+                    s.flush();
                     panels.slides_kept = Some(s.shot());
                 }
                 0

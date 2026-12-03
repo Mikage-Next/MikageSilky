@@ -192,19 +192,22 @@ impl Slides {
         self.over = Some((file, Tween::looping(keys)));
     }
 
-    /// Subs 6, 7 and 8: the running animation stops where it is.
-    pub fn stop(&mut self) {
-        self.pos = self.position();
-        self.scroll = None;
+    /// Subs 6, 7 and 8: the running animation of the layer is run to its
+    /// end: a scroll puts the layer at its destination, a blinking picture
+    /// is left shown.
+    pub fn flush(&mut self) {
+        if let Some(s) = self.scroll.take() {
+            self.pos = s.to;
+        }
         if let Some((_, t)) = &mut self.over {
-            t.stop();
+            t.flush();
         }
     }
 
     /// Sub 7: the layer fades out over 12 frames and goes. Returns how
     /// long the script waits (ms).
     pub fn fade_out(&mut self) -> u64 {
-        self.stop();
+        self.flush();
         let t = Tween::once(OUT_FRAMES, 255, 0);
         let ms = t.length_ms();
         self.out = Some(t);
@@ -308,13 +311,33 @@ mod tests {
         assert_eq!(s.position(), (0, -300));
         s.finish();
         assert_eq!((s.position(), s.scroll.is_none()), ((0, -350), true));
-        // Stopped, it stays; a waited scroll is the only one `finish` ends.
+        // A waited scroll is the only one `finish` ends.
         s.scroll_to((0, 0), 100, false);
         s.advance(50 * TICK_MS);
         s.finish();
         assert!(s.scroll.is_some());
-        s.stop();
-        assert_eq!(s.pos, (0, -175));
+        // Flushed, a scroll goes to its end, not where it is.
+        s.flush();
+        assert_eq!((s.pos, s.scroll.is_none()), ((0, 0), true));
+        // What a dropped slide leaves is the end state too.
+        s.scroll_to((0, -500), 100, false);
+        s.advance(10 * TICK_MS);
+        s.flush();
+        assert_eq!(s.shot().pos, (0, -500));
+    }
+
+    #[test]
+    fn a_blinking_picture_is_flushed_to_shown() {
+        let mut s = Slides::new(0);
+        s.show("a".into(), 720);
+        s.blink("b".into());
+        // In the middle of the fade-out.
+        s.advance(46 * TICK_MS);
+        assert!(s.over.as_ref().unwrap().1.value() < 255);
+        s.flush();
+        assert_eq!(s.over.as_ref().unwrap().1.value(), 255);
+        s.advance(500 * TICK_MS);
+        assert_eq!(s.over.as_ref().unwrap().1.value(), 255);
     }
 
     #[test]

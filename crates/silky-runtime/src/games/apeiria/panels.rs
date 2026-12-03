@@ -283,6 +283,11 @@ impl Tween {
     pub fn stop(&mut self) {
         self.stopped = Some(self.value());
     }
+
+    /// Runs every key to its end: it stays at the last key's value.
+    pub fn flush(&mut self) {
+        self.stopped = Some(self.keys.last().map_or(255, |k| k.3));
+    }
 }
 
 /// The mail drawn into the background (992 sub 1): a 303 x 88 header
