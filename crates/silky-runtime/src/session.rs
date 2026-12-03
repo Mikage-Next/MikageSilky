@@ -139,7 +139,7 @@ pub struct Session {
     /// Character jolts playing: slot, offsets, start time.
     jolts: Vec<(i32, crate::host::Jolt, u64)>,
     /// `.vo` pictures still to come: clock time and picture.
-    vo_steps: Vec<(u64, crate::games::fuyukuru::vo::Step)>,
+    pub(crate) vo_steps: Vec<(u64, crate::games::fuyukuru::vo::Step)>,
     /// Thumbnail of the game as it was when a screen opened.
     thumb: Option<Image>,
     /// The backlog plays the marked voices one after another.
@@ -669,12 +669,10 @@ impl Session {
 
     /// Runs the scripts until they wait for the player.
     pub(crate) fn run(&mut self) -> Result<()> {
-        // 景の海のアペイリア makes a voice line's picture change at once
-        // when the message it came with goes.
+        // 景の海のアペイリア ends a voice line's picture change when the
+        // message it came with goes.
         if self.state == State::Text && self.menus.is_apeiria() {
-            for (_, step) in std::mem::take(&mut self.vo_steps) {
-                step.apply(&mut self.rt.scene);
-            }
+            self.apeiria_flush_vo();
         }
         let mut budgets = 0;
         loop {
@@ -939,6 +937,9 @@ impl Session {
                 }
             }
         }
+        if std::mem::take(&mut self.rt.vo_cancel) {
+            self.vo_steps.clear();
+        }
         let now = self.ui.clock;
         // A new message ends the pictures of the last voice line.
         if self.state == State::Text || !self.rt.vo_steps.is_empty() {
@@ -965,7 +966,9 @@ impl Session {
     /// (8 frames a cycle: down, up, then six still).
     fn play_effects(&mut self) {
         let clock = self.ui.clock;
-        if self.vo_steps.first().is_some_and(|(at, _)| *at <= clock) {
+        if self.menus.is_apeiria() {
+            self.apeiria_play_vo(clock);
+        } else if self.vo_steps.first().is_some_and(|(at, _)| *at <= clock) {
             let n = self
                 .vo_steps
                 .iter()

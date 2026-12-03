@@ -25,7 +25,12 @@ All 171 scripts decode; the story text is in the scripts (no MAP tables). Headle
 
 ### Voice-timed picture changes (`Game.1007`, `.vo` files)
 
-A set time after the voice starts, the window portrait (0), a standing character (1), the event picture and its difference picture (2) or Apeiria on the hologram (3) change to the face the file names, with cheeks if its flag is set. If the next message comes first, the change is made at once. The original fades the new picture in; here it switches at once. `.vo` layout (older than ふゆから、くるる。's): head of three u32 (count, what changes, milliseconds), then 792-byte records (slot, size, flag, three 260-byte names).
+A set time after the line starts in the message window (the time counts from that tick, not from the voice), the window portrait (0), a standing character (1), the event picture and its difference picture (2) or Apeiria on the hologram (3) change to the face the file names, with cheeks if its flag is set. The script never waits for it. `.vo` layout (older than ふゆから、くるる。's): head of three u32 (count, what changes, milliseconds), then 792-byte records (slot, size, flag, three 260-byte names).
+
+- Window portrait (0): changes at once when the time comes. The engine builds the cross-fade of its portrait there too, but runs it to its end in the same step.
+- Standing character (1) and Apeiria (3): the old picture of the whole sprite crosses over to the new one in 12 ticks (16 ms). A tick of `n` of 12 is level `255 n / 12`, and each channel, alpha included, is `old * (255 - level) / 255 + new * level / 255` (each product rounded down). A character put in an empty slot fades in from nothing the same way. A character whose size changes is changed at once here; the engine moves and scales it as well, which is not known in detail.
+- Event picture (2): the new picture (with its difference pictures) comes in over the old one at 22 of 255 opacity a tick, whole on the 12th tick, above the characters.
+- The next message ends a fade that is under way at once. A change whose time has not come yet is made at once, except the window portrait, which is dropped (the engine only updates the saved keys). Sub 1 cancels a change that has not come, nothing is applied; the scripts never call it, and what it does to a fade under way is not known (the engine stops it where it is).
 
 ### Movies
 
@@ -167,6 +172,12 @@ Addresses in `apeiria.exe` of the build above. The code itself does not name the
 | HP gauges: shake step, its offset tables | 0x458480, 0x534770, 0x534b50 |
 | Long voice (`Game.961`) | 0x491d70 |
 | Voice-timed picture changes (`Game.1007`): start, timer, the four kinds (set up, step, end) | 0x48fde0, 0x454bc0, 0x454dd0, 0x454eb0..0x4569c0 |
+| Voice-timed picture changes: set up of kinds 0 to 3; step of kinds 0 to 3 | 0x454eb0, 0x455540, 0x4560a0, 0x4567e0; 0x454f40, 0x455640, 0x456330, 0x456860 |
+| Voice-timed picture changes: flush and end (with the saved keys) of kinds 0 to 3; the next message's two entries | 0x455100, 0x455790, 0x456400, 0x456970; 0x455150, 0x455820, 0x4564a0, 0x4569c0; 0x454cd0, 0x454d40 |
+| Standing characters: set a body, set a face (cross-fade of 12 frames), set cheeks | 0x449cd0, 0x44b430 (0x44a6a0), 0x44b760 |
+| Apeiria on the hologram: set a picture (cross-fade), add an expression | 0x4677b0, 0x467c90 |
+| Window portrait: set a picture (cross-fade, shown with a fade when not up) | 0x462290 |
+| Cross-fade of two surfaces (per channel `T[old][255 - a] + T[new][a]`), its product table | 0x4bb8e0 (0x4bda80), 0x57d9f0 |
 | Extras (`Game.30` to `Game.32`) | 0x490990 |
 | CG mode: open, page, buttons, click | 0x444640, 0x445370, 0x445000, 0x444780 |
 | CG entries, pictures (and the copy the seen check reads) | 0x55cc70, 0x55d1e0 (0x562d00) |

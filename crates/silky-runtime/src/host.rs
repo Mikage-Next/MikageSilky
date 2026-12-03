@@ -375,6 +375,9 @@ pub struct Runtime {
     /// from now in milliseconds (ふゆから、くるる。, command 1007), for the
     /// frontend to show.
     pub vo_steps: Vec<(u32, crate::games::fuyukuru::vo::Step)>,
+    /// 景の海のアペイリア: the script ended the voice line's picture change
+    /// (command 1007, sub 1); the session drops what is waiting.
+    pub(crate) vo_cancel: bool,
     /// Size of the screen quake to start (command 993, sub 2).
     pub(crate) quake_mode: i32,
     /// The staff roll of 景の海のアペイリア ～カサブランカの騎士～ is on and
@@ -480,6 +483,7 @@ impl Runtime {
             sprites: Default::default(),
             then: None,
             vo_steps: Vec::new(),
+            vo_cancel: false,
             quake_mode: 0,
             roll_locked: false,
             roll_cut: false,

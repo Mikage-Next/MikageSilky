@@ -401,6 +401,7 @@ impl Renderer {
         &mut self,
         canvas: &mut Canvas,
         holo: &crate::games::apeiria::holo::Holo,
+        fade: Option<&crate::games::apeiria::vo::Fade>,
         assets: &mut Assets,
     ) -> Result<()> {
         use crate::games::apeiria::holo::{cut, PANEL_SIZE};
@@ -417,6 +418,28 @@ impl Renderer {
             ..holo.clone()
         };
         let img = match &self.holo {
+            // A voice line's new picture crossing over the old one.
+            _ if fade.and_then(|f| f.holo()).is_some() => {
+                let fade = fade.expect("checked");
+                let (old_body, old_faces) = fade.holo().expect("checked");
+                let picture = |body: &str, faces: &[String], assets: &mut Assets| {
+                    let body = assets.image(body)?;
+                    let mut c = Canvas::from_rgba(body.width, body.height, body.rgba.clone());
+                    for f in faces {
+                        let face = assets.image(f)?;
+                        overlay_rgba(&mut c, &face);
+                    }
+                    Ok::<_, crate::Error>(Image {
+                        width: c.width,
+                        height: c.height,
+                        rgba: c.rgba,
+                    })
+                };
+                let from = picture(old_body, old_faces, assets)?;
+                let to = picture(&holo.body, &holo.faces, assets)?;
+                let blended = cross_fade(&from, &to, fade.level());
+                cut(&blended, holo.window(), holo.alpha())
+            }
             Some((k, img)) if *k == key => img.clone(),
             _ => {
                 let body = assets.image(&holo.body)?;
@@ -517,5 +540,98 @@ impl Renderer {
             let (x, y) = (pos.0 + CAP as i32, pos.1 + 17);
             tr.draw_line(canvas, name, x as f32, y as f32 + 21.0, NAME_SIZE, [255; 4]);
         }
+    }
+}
+
+/// A picture of a layer turning into another: per channel, alpha included,
+/// the old one's `255 - a` and the new one's `a` parts added up, the parts
+/// being `x * y / 255` rounded down. Where the old picture is smaller it
+/// counts as nothing.
+pub(crate) fn cross_fade(old: &Image, new: &Image, a: u8) -> Image {
+    let part = |x: u8, y: u32| (x as u32 * y / 255) as u8;
+    let (keep, add) = (255 - a as u32, a as u32);
+    let mut rgba = Vec::with_capacity(new.rgba.len());
+    for y in 0..new.height {
+        for x in 0..new.width {
+            let n = (y * new.width + x) as usize * 4;
+            let o = (y < old.height && x < old.width).then(|| (y * old.width + x) as usize * 4);
+            for k in 0..4 {
+                let from = o.map_or(0, |o| old.rgba[o + k]);
+                rgba.push(part(from, keep).wrapping_add(part(new.rgba[n + k], add)));
+            }
+        }
+    }
+    Image {
+        width: new.width,
+        height: new.height,
+        rgba,
+    }
+}
+
+impl Renderer {
+    /// A standing character while a voice line's new picture comes in: the
+    /// old picture of the slot crossing over to the new one, or the new
+    /// one fading in from nothing where the slot was empty.
+    pub(crate) fn apeiria_vo_character(
+        &mut self,
+        assets: &mut Assets,
+        scene: &crate::scene::Scene,
+        slot: i32,
+        new: Arc<Image>,
+    ) -> Result<Arc<Image>> {
+        use crate::games::apeiria::vo::Part;
+        let Some(fade) = &scene.vo_fade else {
+            return Ok(new);
+        };
+        match fade.character(slot) {
+            Some(Part::Character { old: Some(o), .. }) => {
+                let from =
+                    self.character_with(assets, &o.body, o.face.as_deref(), o.cheeks.as_deref())?;
+                if from.rgba == new.rgba {
+                    return Ok(new);
+                }
+                Ok(Arc::new(cross_fade(&from, &new, fade.level())))
+            }
+            Some(Part::Character { old: None, .. }) => {
+                Ok(crate::games::apeiria::panels::faded(&new, fade.level()))
+            }
+            _ => Ok(new),
+        }
+    }
+
+    /// A voice line's new event picture (with its difference pictures)
+    /// coming in over the old one, above the characters.
+    pub(crate) fn apeiria_vo_picture(
+        &mut self,
+        canvas: &mut Canvas,
+        scene: &crate::scene::Scene,
+        assets: &mut Assets,
+    ) -> Result<()> {
+        let Some(fade) = scene.vo_fade.as_ref().filter(|f| f.old_picture().is_some()) else {
+            return Ok(());
+        };
+        let (w, h) = self.size();
+        let mut layer = Canvas::from_rgba(w, h, vec![0; w as usize * h as usize * 4]);
+        if let Some(bg) = &scene.background {
+            let img = assets.image(bg)?;
+            let x = (w as i32 - img.width as i32) / 2 + scene.background_offset.0;
+            let y = (h as i32 - img.height as i32) / 2 + scene.background_offset.1;
+            match scene.background_zoom {
+                0 | 100 => layer.draw(&img, x, y, false),
+                z if z > 100 => layer.draw_zoomed(&img, x as f32, y as f32, z as f32 / 100.0),
+                z => layer.draw_scaled(&img, x as f32, y as f32, z as f32 / 100.0),
+            }
+        }
+        for name in scene.overlays.values() {
+            let img = assets.image(name)?;
+            layer.draw(&img, 0, 0, true);
+        }
+        let img = Arc::new(Image {
+            width: w,
+            height: h,
+            rgba: layer.rgba,
+        });
+        canvas.draw_part(&img, (0, 0, w, h), 0, 0, false, fade.picture_alpha());
+        Ok(())
     }
 }

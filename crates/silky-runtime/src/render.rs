@@ -300,7 +300,7 @@ impl Renderer {
 
     /// Body with its expression and a second picture over that drawn on,
     /// cached.
-    fn character_with(
+    pub(crate) fn character_with(
         &mut self,
         assets: &mut Assets,
         body: &str,
@@ -639,7 +639,10 @@ impl Renderer {
         if let (None, Some(town)) = (&scene.background, &scene.town) {
             town.draw(&mut canvas, assets, self.language)?;
         }
-        if let Some(bg) = &scene.background {
+        // 景の海のアペイリア: a voice line's new event picture comes in over
+        // the old one, drawn below.
+        let (shown_bg, shown_overlays) = crate::games::apeiria::vo::picture_under(scene);
+        if let Some(bg) = shown_bg {
             let img = assets.image(bg)?;
             let (w, h) = self.size();
             let x = (w as i32 - img.width as i32) / 2 + scene.background_offset.0;
@@ -661,7 +664,7 @@ impl Renderer {
                 Paint::Picture(name) => canvas.draw(&assets.image(name)?, 0, 0, false),
             }
         }
-        for name in scene.overlays.values() {
+        for name in shown_overlays.values() {
             let img = assets.image(name)?;
             canvas.draw(&img, 0, 0, true);
         }
@@ -794,7 +797,7 @@ impl Renderer {
             canvas.draw(&img, 0, 0, false);
         }
         if let Some(holo) = scene.holo.as_ref().filter(|h| h.shown) {
-            self.draw_holo(&mut canvas, holo, assets)?;
+            self.draw_holo(&mut canvas, holo, scene.vo_fade.as_ref(), assets)?;
         }
         // Characters: canvas scaled by size percent, centred on the slot's
         // position; the top edge follows the engine's formula
@@ -825,6 +828,12 @@ impl Renderer {
         for (slot, c) in chars {
             let img =
                 self.character_with(assets, &c.body, c.face.as_deref(), c.cheeks.as_deref())?;
+            // 景の海のアペイリア: a voice line's new picture comes in.
+            let img = if self.title.is_apeiria() {
+                self.apeiria_vo_character(assets, scene, *slot, img)?
+            } else {
+                img
+            };
             // A character put up at a lower opacity.
             let img = if c.alpha < 255 {
                 let mut rgba = img.rgba.clone();
@@ -852,6 +861,7 @@ impl Renderer {
             canvas.draw_scaled(&img, x, y, s);
         }
         if self.title.is_apeiria() {
+            self.apeiria_vo_picture(&mut canvas, scene, assets)?;
             self.draw_panels(&mut canvas, &scene.panels, assets)?;
         }
         Ok(canvas)

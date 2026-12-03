@@ -9,6 +9,41 @@ use crate::ui::Button;
 use crate::{Extras, Result};
 
 impl Session {
+    /// 景の海のアペイリア: the next message ends the voice line's picture
+    /// change (see [`crate::games::apeiria::vo::flush`]).
+    pub(crate) fn apeiria_flush_vo(&mut self) {
+        let pending = std::mem::take(&mut self.vo_steps)
+            .into_iter()
+            .map(|(_, step)| step)
+            .collect();
+        crate::games::apeiria::vo::flush(&mut self.rt.scene, pending);
+        self.base = None;
+        self.frame = None;
+    }
+
+    /// 景の海のアペイリア: the changes of the voice line whose time has come
+    /// begin, and the ones under way go a tick on.
+    pub(crate) fn apeiria_play_vo(&mut self, clock: u64) {
+        use crate::games::apeiria::vo;
+        let n = self
+            .vo_steps
+            .iter()
+            .take_while(|(at, _)| *at <= clock)
+            .count();
+        let mut changed = false;
+        if n > 0 {
+            let at = self.vo_steps[0].0;
+            let due: Vec<_> = self.vo_steps.drain(..n).map(|(_, s)| s).collect();
+            vo::begin(&mut self.rt.scene, due, at);
+            changed = true;
+        }
+        changed |= vo::tick(&mut self.rt.scene, clock);
+        if changed {
+            self.base = None;
+            self.frame = None;
+        }
+    }
+
     /// A button of 景の海のアペイリア's extras.
     pub(crate) fn press_apeiria(&mut self, id: i32, _x: i32, _y: i32) -> Result<()> {
         use crate::games::apeiria::omake::{self, ids::*, View};

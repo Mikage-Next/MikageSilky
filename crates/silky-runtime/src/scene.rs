@@ -334,4 +334,8 @@ pub struct Scene {
     /// (景の海のアペイリア, command 993).
     #[serde(default)]
     pub quake_steps: Option<Vec<(i32, i32)>>,
+    /// 景の海のアペイリア: the pictures of a voice line coming in over the
+    /// old ones (command 1007). Not saved.
+    #[serde(skip)]
+    pub vo_fade: Option<crate::games::apeiria::vo::Fade>,
 }

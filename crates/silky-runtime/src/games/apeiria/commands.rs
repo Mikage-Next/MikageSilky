@@ -150,7 +150,7 @@ impl Runtime {
             PICTURE => self.apeiria_picture(vm, c),
             LONG_VOICE => self.long_voice(c),
             // (file): a picture changes a set time into the voice line
-            // (see [`super::vo`]); 1 ends the change at once.
+            // (see [`super::vo`]); 1 cancels it: nothing is applied.
             VOICE_PICTURE if c.sub == 0 => {
                 let steps = c
                     .str(0)
@@ -161,9 +161,8 @@ impl Runtime {
                 self.done()
             }
             VOICE_PICTURE if c.sub == 1 => {
-                for (_, step) in std::mem::take(&mut self.vo_steps) {
-                    step.apply(&mut self.scene);
-                }
+                self.vo_steps.clear();
+                self.vo_cancel = true;
                 self.done()
             }
             // (a, b, file) returns a timer, 1 stops one, 10 restarts one,
