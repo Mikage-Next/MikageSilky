@@ -100,6 +100,18 @@ impl TextRenderer {
         r
     }
 
+    /// Runs `f` with every character at the font's own advance, whatever
+    /// the renderer's own spacing: for text that is not set in cells.
+    pub fn with_own_advance<R>(&self, f: impl FnOnce(&Self) -> R) -> R {
+        let (old, half) = (self.wide_advance.get(), self.half_cells.get());
+        self.wide_advance.set(None);
+        self.half_cells.set(false);
+        let r = f(self);
+        self.wide_advance.set(old);
+        self.half_cells.set(half);
+        r
+    }
+
     fn font_for(&self, c: char) -> &Font {
         &self.fonts[self.font_index(c)]
     }

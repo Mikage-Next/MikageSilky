@@ -207,7 +207,23 @@ impl Panel {
         out
     }
 
+    /// Draws the panel. Its words are a dialog's, set at the font's own
+    /// advances: the cells of the message window would put every Latin
+    /// letter half a cell apart, and a narrow letter after a wide one (the
+    /// slider's end label) would land on it.
     pub fn draw(
+        &self,
+        canvas: &mut Canvas,
+        program: Option<&Program>,
+        text: Option<&TextRenderer>,
+    ) {
+        match text {
+            Some(tr) => tr.with_own_advance(|tr| self.draw_with(canvas, program, Some(tr))),
+            None => self.draw_with(canvas, program, None),
+        }
+    }
+
+    fn draw_with(
         &self,
         canvas: &mut Canvas,
         program: Option<&Program>,
@@ -411,5 +427,46 @@ mod tests {
         let (_, ox, _) = BUTTONS[1];
         p.down(ox + 5, BUTTON_Y + 5);
         assert_eq!(p.up(10, 10), None);
+    }
+
+    /// The panel's words keep the font's own advances while the renderer
+    /// sets the message window's text in cells, so a narrow letter after
+    /// a wide one (the I of the slider's end label) is not drawn over it.
+    #[test]
+    fn labels_ignore_the_message_cells() {
+        use crate::assets::Language;
+        use crate::render::TextLayout;
+        use silky_format::game::Title;
+        let Ok(font) = std::fs::read("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc") else {
+            return;
+        };
+        let program = Program {
+            dialog_texts: vec![
+                (SIZE_PAGE, MIN, "WIDE".into()),
+                (SIZE_PAGE, MAX, "MILL".into()),
+                (DIALOG, OK, "Wil".into()),
+            ],
+            ..Program::default()
+        };
+        let p = Panel::new(Display::Windowed, DEFAULT_SIZE, (1920, 1080));
+        let draw = |tr: &TextRenderer| {
+            let mut c = Canvas::new(1280, 720);
+            p.draw(&mut c, Some(&program), Some(tr));
+            c.rgba
+        };
+        let plain = TextRenderer::new(std::slice::from_ref(&font)).unwrap();
+        let mut cells = TextRenderer::new(&[font]).unwrap();
+        let layout = TextLayout::for_title(Title::Nanairo, Language::SimplifiedChinese);
+        assert!(layout.cells);
+        cells.set_wide_advance(Some(layout.wide_advance));
+        cells.set_half_cells(true);
+        // The cells do space these words otherwise.
+        assert_ne!(plain.width("WIDE", 16.0), cells.width("WIDE", 16.0));
+        assert!(draw(&plain) == draw(&cells));
+        // And the renderer keeps its cells after the panel.
+        assert_eq!(
+            cells.width("WIDE", 16.0),
+            4.0 * 16.0 * layout.wide_advance / 2.0
+        );
     }
 }
