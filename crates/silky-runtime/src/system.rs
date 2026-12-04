@@ -77,8 +77,13 @@ pub struct Settings {
     /// Message window tint and opacity, 0..1.
     pub window_color: [f32; 3],
     pub window_opacity: f32,
-    /// Kept for the settings screen; the window never moves here.
+    /// The message window stays in place. なないろリンカネーション's window
+    /// can be dragged when it is off (`/Config/MesWnd/IsMove`); for the
+    /// other games it is kept for the settings screen.
     pub fixed_window: bool,
+    /// なないろリンカネーション: the message window's top once it was
+    /// dragged (`/Config/MesWnd/Pos`).
+    pub window_top: Option<i32>,
     /// きまぐれテンプテーション2's bar pin (`/Config/MenuLock/Enable`): the
     /// buttons stay up; else they slide away while the pointer is above
     /// them.
@@ -137,6 +142,7 @@ impl Default for Settings {
             window_color: [0.0, 0.0, 0.0],
             window_opacity: 0.5,
             fixed_window: false,
+            window_top: None,
             menu_lock: true,
             effect_speed: 0,
             confirm: [true; 9],
@@ -207,6 +213,12 @@ impl Settings {
             // `/Config/AutoContinue/Enable` read 1 when not set).
             s.keep_skip_after_choices = true;
             s.keep_auto_after_choices = true;
+            // The message window is fixed (`/Config/MesWnd/IsMove` is 0 in
+            // a new install's configuration) and the balloons of the
+            // window buttons are on (`/Config/MesHelp/Enable` reads 1 when
+            // not set).
+            s.fixed_window = true;
+            s.tooltips = true;
         } else {
             s.window_opacity = 0.6;
         }

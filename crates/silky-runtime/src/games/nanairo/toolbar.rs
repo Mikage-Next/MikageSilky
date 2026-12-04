@@ -99,6 +99,18 @@ pub struct BarState {
     pub read: bool,
     /// A selection is up.
     pub at_selection: bool,
+    /// The button whose balloon was put away by a press, until the
+    /// pointer leaves it.
+    pub tip_off: Option<i32>,
+    /// How far the message window was dragged from its place (up is
+    /// negative).
+    pub shift: i32,
+    /// A drag of the message window under way.
+    pub drag: Option<super::drag::Drag>,
+    /// The window menu's state.
+    pub menu: super::menu::MenuState,
+    /// The window settings panel, while it is open.
+    pub panel: Option<super::panel::Panel>,
 }
 
 /// The shared bar id of a program id.
@@ -265,6 +277,11 @@ impl Session {
         n.read = self.rt.read_before;
         n.at_selection = self.state == State::Choice;
         n.scene_skip_set = self.rt.config_value(SCENE_SKIP_PATH, 0) == 1;
+        n.shift = super::drag::shift(&self.rt.system.settings);
+        self.renderer.nanairo_shift = n.shift;
+        if let Some(b) = self.layout.nanairo_bar() {
+            b.set_shift(n.shift);
+        }
         self.ui.loop_voice = self.rt.system.settings.voice_loop;
         let after = (
             self.ui.nanairo.clone(),
@@ -430,6 +447,8 @@ impl Session {
         if greyed(&self.ui, i) {
             return Ok(());
         }
+        // A press puts the balloon away.
+        self.ui.nanairo.tip_off = Some(i);
         if let Some(file) = sound(i) {
             self.nanairo_sound(file);
         }

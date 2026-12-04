@@ -1355,6 +1355,9 @@ impl Session {
     /// Pointer moved to (x, y) in screen pixels.
     pub fn pointer_move(&mut self, x: i32, y: i32) {
         self.ui.pointer = (x, y);
+        if self.nanairo_pointer_move(x, y) {
+            return;
+        }
         // A bar of the music mode follows the pointer while held.
         if let (Some(Button::Kimaten1(id)), Some(k)) = (
             self.ui.pressed,
@@ -1442,6 +1445,9 @@ impl Session {
     /// Primary button pressed at (x, y). On the map jump a press on a
     /// place chooses it at once; its release does nothing.
     pub fn pointer_down(&mut self, x: i32, y: i32) -> Result<()> {
+        if self.nanairo_pointer_down(x, y)? {
+            return Ok(());
+        }
         if self.menu_sliding() {
             self.press_done = true;
             return Ok(());
@@ -1648,6 +1654,11 @@ impl Session {
 
     /// Primary button released at (x, y): a click.
     pub fn pointer_up(&mut self, x: i32, y: i32) -> Result<()> {
+        if self.nanairo_pointer_up(x, y)? {
+            self.press_done = false;
+            self.ui.pressed = None;
+            return Ok(());
+        }
         if std::mem::take(&mut self.press_done) {
             return Ok(());
         }
@@ -1837,6 +1848,9 @@ impl Session {
     /// Secondary click: closes a dialog or screen, else does what the
     /// settings say (hide the message window by default).
     pub fn secondary_click(&mut self) -> Result<()> {
+        if self.nanairo_close_panel() {
+            return Ok(());
+        }
         if self.roll_cancel() {
             return Ok(());
         }
@@ -1886,6 +1900,9 @@ impl Session {
     /// Escape: ends the walk on the map, closes what is up, or on the
     /// mail forward screen does what a secondary click does.
     pub fn escape(&mut self) -> Result<()> {
+        if self.nanairo_close_panel() {
+            return Ok(());
+        }
         if self.roll_cancel() {
             return Ok(());
         }
@@ -4072,6 +4089,7 @@ impl Session {
         if self.nanairo_sync_bar() {
             self.frame = None;
         }
+        self.nanairo_menu_tick()?;
         if self.playing_marked && !self.rt.voice_playing() {
             match self.voice_queue.pop_front() {
                 Some(file) => self.rt.replay_voice(&file)?,
@@ -4621,6 +4639,7 @@ impl Session {
                 self.screens
                     .draw_dialog(&mut frame, &mut self.rt.assets, &self.ui, d, font)?;
             }
+            self.nanairo_draw_panel(&mut frame);
             // The game's own pointer is above everything.
             self.sync_cursor();
             if self.rt.cursor.shown() {

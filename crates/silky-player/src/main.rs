@@ -6,6 +6,7 @@
 //! no GPU), letterboxed to 16:9. The GPU also draws E-mote characters.
 
 mod gpu;
+mod menu;
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -16,16 +17,17 @@ use anyhow::{Context as _, Result};
 use clap::Parser;
 use silky_format::game::Game;
 use silky_runtime::audio::Mixer;
+use silky_runtime::games::nanairo::menu::{Display, Request};
 use silky_runtime::render::Canvas;
 use silky_runtime::save::Saves;
 use silky_runtime::text::TextRenderer;
 use silky_runtime::{Config, Language, Session, State};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -169,7 +171,10 @@ fn main() -> Result<()> {
         held: 0,
         fast: false,
         ctrl: false,
+        alt: false,
+        shift: false,
         ime: false,
+        menu: None,
         error: None,
     };
     event_loop.run_app(&mut app)?;
@@ -274,8 +279,13 @@ struct App {
     fast: bool,
     /// Ctrl is held (Ctrl+V pastes).
     ctrl: bool,
+    /// Alt and Shift are held (the keys of the game's key table).
+    alt: bool,
+    shift: bool,
     /// The input method is on (the name entry).
     ime: bool,
+    /// The window menu of the games that have one.
+    menu: Option<menu::WindowMenu>,
     error: Option<anyhow::Error>,
 }
 
@@ -344,6 +354,7 @@ impl App {
         if self.session.state() == State::Ended {
             event_loop.exit();
         }
+        self.window_requests();
         if let Some(v) = &self.view {
             // English types on the keyboard; only the other languages
             // use the input method.
@@ -354,6 +365,83 @@ impl App {
             }
             v.window.request_redraw();
         }
+    }
+}
+
+impl App {
+    /// Carries out what the game asked of the window (display mode, size)
+    /// and greys and checks the menu as the game is now.
+    fn window_requests(&mut self) {
+        let Some(view) = &self.view else {
+            return;
+        };
+        let w = &view.window;
+        for r in self.session.nanairo_take_requests() {
+            match r {
+                Request::Display(Display::Windowed) => {
+                    w.set_minimized(false);
+                    w.set_fullscreen(None);
+                    if let Some(m) = &self.menu {
+                        m.set_visible(w, true);
+                    }
+                }
+                Request::Display(Display::FullScreen) => {
+                    w.set_minimized(false);
+                    if let Some(m) = &self.menu {
+                        m.set_visible(w, false);
+                    }
+                    w.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                }
+                Request::Display(Display::Minimised) => w.set_minimized(true),
+                Request::WindowSize(width, height) => {
+                    let _ = w.request_inner_size(PhysicalSize::new(width, height));
+                }
+            }
+        }
+        if let Some(m) = &self.menu {
+            m.sync(&self.session);
+        }
+    }
+
+    /// Tells the game the window's size, and the display mode when the
+    /// system changed it (shown again after being minimised, full screen
+    /// left by the system).
+    fn window_changed(&mut self) {
+        let Some(view) = &self.view else {
+            return;
+        };
+        let w = &view.window;
+        let size = w.inner_size();
+        let largest = w
+            .current_monitor()
+            .map(|m| m.size())
+            .unwrap_or(PhysicalSize::new(0, 0));
+        self.session
+            .nanairo_set_window_size((size.width, size.height), (largest.width, largest.height));
+        let (mode, before) = self.session.nanairo_display();
+        let minimised = w.is_minimized() == Some(true);
+        let now = match mode {
+            Display::Minimised if !minimised && size.width > 0 => before,
+            Display::FullScreen if !minimised && w.fullscreen().is_none() => Display::Windowed,
+            Display::Windowed if w.fullscreen().is_some() => Display::FullScreen,
+            m => m,
+        };
+        if now != mode {
+            self.session.nanairo_display_changed(now);
+            if let Some(m) = &self.menu {
+                m.set_visible(w, now != Display::FullScreen);
+                m.sync(&self.session);
+            }
+        }
+    }
+}
+
+/// The Windows key code of a key the game's key table may hold.
+fn virtual_key(k: &Key) -> Option<u16> {
+    match k {
+        Key::Named(NamedKey::Enter) => Some(0x0d),
+        Key::Named(NamedKey::F4) => Some(0x73),
+        _ => None,
     }
 }
 
@@ -374,8 +462,12 @@ impl ApplicationHandler for App {
         if self.view.is_some() {
             return;
         }
+        let title = self
+            .session
+            .nanairo_window_title()
+            .unwrap_or_else(|| "Silky Player".to_string());
         let attrs = Window::default_attributes()
-            .with_title("Silky Player")
+            .with_title(title)
             .with_inner_size(LogicalSize::new(1280, 720))
             .with_min_inner_size(LogicalSize::new(320, 180));
         let window = match event_loop.create_window(attrs) {
@@ -405,19 +497,30 @@ impl ApplicationHandler for App {
                 Err(e) => return self.fail(event_loop, anyhow::anyhow!("{e}")),
             },
         };
+        self.menu = menu::WindowMenu::new(&self.session, &window);
         let size = window.inner_size();
         self.view = Some(View {
             window,
             output,
             rect: letterbox(size.width, size.height),
         });
+        self.window_changed();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => {
-                self.session.flush_system();
-                event_loop.exit();
+            // なないろリンカネーション asks first, and ignores the close
+            // button while a box is up.
+            WindowEvent::CloseRequested => match self.session.close_requested() {
+                Ok(true) => {
+                    self.session.flush_system();
+                    event_loop.exit();
+                }
+                r => self.after_input(event_loop, r.map(|_| ())),
+            },
+            WindowEvent::Focused(true) => {
+                self.window_changed();
+                self.after_input(event_loop, Ok(()));
             }
             WindowEvent::RedrawRequested => {
                 if let Err(e) = self.redraw() {
@@ -425,6 +528,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Resized(_) => {
+                self.window_changed();
                 if let Some(v) = &self.view {
                     v.window.request_redraw();
                 }
@@ -475,6 +579,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.ctrl = m.state().control_key();
+                self.alt = m.state().alt_key();
+                self.shift = m.state().shift_key();
                 self.session.set_ctrl(self.ctrl);
                 self.fast = m.state().shift_key() || m.state().control_key();
                 self.session.set_held_keys(self.held, self.fast);
@@ -489,6 +595,17 @@ impl ApplicationHandler for App {
                 if let Key::Named(k) = event.logical_key {
                     self.held |= arrow_bit(k);
                     self.session.set_held_keys(self.held, self.fast);
+                }
+                // The game's key table (Alt+F4, Alt+Enter).
+                if self.alt && !event.repeat {
+                    let cmd = virtual_key(&event.logical_key).and_then(|k| {
+                        self.session
+                            .nanairo_key_command(k, true, self.ctrl, self.shift)
+                    });
+                    if let Some(cmd) = cmd {
+                        let r = self.session.nanairo_menu_command(cmd);
+                        return self.after_input(event_loop, r);
+                    }
                 }
                 // Ctrl+V pastes on the screens that take text, once per
                 // press; the runtime has no clipboard code.
@@ -556,13 +673,22 @@ impl ApplicationHandler for App {
         // Timers wake a little early or late (on Windows in steps of about
         // 15.6 ms), so a tick goes out when the frame is nearly due, and
         // only whole milliseconds are taken off the clock.
+        let chosen = self.menu.as_ref().map(|m| m.chosen()).unwrap_or_default();
+        for id in chosen {
+            let r = self.session.nanairo_menu_command(id);
+            self.after_input(event_loop, r);
+        }
         let now = Instant::now();
         let ms = now.duration_since(self.last_tick).as_millis() as u64;
         if now + FRAME_SLACK >= self.last_tick + FRAME && ms > 0 {
             self.last_tick += Duration::from_millis(ms);
             match self.session.tick(ms) {
                 Ok(true) => self.after_input(event_loop, Ok(())),
-                Ok(false) => {}
+                Ok(false) => {
+                    if let Some(m) = &self.menu {
+                        m.sync(&self.session);
+                    }
+                }
                 Err(e) => return self.fail(event_loop, e),
             }
         }

@@ -2365,7 +2365,7 @@ impl Layout {
             return Ok(());
         }
         if let Some(n) = &self.nanairo {
-            return n.draw(canvas, assets, ui);
+            return n.draw(canvas, assets, ui, text);
         }
         if let Some(d) = &self.doujin {
             let help = text.filter(|_| ui.tooltips).map(|t| (t, self.language));

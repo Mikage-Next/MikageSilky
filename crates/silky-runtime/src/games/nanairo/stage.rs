@@ -180,13 +180,15 @@ const PORTRAIT_AT: (f32, f32) = (0.0, 448.0);
 const NAME_AT: (f32, f32) = (super::window::TEXT_LEFT, (super::window::TOP + 80) as f32);
 const NAME_SIZE: f32 = 22.0;
 
-/// Draws the face window and the speaker's name.
+/// Draws the face window and the speaker's name (`shift` pixels from its
+/// place, with the dragged message window).
 pub fn draw(
     canvas: &mut Canvas,
     assets: &mut Assets,
     scene: &Scene,
     text: Option<&TextRenderer>,
     fade: f32,
+    shift: i32,
 ) -> Result<()> {
     let alpha = (fade.clamp(0.0, 1.0) * 255.0) as u8;
     if let (true, Some((body, face))) = (scene.portrait_visible, &scene.portrait) {
@@ -200,7 +202,14 @@ pub fn draw(
         }
     }
     if let (Some(name), Some(tr)) = (&scene.speaker_name, text) {
-        tr.draw_line(canvas, name, NAME_AT.0, NAME_AT.1, NAME_SIZE, [255; 4]);
+        tr.draw_line(
+            canvas,
+            name,
+            NAME_AT.0,
+            NAME_AT.1 + shift as f32,
+            NAME_SIZE,
+            [255; 4],
+        );
     }
     Ok(())
 }

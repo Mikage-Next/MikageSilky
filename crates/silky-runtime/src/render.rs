@@ -198,6 +198,9 @@ pub struct Renderer {
     tinted: HashMap<((u32, u32, u32, u32), [u8; 3]), Arc<Image>>,
     /// Message window colour (RGB, 0..1) and opacity (settings).
     pub window: ([f32; 3], f32),
+    /// なないろリンカネーション: how far its message window was dragged
+    /// from its place.
+    pub(crate) nanairo_shift: i32,
     /// Output pixels per game pixel, for text (see [`Canvas::present`]).
     pub scale: f32,
     /// Frames are recorded for a GPU compositor instead of drawn.
@@ -246,6 +249,7 @@ impl Renderer {
             characters: HashMap::new(),
             tinted: HashMap::new(),
             window: ([0.0; 3], WINDOW_OPACITY as f32 / 255.0),
+            nanairo_shift: 0,
             scale: 1.0,
             record: false,
             title: Title::Fuyukuru,
@@ -1090,12 +1094,13 @@ impl Renderer {
             let band = self.tinted(&parts, window::BAND, rgb);
             let alpha = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
             let part = (0, 0, band.width, band.height);
-            canvas.draw_part(&band, part, 0, window::TOP, false, alpha);
+            let dy = self.nanairo_shift;
+            canvas.draw_part(&band, part, 0, window::TOP + dy, false, alpha);
             let fade = crate::games::nanairo::effects::window_fading(&scene.effects)
                 .map_or(1.0, |a| a as f32 / 255.0);
-            crate::games::nanairo::stage::draw(&mut canvas, assets, scene, self.text(), fade)?;
+            crate::games::nanairo::stage::draw(&mut canvas, assets, scene, self.text(), fade, dy)?;
             if text {
-                self.draw_text_at(&mut canvas, scene, None, (0, 0));
+                self.draw_text_at(&mut canvas, scene, None, (0, dy));
             }
         } else if scene.text.is_some() && window && self.title == Title::Kimaten2 {
             self.kimaten2_window(&mut canvas, scene, assets)?;
