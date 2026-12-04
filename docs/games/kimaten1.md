@@ -105,7 +105,7 @@ Cells of `message_p.akb`: x = 682 + 44 × id, y = 440 + 36 × row (row 0 normal,
 | 6 | History | busy, no log lines | backlog | OK |
 | 7 | Auto | skipping, fast; on while auto read | flips `/Config/AutoRead` | OK |
 | 8 | Read skip | skipping; on while `/Config/OneMes` | flips it | OK |
-| 9 | Skip all | fast; on while skipping | flips the skip flag (a running jump stops) | OK |
+| 9 | Skip all | fast; on while skipping | flips the skip flag (ignored while the jump runs) | OK |
 | 10 | Settings | busy | settings, on the page last left (`/Config/TopPage`) | OK |
 | 11 | Notebook | skipping, fast at a message, replay, byte 899 off | notebook screen | OK |
 | 12 | Fold | skipping, read skip | folds or unfolds the bar | OK |
@@ -152,16 +152,21 @@ The exe's window has a Win32 menu bar (resource 105):
 | ヘルプ | 電子マニュアル | opens the manual in the game folder |
 | ヘルプ | バージョン情報 | version window |
 
-Keys (accelerator table 108): Alt+F4 quits, Alt+Enter switches between full screen and a window, F1 flips auto read (no sound). Both were confirmed under Wine. Ours takes F1; the player has no full screen switch, so Alt+Enter does nothing. The window's close command does what ゲームの終了 does; clicks on the window icon are ignored. Menu 103 belongs to a debug build and is never loaded.
+Keys (accelerator table 108): Alt+F4 quits, Alt+Enter switches between full screen and a window, F1 flips auto read (no sound). Both were confirmed under Wine. Ours takes F1; our player has no window menu and no Alt+Enter for this game. The window's close command does what ゲームの終了 does; clicks on the window icon are ignored. Menu 103 belongs to a debug build and is never loaded.
 
-### Not done yet
+### Kept from one run to the next
 
-- Our player has no menu bar and no Alt+Enter key.
-- Continue is lit whenever a save exists; the exe follows the latest-save record, which deleting that slot clears.
-- The bar's folded state is not kept in `/Config/MesWnd/WndOpen`.
-- Read skip is not kept in `/Config/OneMes` from one run to the next.
-- Right-click mode 3 flips the setting but does not start our read skip.
-- Not checked under Wine yet: the short press picture (row 2), the layer of `skip.akb`, and the jump itself (the test save made the exe quit by itself, so the jump rests on the exe's code).
+- Full screen: the exe keeps the window's mode in `/Screen/Status` (1 windowed, 2 full screen, 3 minimised), written whenever it changes, and posts its full screen command at start-up when the value is 2. The settings screen has no choice for it (only the menu and Alt+Enter change it). Ours keeps the same flag and starts full screen from it; leaving full screen through the system keeps windowed for next time. Under Wine, Status 2 showed a 1280 by 739 window for about 0.9 s (the exe's own loading) before it went full screen; ours switches as soon as the window is up. Status 3 starts in a window, as in ours.
+- Continue: lit by the latest-save record. A save to a numbered slot or the quick save sets it (the auto save does not); deleting that slot, or clearing all, clears it, even while other saves are left. Under Wine, saving to slot 3 and then quick saving set it twice, and deleting only the quick save left Continue grey after a restart. Saves made before ours kept this record leave Continue grey until the next save.
+- The bar's fold state is kept in `/Config/MesWnd/WndOpen`: the fold button writes it, and the window takes it up when it opens or a save is loaded. Turning read skip on with button 8 unfolds the bar without writing it.
+- Read skip is `/Config/OneMes`. The value stays in the file, but neither a new game nor a load starts read skip from it (a load writes 0). Right-click mode 3 turns it on or off like button 8, but leaves the bar folded if it was; under Wine the read line passed, the skip stopped at the unread one, and the file kept OneMes 1 and WndOpen 0.
+- A press shows row 2 while the button is held and row 0 when it is let go; the hover row comes back at the next hover check (under Wine 0.4 s later, after a quick save; ours at the next frame).
+
+### The jump under Wine
+
+From a save with two read lines ahead: the skip picture went up (`skip.akb`, type 2, priority 75), the read lines passed, and at the unread line the jump ended. The exe then saves to slot 121 and loads it again at once, so that line starts over and waits; ours ends in place at the same line. A second jump with that line read ran on to the action menu. Skip all pressed during the jump did nothing (the exe leaves the jump running while the scene skip setting is on); ours ignores it too.
+
+Under Wine the bar's load button was grey right after loading the test save. The exe greys it by a "some save exists" variable kept with the saved variables, which the built save had at 0; ours looks at the slots, so with real saves the two agree.
 
 ## E-mote
 
@@ -462,3 +467,7 @@ Addresses in `kimaten.exe` of the build above. The code itself does not name the
 | Latest-save record: set, cleared by delete and clear all | 0x488ac0, 0x486e60, 0x487210 |
 | Menu bar: load (menu 105), command handler, window procedure, accelerators (table 108), close item | 0x4c4350, 0x4ddc10, 0x4c3a10, 0x4c4950, 0x4d7d50, 0x4bf660 |
 | Read skip: on-press flag set and cleared, message start sync, cleared at a selection screen unless `/Config/SkipContinue/Enable` | 0x473760, 0x4737b7, 0x476778, 0x4424c0, 0x49e700 |
+| Display mode: start-up (`/Screen/Status` 2 posts full screen), `Status` writes (3, 2, 1), full and window switch | 0x4dd1e0, 0x4dd3f0, 0x4dd480, 0x4dd570, 0x4c4820, 0x4c4850 |
+| Menu rule table init (table 0x5703b0), pending-request consumer | 0x425cf0, 0x49f4d0 |
+| `/Config/OneMes` watcher (unfolds and writes `WndOpen`), load turning read skip off | 0x471e60, 0x47c7f0, 0x4ac9c0 |
+| Quick save (slot 100), auto save (slot 110), `onemes.dat` bit set and test, sprite create | 0x488510, 0x4886c0, 0x4af520, 0x4af5c0, 0x4b1ec0 |

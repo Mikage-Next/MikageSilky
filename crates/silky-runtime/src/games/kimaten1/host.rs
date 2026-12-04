@@ -2,7 +2,7 @@
 
 use silky_vm::{Flow, Value};
 
-use crate::host::{flip_config, frames_ms, k1_fade_skipped, screen, Runtime, SCREEN};
+use crate::host::{frames_ms, k1_fade_skipped, screen, Runtime, SCREEN};
 
 impl Runtime {
     /// The effect speed setting of きまぐれテンプテーション
@@ -45,11 +45,6 @@ impl Runtime {
     /// Keeps the settings page shown, for the next time they open.
     pub(crate) fn k1_set_top_page(&mut self, sound: bool) {
         self.xml_set("/Config/TopPage", sound as i32);
-    }
-
-    /// Turns a 0 or 1 configuration value over; any other value stays.
-    pub(crate) fn k1_flip_config(&mut self, path: &str) {
-        flip_config(&mut self.xml, path);
     }
 
     /// きまぐれテンプテーション's fades: with scene skip on they do

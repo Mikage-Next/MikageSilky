@@ -10,6 +10,7 @@ mod areasel;
 mod cgdata;
 mod chrome;
 pub(crate) mod commands;
+pub mod display;
 pub mod effects;
 mod emote;
 mod exselect;

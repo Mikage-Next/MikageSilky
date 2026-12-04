@@ -163,6 +163,9 @@ pub struct Session {
     save_comment: String,
     /// 同級生 Remake's system menu screens.
     pub(crate) douk_system: Option<crate::games::doukyuusei::system::System>,
+    /// きまぐれテンプテーション's display mode and the requests for the
+    /// player's window.
+    pub(crate) k1_display: crate::games::kimaten1::display::DisplayState,
 }
 
 pub(crate) struct MoviePlay {
@@ -305,6 +308,7 @@ impl Session {
             clicked: None,
             save_comment: String::new(),
             douk_system,
+            k1_display: Default::default(),
         };
         s.restart()?;
         Ok(s)
@@ -337,6 +341,7 @@ impl Session {
         };
         self.settings_changed(old);
         self.rt.system_changed = false;
+        self.k1_saves_set();
     }
 
     /// Records frames for a GPU compositor ([`crate::canvas::Op`]) instead
@@ -434,6 +439,7 @@ impl Session {
             saves.push_quick();
         }
         saves.write_with_comment(slot, state, thumb.as_ref(), comment)?;
+        self.k1_saved(slot);
         self.ui.has_saves = true;
         self.ui.has_quick |= slot == save::QUICK;
         Ok(())
@@ -529,6 +535,7 @@ impl Session {
             waiting: true,
             ..Ui::default()
         };
+        self.k1_take_kept();
         self.state = State::Text;
         self.shown_ms = 0;
         self.reveal_all = true;
@@ -560,6 +567,9 @@ impl Session {
 
     /// Loads the newest save, if any.
     pub fn load_latest(&mut self) -> Result<()> {
+        if let Some(slot) = self.k1_latest_slot() {
+            return self.load(&slot);
+        }
         let latest = self
             .saves
             .as_ref()
@@ -617,6 +627,7 @@ impl Session {
             has_saves: self.ui.has_saves,
             ..Ui::default()
         };
+        self.k1_take_kept();
         self.run()
     }
 
@@ -746,6 +757,7 @@ impl Session {
                             .filter(|&&(_, var)| self.vm.var_b(var) == 0)
                             .map(|&(entry, _)| entry)
                             .collect();
+                        self.k1_sync_continue();
                         self.ui.auto = false;
                         self.ui.skip = false;
                         break;
@@ -3197,12 +3209,14 @@ impl Session {
                 if let Some(saves) = &self.saves {
                     saves.delete(&slot)?;
                 }
+                self.k1_save_deleted(Some(&slot));
                 self.refresh_screen();
             }
             Action::DeleteAll => {
                 if let Some(saves) = &self.saves {
                     saves.delete_all()?;
                 }
+                self.k1_save_deleted(None);
                 self.refresh_screen();
             }
             Action::Jump(i) => {
@@ -3892,6 +3906,7 @@ impl Session {
                 if self.layout.is_kimaten1() {
                     self.ui.k1_fold = Some((!self.ui.ring_closed, self.ui.clock));
                 }
+                self.k1_bar_folded();
             }
             Button::Bar(id) => match id {
                 bar::AUTO => {
@@ -3906,12 +3921,12 @@ impl Session {
                     self.skip_to_choice = false;
                     self.ui.auto = false;
                 }
+                // きまぐれテンプテーション: a running jump goes on whatever
+                // skip-all does (read lines pass while the scene skip
+                // setting is on), so the press changes nothing.
+                bar::SKIP_ALL if self.layout.is_kimaten1() && self.jump_running() => {}
                 bar::SKIP_ALL => {
-                    // きまぐれテンプテーション: the jump and skip-all share
-                    // one flag, so the button stops a running jump.
-                    let jump = self.layout.is_kimaten1() && self.jump_running();
-                    self.ui.skip = !(self.ui.skip && self.ui.skip_all) && !jump;
-                    self.rt.jump_scene_skip &= !jump;
+                    self.ui.skip = !(self.ui.skip && self.ui.skip_all);
                     self.ui.skip_all = self.ui.skip;
                     self.skip_to_choice = false;
                     self.ui.auto = false;

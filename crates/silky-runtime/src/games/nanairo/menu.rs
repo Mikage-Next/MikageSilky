@@ -19,6 +19,7 @@
 //! [`Session::nanairo_take_requests`] hands back.
 
 use super::program::{MenuEntry, Program};
+pub use crate::display::{Display, Request};
 use crate::screens::Action;
 use crate::session::{Session, State};
 use crate::Result;
@@ -46,31 +47,11 @@ pub mod command {
 /// Variable G 55: bit 4 enables the title command, bit 8 the settings.
 const MENU_VAR: usize = 55;
 
-/// The window's display mode (the program numbers them 1, 2 and 3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Display {
-    /// 1: a window with the menu bar.
-    #[default]
-    Windowed,
-    /// 2: the picture over the whole screen, with no menu bar.
-    FullScreen,
-    /// 3: minimised.
-    Minimised,
-}
-
 /// What a menu command shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemState {
     pub enabled: bool,
     pub checked: bool,
-}
-
-/// What the player is to do with its window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Request {
-    Display(Display),
-    /// The window's inner size in the windowed mode.
-    WindowSize(u32, u32),
 }
 
 /// Requests left by commands until the scene lets the game take them up.

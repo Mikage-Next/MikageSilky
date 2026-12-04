@@ -35,7 +35,7 @@ impl Session {
                 self.rt.xml_set("/Config/AutoRead", on);
             }
             2 => self.k1_answer(bar_click(bar::CONFIG))?,
-            3 => self.rt.k1_flip_config("/Config/OneMes"),
+            3 => self.k1_read_skip_flip(),
             4 if self.ui.has_saves => self.k1_answer(bar_click(bar::LOAD))?,
             4 => self.k1_answer(bar_click(bar::CONFIG))?,
             5 => self.k1_answer(bar_click(bar::SAVE))?,
@@ -440,7 +440,9 @@ impl Session {
             return;
         }
         let at_choice = !self.ui.choices.is_empty() || self.ui.k1.is_some();
-        if at_choice && !self.rt.system.settings.keep_skip_after_choices {
+        if self.state == State::Title {
+            // The title and its extras leave the mode as it is.
+        } else if at_choice && !self.rt.system.settings.keep_skip_after_choices {
             self.ui.k1_read_wait = false;
         } else if self.state == State::Text && self.rt.read_before && !self.ui.skip {
             self.ui.k1_read_wait = false;
@@ -483,6 +485,8 @@ impl Session {
             return;
         }
         let file = match b {
+            // A running jump takes no press on skip all (the jump goes on).
+            Button::Bar(crate::ui::bar::SKIP_ALL) if self.ui.skip && self.skip_to_choice => return,
             Button::Bar(action) => crate::games::kimaten1::window::press_sound(action),
             Button::Title(_) => crate::games::kimaten1::chrome::OK_SOUND,
             _ => return,
@@ -527,6 +531,7 @@ impl Session {
     pub(crate) fn k1_refresh_bar(&mut self) -> bool {
         use crate::games::kimaten1::window::{cells, Facts};
         self.k1_read_skip_goes_on();
+        self.k1_keep_read_skip();
         let jumping = self.skip_to_choice;
         let f = Facts {
             skipping: self.ui.skip && (self.ui.skip_all || jumping),
@@ -544,5 +549,195 @@ impl Session {
         };
         let c = Some(cells(&f));
         std::mem::replace(&mut self.ui.k1_bar, c) != c
+    }
+
+    /// Read skip turned on or off by the right-click setting: as its
+    /// button, but the bar stays as it is (folded or not).
+    pub(crate) fn k1_read_skip_flip(&mut self) {
+        let (closed, fold) = (self.ui.ring_closed, self.ui.k1_fold);
+        self.k1_read_skip_press();
+        self.ui.ring_closed = closed;
+        self.ui.k1_fold = fold;
+    }
+
+    /// The fold button was pressed: the bar's state is kept
+    /// (`/Config/MesWnd/WndOpen`). Unfolding by turning read skip or skip
+    /// all on is not kept.
+    pub(crate) fn k1_bar_folded(&mut self) {
+        if self.layout.is_kimaten1() {
+            self.k1_keep_bar_open(!self.ui.ring_closed);
+        }
+    }
+
+    fn k1_keep_bar_open(&mut self, open: bool) {
+        self.rt.xml_set("/Config/MesWnd/WndOpen", open as i32);
+        let st = &mut self.rt.system.settings;
+        if st.bar_open != open {
+            st.bar_open = open;
+            self.rt.system_changed = true;
+        }
+    }
+
+    /// Read skip is `/Config/OneMes`. The value is kept in the file, but
+    /// neither a new start nor a load takes it up. The title leaves it as
+    /// it is.
+    fn k1_keep_read_skip(&mut self) {
+        if self.state == State::Title {
+            return;
+        }
+        let on =
+            (self.ui.skip && !self.ui.skip_all && !self.skip_to_choice) || self.ui.k1_read_wait;
+        self.rt.xml_set("/Config/OneMes", on as i32);
+    }
+
+    /// The window opens with the bar folded or not, as kept.
+    pub(crate) fn k1_take_kept(&mut self) {
+        if !self.layout.is_kimaten1() {
+            return;
+        }
+        self.ui.ring_closed = !self.rt.system.settings.bar_open;
+        self.k1_sync_continue();
+    }
+
+    /// The save folder was set and the settings read.
+    pub(crate) fn k1_saves_set(&mut self) {
+        self.k1_take_kept();
+        self.k1_display_start();
+    }
+
+    /// A save was made in `slot`: a manual or quick save becomes the
+    /// latest one, which the title's continue loads.
+    pub(crate) fn k1_saved(&mut self, slot: &str) {
+        use crate::save::Kind;
+        if !self.layout.is_kimaten1() || matches!(Kind::of(slot), Some((Kind::Auto, _)) | None) {
+            return;
+        }
+        self.rt.system.latest_save = Some(slot.to_string());
+        self.rt.system_changed = true;
+        self.k1_sync_continue();
+    }
+
+    /// A save was deleted (`None`: all of them). Deleting the latest one
+    /// leaves continue with nothing to load.
+    pub(crate) fn k1_save_deleted(&mut self, slot: Option<&str>) {
+        if !self.layout.is_kimaten1() {
+            return;
+        }
+        let latest = &mut self.rt.system.latest_save;
+        if latest.is_some() && (slot.is_none() || latest.as_deref() == slot) {
+            *latest = None;
+            self.rt.system_changed = true;
+        }
+        self.k1_sync_continue();
+    }
+
+    /// The slot the title's continue loads, if there is a latest save.
+    pub(crate) fn k1_latest_slot(&self) -> Option<String> {
+        if !self.layout.is_kimaten1() {
+            return None;
+        }
+        self.rt.system.latest_save.clone()
+    }
+
+    /// Continue is lit by the record of the latest save, not by any save.
+    pub(crate) fn k1_sync_continue(&mut self) {
+        if !self.layout.is_kimaten1() {
+            return;
+        }
+        let id = crate::ui::title::CONTINUE;
+        let locked = &mut self.ui.locked_titles;
+        locked.retain(|&t| t != id);
+        if self.rt.system.latest_save.is_none() {
+            locked.push(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::display::{Display, Request};
+    use crate::session::Session;
+    use crate::ui::title::CONTINUE;
+
+    /// A session of the game, or `None` without the game folder
+    /// (`SILKY_KIMATEN1`).
+    fn session() -> Option<Session> {
+        let folder = std::env::var("SILKY_KIMATEN1").ok()?;
+        let game = silky_format::game::Game::open(&folder).unwrap();
+        let config = crate::host::Config {
+            language: crate::assets::Language::Japanese,
+            ..Default::default()
+        };
+        Some(Session::new(game, config, None, "start.mes").unwrap())
+    }
+
+    #[test]
+    fn continue_follows_the_latest_save_record() {
+        let Some(mut s) = session() else { return };
+        s.rt.system.latest_save = None;
+        s.k1_sync_continue();
+        assert!(s.ui.locked_titles.contains(&CONTINUE));
+        s.k1_saved("save003");
+        assert!(!s.ui.locked_titles.contains(&CONTINUE));
+        assert_eq!(s.k1_latest_slot().as_deref(), Some("save003"));
+        // The auto save does not count; the quick save does.
+        s.k1_saved("auto01");
+        assert_eq!(s.k1_latest_slot().as_deref(), Some("save003"));
+        s.k1_saved("quick");
+        assert_eq!(s.k1_latest_slot().as_deref(), Some("quick"));
+        // Deleting another slot leaves it; deleting that one clears it.
+        s.k1_save_deleted(Some("save003"));
+        assert!(!s.ui.locked_titles.contains(&CONTINUE));
+        s.k1_save_deleted(Some("quick"));
+        assert!(s.ui.locked_titles.contains(&CONTINUE));
+        assert_eq!(s.k1_latest_slot(), None);
+        s.k1_saved("save001");
+        s.k1_save_deleted(None);
+        assert_eq!(s.k1_latest_slot(), None);
+    }
+
+    #[test]
+    fn the_fold_is_kept_and_read_skip_is_not_taken_up() {
+        let Some(mut s) = session() else { return };
+        s.rt.system.settings.bar_open = false;
+        s.k1_take_kept();
+        assert!(s.ui.ring_closed && !s.ui.k1_read_wait && !s.ui.skip);
+        // The fold button keeps the bar's state.
+        s.ui.ring_closed = false;
+        s.k1_bar_folded();
+        assert!(s.rt.system.settings.bar_open);
+        // The right-click setting's read skip leaves the bar folded.
+        s.ui.ring_closed = true;
+        s.rt.system.settings.bar_open = false;
+        s.k1_read_skip_flip();
+        assert!(s.ui.skip && s.ui.ring_closed && !s.rt.system.settings.bar_open);
+        s.k1_read_skip_flip();
+        assert!(!s.ui.skip && s.ui.ring_closed);
+    }
+
+    #[test]
+    fn skip_all_leaves_a_running_jump_alone() {
+        let Some(mut s) = session() else { return };
+        s.ui.skip = true;
+        s.skip_to_choice = true;
+        s.press(crate::ui::Button::Bar(crate::ui::bar::SKIP_ALL))
+            .unwrap();
+        assert!(s.ui.skip && s.skip_to_choice && !s.ui.skip_all);
+    }
+
+    #[test]
+    fn full_screen_is_kept_from_one_run_to_the_next() {
+        let Some(mut s) = session() else { return };
+        s.rt.system.settings.full_screen = true;
+        s.k1_display_start();
+        assert_eq!(
+            s.take_window_requests(),
+            vec![Request::Display(Display::FullScreen)]
+        );
+        assert_eq!(s.display().0, Display::FullScreen);
+        s.display_changed(Display::Windowed);
+        assert!(!s.rt.system.settings.full_screen);
+        s.k1_display_start();
+        assert!(s.take_window_requests().is_empty());
     }
 }

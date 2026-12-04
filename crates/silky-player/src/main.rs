@@ -17,7 +17,7 @@ use anyhow::{Context as _, Result};
 use clap::Parser;
 use silky_format::game::Game;
 use silky_runtime::audio::Mixer;
-use silky_runtime::games::nanairo::menu::{Display, Request};
+use silky_runtime::display::{Display, Request};
 use silky_runtime::render::Canvas;
 use silky_runtime::save::Saves;
 use silky_runtime::text::TextRenderer;
@@ -376,7 +376,7 @@ impl App {
             return;
         };
         let w = &view.window;
-        for r in self.session.nanairo_take_requests() {
+        for r in self.session.take_window_requests() {
             match r {
                 Request::Display(Display::Windowed) => {
                     w.set_minimized(false);
@@ -418,7 +418,7 @@ impl App {
             .unwrap_or(PhysicalSize::new(0, 0));
         self.session
             .nanairo_set_window_size((size.width, size.height), (largest.width, largest.height));
-        let (mode, before) = self.session.nanairo_display();
+        let (mode, before) = self.session.display();
         let minimised = w.is_minimized() == Some(true);
         let now = match mode {
             Display::Minimised if !minimised && size.width > 0 => before,
@@ -427,7 +427,7 @@ impl App {
             m => m,
         };
         if now != mode {
-            self.session.nanairo_display_changed(now);
+            self.session.display_changed(now);
             if let Some(m) = &self.menu {
                 m.set_visible(w, now != Display::FullScreen);
                 m.sync(&self.session);
@@ -505,6 +505,9 @@ impl ApplicationHandler for App {
             rect: letterbox(size.width, size.height),
         });
         self.window_changed();
+        // The mode the game starts in (きまぐれテンプテーション's kept full
+        // screen).
+        self.window_requests();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {

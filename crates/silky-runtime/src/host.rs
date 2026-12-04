@@ -1851,15 +1851,6 @@ impl Host for Runtime {
     }
 }
 
-/// Turns a 0 or 1 configuration value over (a missing one is 0); any other
-/// value stays.
-pub(crate) fn flip_config(values: &mut HashMap<String, i32>, path: &str) {
-    let v = values.get(path).copied().unwrap_or(0);
-    if matches!(v, 0 | 1) {
-        values.insert(path.to_string(), 1 - v);
-    }
-}
-
 /// きまぐれテンプテーション's screen fades do nothing with scene skip on,
 /// for a fade out of a screen that is covered already, or for a fade in of
 /// one that is not.
@@ -1881,18 +1872,6 @@ fn scene_skip_set(values: &HashMap<String, i32>) -> bool {
 #[cfg(test)]
 mod scene_skip_tests {
     use super::*;
-
-    #[test]
-    fn a_flag_flips_between_zero_and_one_only() {
-        let mut values = HashMap::new();
-        flip_config(&mut values, "/Config/OneMes");
-        assert_eq!(values["/Config/OneMes"], 1);
-        flip_config(&mut values, "/Config/OneMes");
-        assert_eq!(values["/Config/OneMes"], 0);
-        values.insert("/Config/OneMes".to_string(), 7);
-        flip_config(&mut values, "/Config/OneMes");
-        assert_eq!(values["/Config/OneMes"], 7);
-    }
 
     #[test]
     fn screen_fades_do_nothing_when_skipped_or_pointless() {

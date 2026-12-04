@@ -124,6 +124,12 @@ pub struct Settings {
     /// なないろリンカネーション: the voice of a message plays again each
     /// time it ends (`/Config/Voice/Loop`, the window's voice loop button).
     pub voice_loop: bool,
+    /// きまぐれテンプテーション: the window bar is unfolded
+    /// (`/Config/MesWnd/WndOpen`); the window takes it up when it opens.
+    pub bar_open: bool,
+    /// きまぐれテンプテーション: the window was full screen when it last
+    /// changed (`/Screen/Status` 2); the game starts so.
+    pub full_screen: bool,
 }
 
 impl Default for Settings {
@@ -164,6 +170,8 @@ impl Default for Settings {
             map_speed: 1,
             confirm_event: true,
             voice_loop: false,
+            bar_open: true,
+            full_screen: false,
         }
     }
 }
@@ -318,6 +326,10 @@ pub struct SystemData {
     pub global_bytes: Vec<u8>,
     /// Flag files by number (ふゆから、くるる。, see [`crate::flag`]).
     pub flags: BTreeMap<i32, FlagFile>,
+    /// きまぐれテンプテーション: the slot of the latest save, made by the
+    /// player or the quick save (not the auto save); the title's continue
+    /// loads it. Deleting that slot clears it.
+    pub latest_save: Option<String>,
 }
 
 /// First byte variable kept outside a game (きまぐれテンプテーション2).
