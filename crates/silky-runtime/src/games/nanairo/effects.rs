@@ -31,7 +31,7 @@ const OVERLAY: u32 = 1003;
 const PULSE: u32 = 1005;
 /// The old screen kept under the figures while the script has already put
 /// the next scene picture into sprite 2 (see [`screen_replaced`]).
-const CROSS: u32 = 10_005;
+pub(super) const CROSS: u32 = 10_005;
 /// The message window fading away (`MesWnd.2(0)`).
 const WINDOW: u32 = 2;
 pub(super) const ANIMATOR: u32 = 1006;
@@ -49,6 +49,8 @@ const Z_ZOOM: i32 = 0;
 const Z_MOVIE: i32 = 4;
 pub(super) const Z_EFFECT: i32 = 5;
 pub(super) const Z_SECOND: i32 = 6;
+/// The picture the end of the event animator brings in over it.
+pub(super) const Z_COVER: i32 = 7;
 /// The new scene picture of `Game.1005` comes in below the effect picture;
 /// the old screen it covers lies under the figures.
 const Z_CROSS: i32 = 4;
@@ -317,21 +319,47 @@ pub fn kirara_flash(st: &mut Stage, factor: f32) {
     fx.run();
 }
 
-/// `Game.1001.0`: a half clear copy of the screen is up at once at 1.2
-/// times its size about the middle, stays there for the wait of two
-/// frames and the keyframe's own two, and shrinks to its own size over 16
-/// frames (the script waits); then the copy is gone.
+/// Steps the copy of `Game.1001.0` stands at 1.2 times before it starts
+/// to shrink. The original runs a key that only waits (a wait of two
+/// steps in a key of two) on its own and the shrink after it: the step
+/// that ends the wait leaves the layer with nothing to do, and the next
+/// step finds it idle and ends the run, so the shrink's first step is the
+/// fifth. At the second effect speed the key is one step long and ends at
+/// once (two steps), at the third it has no length (two steps).
+fn ghost_hold(factor: f32) -> i32 {
+    let (wait, frames) = if factor >= 1.0 {
+        (2, 2)
+    } else if factor > 0.0 {
+        (1, 1)
+    } else {
+        (0, 0)
+    };
+    if frames <= 1 {
+        2
+    } else {
+        wait + 2
+    }
+}
+
+/// `Game.1001.0`: a half clear copy of the screen (the copy the script
+/// made of the background) is up at once at 1.2 times its size about the
+/// middle, stands for four steps, and shrinks over 16 frames (the script
+/// waits); then the copy is gone. Like every key of the original, the
+/// shrink ends on its last step, short of its own size (1.0125 times), and
+/// one more step passes before the copy is taken away.
 pub fn event_zoom(st: &mut Stage, factor: f32) {
     clear(st, EVENT);
     let mut fx = Fx::new(st, EVENT);
     let zoom = fx.sprite(0, Look::Screen, Z_ZOOM);
+    let big = (1.2, 1.2);
+    let shrink = (16.0 * factor) as i32;
+    let end = if shrink > 0 { (1.0, 1.0) } else { big };
     let keys = vec![
-        Key::new(scaled(2, factor))
-            .wait(scaled(2, factor))
+        Key::new(ghost_hold(factor) + 1)
             .show(true)
             .fade(128, 128)
-            .scaling((1.2, 1.2), (1.2, 1.2), CENTRE),
-        Key::new(scaled(16, factor)).scaling((1.2, 1.2), (1.0, 1.0), CENTRE),
+            .scaling(big, big, CENTRE),
+        Key::new(shrink.max(1)).scaling(big, end, CENTRE),
     ];
     fx.play(vec![(zoom, keys)], true);
     fx.remove(&[zoom]);
@@ -486,6 +514,16 @@ pub fn screen_copied(st: &mut Stage) {
 /// the screen; both lie under the figures.
 pub(super) fn is_old_screen(s: &Sprite) -> bool {
     s.owner == CROSS || s.owner == STAFF_SCREEN
+}
+
+/// Whether a sprite lies in the original's lowest planes, under the
+/// standing figures (planes 4 to 7): the copy and the effect of
+/// `Game.1001` and the movie of `1002` (plane 0), and the two layers of
+/// the event animator (planes 2 and 3). The picture the animator's end
+/// wipes in (plane 10) and the layers of `1005` (planes 11 and 12) lie
+/// over the figures.
+pub(super) fn is_low(s: &Sprite) -> bool {
+    matches!(s.owner, EVENT | MOVIE) || (s.owner == ANIMATOR && s.z < Z_COVER)
 }
 
 /// The two layers of the cross of `Game.1005`: the old screen, which
@@ -872,12 +910,26 @@ mod tests {
     #[test]
     fn the_event_copy_shrinks_and_the_effect_fades_in_and_out() {
         let mut st = Stage::default();
+        st.last_step_ends = true;
         event_zoom(&mut st, 1.0);
         let wait = st.blocking_ms().unwrap();
-        assert!(wait >= 16 * TICK_MS && wait <= 20 * TICK_MS, "{wait}");
-        // Halfway through the 16 frames the copy is 1.1 times as big and
-        // half clear.
-        play(&mut st, 2 + 8);
+        assert_eq!(wait, 21 * TICK_MS);
+        let mut scales = Vec::new();
+        let mut probe = st.clone();
+        for _ in 0..21 {
+            play(&mut probe, 1);
+            let zoom = probe.sprites.iter().find(|s| s.look == Look::Screen);
+            scales.push(zoom.map(|s| s.scale.0));
+        }
+        // Held at 1.2 for four steps, then 15 steps of a sixteenth each; the
+        // last step of the key ends it before the 1.0 is reached.
+        assert!(scales[..4].iter().all(|&s| s == Some(1.2)), "{scales:?}");
+        assert!((scales[4].unwrap() - 1.1875).abs() < 1e-4);
+        assert!((scales[19].unwrap() - 1.0125).abs() < 1e-4);
+        assert_eq!(scales[20], None);
+        // Halfway through the shrink the copy is 1.1 times as big and half
+        // clear.
+        play(&mut st, 4 + 8);
         let zoom = st.sprites.iter().find(|s| s.look == Look::Screen).unwrap();
         assert!((zoom.scale.0 - 1.1).abs() < 0.03, "{:?}", zoom.scale);
         assert_eq!(zoom.alpha, 128);
@@ -900,6 +952,26 @@ mod tests {
         assert!(wait >= 24 * TICK_MS && wait <= 26 * TICK_MS, "{wait}");
         st.settle();
         assert!(st.sprites.is_empty());
+    }
+
+    #[test]
+    fn the_lowest_planes_lie_under_the_figures() {
+        let mut st = Stage::default();
+        event_zoom(&mut st, 1.0);
+        assert!(st
+            .sprites
+            .iter()
+            .all(|s| is_low(s) && super::super::figures::is_under(s)));
+        let mut st = Stage::default();
+        event_in(&mut st, None, 1.0);
+        assert!(!st.sprites.is_empty());
+        assert!(st.sprites.iter().all(is_low));
+        // The picture `1005` brings in lies over them.
+        let mut st = Stage::default();
+        screen_replaced(&mut st, Some("old.akb"), "new.akb");
+        pulse_begin(&mut st, Some("new.akb"), 1.0);
+        let pulse = st.sprites.iter().find(|s| s.owner == PULSE).unwrap();
+        assert!(!is_low(pulse));
     }
 
     #[test]

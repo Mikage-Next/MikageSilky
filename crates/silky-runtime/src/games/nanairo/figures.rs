@@ -196,9 +196,10 @@ fn steps(p: &Pending) -> Vec<(i32, i32)> {
         .collect()
 }
 
-/// Whether a glow sprite lies under the standing characters.
+/// Whether a sprite lies under the standing characters: the glow, the
+/// old screen and the effects of the lowest planes.
 pub fn is_under(s: &crate::games::apeiria::anim::Sprite) -> bool {
-    (s.owner == FX && s.z < UNDER) || super::effects::is_old_screen(s)
+    (s.owner == FX && s.z < UNDER) || super::effects::is_old_screen(s) || super::effects::is_low(s)
 }
 
 /// The glow a figure of this body gets from `13.15`: the green glow (0)

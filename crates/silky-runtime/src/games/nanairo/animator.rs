@@ -16,7 +16,7 @@
 
 use silky_vm::Flow;
 
-use super::effects::{clear, looped, scaled, Fx, ANIMATOR, CENTRE, Z_EFFECT, Z_SECOND};
+use super::effects::{clear, looped, scaled, Fx, ANIMATOR, CENTRE, Z_COVER, Z_EFFECT, Z_SECOND};
 use crate::games::apeiria::anim::{Key, Look, Sprite, Step};
 use crate::games::apeiria::effects::User;
 use crate::games::Call;
@@ -39,6 +39,8 @@ const A: u32 = 0;
 const B: u32 = 1;
 /// The layer that only lets time pass.
 const WAIT: u32 = 7;
+/// The copy of the new picture that subs 5 and 6 bring in.
+const COVER: u32 = 8;
 
 /// The rule picture of the wipes (number 18).
 pub(super) const RULE: u32 = 18;
@@ -400,35 +402,41 @@ fn take(fx: &mut Fx, from: &str, factor: f32) {
     bob_a(fx, a, factor);
 }
 
-/// Subs 5 and 6 (they make the script wait): the animator's pictures
-/// fade away (or, in sub 6, wipe away through rule 18) over 16 frames,
-/// leaving the picture of the background layer, and the animator is gone.
-fn leave(fx: &mut Fx, wipe: bool, factor: f32) {
-    let frames = scaled(16, factor);
-    let mut sprites = Vec::new();
-    for slot in [A, B] {
-        if let Some(id) = fx.alive(slot) {
-            let key = if wipe {
-                Key::new(frames).wiping(RULE, false)
-            } else {
-                let from = fx.alpha(id);
-                Key::new(frames).show(false).fade(from, 0)
-            };
-            sprites.push((id, vec![key]));
-        }
-    }
-    if sprites.is_empty() {
-        // Nothing to show away, but the time passes.
-        let id = fx.sprite(A, Look::Nothing, Z_EFFECT);
-        if let Some(Step::Add(s)) = fx.steps.last_mut() {
+/// Subs 5 and 6 (they make the script wait): a copy of the picture the
+/// script put on the background layer is made over the animator (and
+/// over the figures), and the animator then goes with it.
+///
+/// Sub 6 shows the copy and wipes it in through rule 18 over 16 frames,
+/// over the screen as it stands (the old picture with the animator over
+/// it). Sub 5 gives the copy only a fade from clear to opaque and never
+/// shows it; the original steps only layers that are shown, so its run
+/// ends at the first step and the animator is gone at once, the new
+/// picture in its place (the scripts call it between a fade out and a
+/// fade in of the screen). The copy then goes into the screen and the
+/// animator and the copy are taken away.
+fn leave(fx: &mut Fx, wipe: bool, plane: Option<&str>, factor: f32) {
+    let mut gone: Vec<u32> = [A, B, WAIT].iter().filter_map(|&s| fx.alive(s)).collect();
+    // The old picture stands under the animator while the new one comes.
+    let old = fx.st.slots.get(&(super::effects::CROSS, 0)).copied();
+    let old = old.filter(|&id| fx.st.sprite(id).is_some());
+    let look = plane.map_or(Look::Nothing, Look::picture);
+    let cover = fx.sprite(COVER, look, Z_COVER);
+    let key = if wipe {
+        if let Some(s) = old.and_then(|id| fx.st.sprite(id)) {
             s.shown = true;
         }
-        sprites.push((id, vec![Key::new(frames).show(false).fade(255, 0)]));
-    }
-    let gone: Vec<u32> = sprites.iter().map(|(id, _)| *id).collect();
-    fx.play(sprites, true);
-    // The animator is released; the picture the script put on the
-    // background layer stays.
+        Key::new(scaled(16, factor)).show(true).wiping(RULE, true)
+    } else {
+        // Shown at no time: one step passes.
+        if let Some(Step::Add(s)) = fx.steps.last_mut() {
+            s.shown = true;
+            s.alpha = 0;
+        }
+        Key::new(1).fade(0, 0)
+    };
+    fx.play(vec![(cover, vec![key])], true);
+    gone.push(cover);
+    gone.extend(old);
     fx.remove(&gone);
 }
 
@@ -552,6 +560,7 @@ pub fn animate(
     } else {
         1.0
     };
+    let background = plane;
     let plane = plane.unwrap_or(FIGURE_C).to_string();
     match sub {
         0 => bobbing(&mut fx, true, factor),
@@ -562,8 +571,8 @@ pub fn animate(
         13 => sway(&mut fx),
         4 => wait_then_switch(&mut fx, &plane, factor),
         14 => take(&mut fx, &plane, factor),
-        5 => leave(&mut fx, false, factor),
-        6 => leave(&mut fx, true, factor),
+        5 => leave(&mut fx, false, background, factor),
+        6 => leave(&mut fx, true, background, factor),
         7 | 12 | 17 => {
             let (a, _) = set_up(&mut fx);
             fx.steps.push(Step::Look(a, Look::picture(FIGURE_B)));
@@ -675,24 +684,37 @@ mod tests {
 
     #[test]
     fn the_last_pictures_take_the_animator_away_after_16_frames() {
-        for (sub, wait_at_half) in [(5, true), (6, false)] {
-            let mut st = Stage::default();
-            animate(&mut st, 7, 1.0, None);
-            let id = st.slots[&(ANIMATOR, A)];
-            assert!(animate(&mut st, sub, 1.0, None));
-            let wait = st.blocking_ms().unwrap() / TICK_MS;
-            assert!((16..=18).contains(&wait), "{wait}");
-            play(&mut st, 8);
-            let a = st.sprite(id).unwrap().clone();
-            if wait_at_half {
-                assert!((120..=135).contains(&a.alpha), "{}", a.alpha);
-            } else {
-                assert!(a.wipe.is_some());
-            }
-            st.settle();
-            assert!(st.sprites.is_empty());
-            assert!(!st.slots.contains_key(&(ANIMATOR, A)));
-        }
+        // Sub 6: a copy of the new picture wipes in over the animator in 16
+        // frames, and then all of it goes.
+        let mut st = Stage::default();
+        st.last_step_ends = true;
+        animate(&mut st, 7, 1.0, None);
+        let id = st.slots[&(ANIMATOR, A)];
+        assert!(animate(&mut st, 6, 1.0, Some("HG090202_h02.akb")));
+        let wait = st.blocking_ms().unwrap() / TICK_MS;
+        assert!((16..=18).contains(&wait), "{wait}");
+        play(&mut st, 8);
+        let new = Look::picture("HG090202_h02.akb");
+        let cover = st.sprites.iter().find(|s| s.look == new).unwrap().clone();
+        assert!(cover.shown && cover.wipe.is_some());
+        assert!(cover.z > st.sprite(id).unwrap().z);
+        assert!(!super::super::effects::is_low(&cover));
+        assert!(super::super::effects::is_low(
+            &st.sprite(id).unwrap().clone()
+        ));
+        st.settle();
+        assert!(st.sprites.is_empty());
+        assert!(!st.slots.contains_key(&(ANIMATOR, A)));
+        // Sub 5 never shows its copy: the animator goes at the first step.
+        let mut st = Stage::default();
+        st.last_step_ends = true;
+        animate(&mut st, 7, 1.0, None);
+        assert!(animate(&mut st, 5, 1.0, Some("HG090202_h02.akb")));
+        let wait = st.blocking_ms().unwrap() / TICK_MS;
+        assert!(wait <= 2, "{wait}");
+        st.settle();
+        assert!(st.sprites.is_empty());
+        assert!(!st.slots.contains_key(&(ANIMATOR, A)));
     }
 
     #[test]
