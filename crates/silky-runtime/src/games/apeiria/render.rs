@@ -434,6 +434,7 @@ impl Renderer {
         &mut self,
         canvas: &mut Canvas,
         holo: &crate::games::apeiria::holo::Holo,
+        fade: Option<&crate::games::apeiria::vo::Fade>,
         assets: &mut Assets,
     ) -> Result<()> {
         use crate::games::apeiria::holo::{cut, PANEL_SIZE};
@@ -449,7 +450,28 @@ impl Renderer {
             lights: None,
             ..holo.clone()
         };
+        let old = fade.and_then(|f| Some((f.holo.as_ref()?, f.level())));
         let img = match &self.holo {
+            // A voice line's new picture crossing over the old one.
+            _ if old.is_some() => {
+                let (old, level) = old.expect("checked");
+                let picture = |body: &str, faces: &[String], assets: &mut Assets| {
+                    let body = assets.image(body)?;
+                    let mut c = Canvas::from_rgba(body.width, body.height, body.rgba.clone());
+                    for f in faces {
+                        let face = assets.image(f)?;
+                        overlay_rgba(&mut c, &face);
+                    }
+                    Ok::<_, crate::Error>(Image {
+                        width: c.width,
+                        height: c.height,
+                        rgba: c.rgba,
+                    })
+                };
+                let from = picture(&old.body, &old.faces, assets)?;
+                let to = picture(&holo.body, &holo.faces, assets)?;
+                cut(&cross_fade(&from, &to, level), holo.window(), holo.alpha())
+            }
             Some((k, img)) if *k == key => img.clone(),
             _ => {
                 let body = assets.image(&holo.body)?;
@@ -587,7 +609,7 @@ impl Renderer {
         scene: &crate::scene::Scene,
         assets: &mut Assets,
     ) -> Result<()> {
-        let Some(fade) = scene.vo_fade.as_ref() else {
+        let Some(fade) = scene.vo_fade.as_ref().filter(|f| f.picture.is_some()) else {
             return Ok(());
         };
         let (w, h) = self.size();

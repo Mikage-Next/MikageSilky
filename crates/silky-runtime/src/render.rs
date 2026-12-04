@@ -801,7 +801,7 @@ impl Renderer {
             canvas.draw(&img, 0, 0, false);
         }
         if let Some(holo) = scene.holo.as_ref().filter(|h| h.shown) {
-            self.draw_holo(&mut canvas, holo, assets)?;
+            self.draw_holo(&mut canvas, holo, scene.vo_fade.as_ref(), assets)?;
         }
         // 景の海のアペイリア: the slides (priorities 0 to 2) lie under the
         // standing characters (5 to 8).

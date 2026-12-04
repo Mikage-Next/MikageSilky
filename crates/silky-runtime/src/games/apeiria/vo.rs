@@ -16,10 +16,10 @@
 //! slot, 3 Apeiria on the hologram panel.
 //!
 //! The time counts from the tick the message window starts the line. The
-//! window portrait, a standing character and Apeiria change at once when
-//! the time comes. Only the event picture fades: the new picture comes in
-//! over the old one, [`PICTURE_STEP`] opacity a tick. The script never
-//! waits. The next message ends a fade that is under way at once, and
+//! window portrait and a standing character change at once when the time
+//! comes. Apeiria cross-fades from the old picture to the new in
+//! [`FADE_FRAMES`] ticks. The event picture's new picture comes in over the
+//! old one, [`PICTURE_STEP`] opacity a tick. The script never waits. The next message ends a fade that is under way at once, and
 //! makes a change whose time has not come yet at once; a window portrait
 //! that has not come is dropped instead.
 
@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use crate::games::fuyukuru::vo::Step;
 use crate::scene::Scene;
 
-/// Ticks of the event picture's fade.
+/// Ticks of the event picture's fade and of Apeiria's cross-fade.
 pub const FADE_FRAMES: u32 = 12;
 /// Opacity the event picture's new picture gains a tick (of 255); it is
 /// whole on the 12th tick.
@@ -93,19 +93,34 @@ pub fn parse(bytes: &[u8]) -> Vec<(u32, Step)> {
     out
 }
 
-/// The event picture's change of a voice line that is coming in. The scene
-/// already holds the new pictures; the renderer draws the old ones under
-/// them.
+/// The event picture before a voice line's change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OldPicture {
+    pub background: Option<String>,
+    /// The difference pictures.
+    pub overlays: BTreeMap<i32, String>,
+}
+
+/// Apeiria's picture on the hologram before a voice line's change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OldHolo {
+    pub body: String,
+    /// Expressions laid on the body.
+    pub faces: Vec<String>,
+}
+
+/// The changes of a voice line that are coming in. The scene already holds
+/// the new pictures; the renderer draws the old ones under them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fade {
     /// The session time (ms) the change came.
     pub start: u64,
     /// Ticks done, 1 to [`FADE_FRAMES`].
     pub n: u32,
-    /// The event picture before.
-    pub background: Option<String>,
-    /// The difference pictures before.
-    pub overlays: BTreeMap<i32, String>,
+    /// The event picture before, when it changes.
+    pub picture: Option<OldPicture>,
+    /// Apeiria before, when she changes.
+    pub holo: Option<OldHolo>,
 }
 
 impl Fade {
@@ -120,38 +135,65 @@ impl Fade {
         (PICTURE_STEP * self.n).min(255) as u8
     }
 
-    /// What the event picture was before.
-    pub fn old_picture(&self) -> (&Option<String>, &BTreeMap<i32, String>) {
-        (&self.background, &self.overlays)
+    /// How far Apeiria's cross-fade is, 0 to 255: step `n` of 12 of a run
+    /// from 0 to 255.
+    pub fn level(&self) -> u8 {
+        (255 * self.n.min(FADE_FRAMES) / FADE_FRAMES) as u8
+    }
+
+    /// What the event picture was before, when it is coming in.
+    pub fn old_picture(&self) -> Option<(&Option<String>, &BTreeMap<i32, String>)> {
+        self.picture.as_ref().map(|p| (&p.background, &p.overlays))
     }
 }
 
 /// The background picture and difference pictures to draw under the
 /// characters: while a new event picture comes in, the old ones.
 pub fn picture_under(scene: &Scene) -> (&Option<String>, &BTreeMap<i32, String>) {
-    match scene.vo_fade.as_ref().map(Fade::old_picture) {
+    match scene.vo_fade.as_ref().and_then(Fade::old_picture) {
         Some(old) => old,
         None => (&scene.background, &scene.overlays),
     }
 }
 
 /// Makes the changes of a voice line whose time came at `start`. The scene
-/// gets the new pictures at once; a new event picture also keeps the old
-/// one in `scene.vo_fade` for the renderer to fade from.
+/// gets the new pictures at once; a new event picture or Apeiria's new
+/// picture also keeps the old one in `scene.vo_fade` for the renderer to
+/// fade from.
 pub fn begin(scene: &mut Scene, steps: Vec<Step>, start: u64) {
-    let mut fade = None;
-    for step in steps {
-        if matches!(step, Step::Picture { .. }) {
-            fade.get_or_insert_with(|| Fade {
-                start,
-                n: 0,
-                background: scene.background.clone(),
-                overlays: scene.overlays.clone(),
-            });
+    let mut fade = Fade {
+        start,
+        n: 0,
+        picture: None,
+        holo: None,
+    };
+    for step in &steps {
+        match step {
+            Step::Picture { .. } if fade.picture.is_none() => {
+                fade.picture = Some(OldPicture {
+                    background: scene.background.clone(),
+                    overlays: scene.overlays.clone(),
+                });
+            }
+            Step::Holo { place, scale, .. } if fade.holo.is_none() => {
+                // Only a picture that is up crosses over; one put up or
+                // moved by the change comes at once.
+                fade.holo = scene
+                    .holo
+                    .as_ref()
+                    .filter(|h| {
+                        h.shown && h.place == *place && h.scale == *scale && !h.body.is_empty()
+                    })
+                    .map(|h| OldHolo {
+                        body: h.body.clone(),
+                        faces: h.faces.clone(),
+                    });
+            }
+            _ => {}
         }
         step.apply(scene);
     }
-    scene.vo_fade = fade;
+    scene.vo_fade = (fade.picture.is_some() || fade.holo.is_some()).then_some(fade);
     tick(scene, start);
 }
 
@@ -262,7 +304,39 @@ mod tests {
     }
 
     #[test]
-    fn character_and_holo_come_at_once() {
+    fn holo_cross_fades_over_twelve_ticks() {
+        let mut scene = Scene::default();
+        scene.holo = Some(crate::games::apeiria::holo::Holo {
+            body: "ap.akb".into(),
+            faces: vec!["ap_h01.akb".into()],
+            place: 0,
+            scale: 100,
+            shown: true,
+            ..Default::default()
+        });
+        let step = Step::Holo {
+            place: 0,
+            scale: 100,
+            body: "ap.akb".into(),
+            faces: vec!["ap_h02.akb".into()],
+        };
+        begin(&mut scene, vec![step], 1000);
+        let f = scene.vo_fade.as_ref().unwrap();
+        assert_eq!(f.n, 1);
+        assert_eq!(f.level(), 21);
+        assert!(f.picture.is_none());
+        assert_eq!(f.holo.as_ref().unwrap().faces, vec!["ap_h01.akb"]);
+        assert_eq!(scene.holo.as_ref().unwrap().faces, vec!["ap_h02.akb"]);
+        // The event picture underneath is the scene's own.
+        assert_eq!(picture_under(&scene).0, &scene.background);
+        assert!(tick(&mut scene, 1016));
+        assert_eq!(scene.vo_fade.as_ref().unwrap().level(), 42);
+        assert!(tick(&mut scene, 1000 + 11 * 16));
+        assert!(scene.vo_fade.is_none());
+    }
+
+    #[test]
+    fn character_comes_at_once() {
         let mut scene = scene_with("a.akb");
         begin(&mut scene, vec![character(1, "b.akb")], 1000);
         assert!(scene.vo_fade.is_none());
