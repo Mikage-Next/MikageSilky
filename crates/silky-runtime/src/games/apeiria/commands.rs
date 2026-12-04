@@ -758,15 +758,18 @@ impl Runtime {
 
     /// `MesWnd.2(0)`: the message window with its text, name plate and
     /// portrait fades away over 12 frames while the script waits (a click
-    /// does not cut it); then it is gone. With no window up, or with the
-    /// scene skip on, it goes at once (`None`: the common handling).
+    /// does not cut it), the ring of buttons folding into the ball; then
+    /// it is gone. With no window up, or with the scene skip on, it goes at
+    /// once (`None`: the common handling).
     pub(crate) fn apeiria_window_out(&mut self) -> Option<silky_vm::Result<Flow>> {
+        self.scene.panels.window_away = true;
         if self.scene.text.is_none() || self.scene_skip() {
             return None;
         }
-        let t = Tween::once(super::panels::WINDOW_OUT_FRAMES, 255, 0);
+        let t = Tween::once(super::panels::WINDOW_FADE_FRAMES, 255, 0);
         let ms = t.length_ms();
-        self.scene.panels.window_out = Some(t);
+        self.scene.panels.window_fade = Some(t);
+        self.scene.panels.window_coming = false;
         self.then = Some(FollowUp::ApeiriaWindowGone);
         self.k1_hold = true;
         self.live_wait(ms)
@@ -774,11 +777,53 @@ impl Runtime {
 
     /// The window's fade-out is over: the window and its text go.
     pub(crate) fn apeiria_window_gone(&mut self) {
-        self.scene.panels.window_out = None;
+        self.scene.panels.window_fade = None;
         self.scene.text = None;
         self.scene.speaker = None;
         self.scene.speaker_name = None;
         self.scene.speaker_hero = false;
+    }
+
+    /// The window comes back after `MesWnd.2(0)`: with a message (`text`
+    /// and its index) or by `MesWnd.2(1)` (`None`). It fades in over 12
+    /// frames, empty, with its name plate and portrait, the ring of
+    /// buttons unfolding from the ball, while the script waits (a click
+    /// does not cut it); then the text starts. With the scene skip on it
+    /// is there at once. `None` when the window was not away.
+    pub(crate) fn apeiria_window_in(
+        &mut self,
+        message: Option<(&str, usize)>,
+    ) -> Option<silky_vm::Result<Flow>> {
+        if !std::mem::take(&mut self.scene.panels.window_away) {
+            return None;
+        }
+        let message = message.map(|(t, i)| (t.to_string(), i));
+        if self.scene_skip() {
+            return match message {
+                Some(_) => None,
+                None => {
+                    self.scene.text = Some(String::new());
+                    self.done()
+                }
+            };
+        }
+        let t = Tween::once(super::panels::WINDOW_FADE_FRAMES, 0, 255);
+        let ms = t.length_ms();
+        self.scene.panels.window_fade = Some(t);
+        self.scene.panels.window_coming = true;
+        self.scene.text = Some(String::new());
+        self.scene.panels.window_message = message;
+        self.then = Some(FollowUp::ApeiriaWindowIn);
+        self.k1_hold = true;
+        self.live_wait(ms)
+    }
+
+    /// The window's fade-in is over: the message it came back for, if
+    /// any (text and index).
+    pub(crate) fn apeiria_window_back(&mut self) -> Option<(String, usize)> {
+        self.scene.panels.window_fade = None;
+        self.scene.panels.window_coming = false;
+        self.scene.panels.window_message.take()
     }
 
     /// `Game.10`, the message window portrait, as far as it differs from

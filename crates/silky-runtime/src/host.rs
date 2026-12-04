@@ -433,6 +433,9 @@ pub(crate) enum FollowUp {
     EndRoll,
     /// 景の海のアペイリア: the message window has faded away.
     ApeiriaWindowGone,
+    /// 景の海のアペイリア: the message window has faded back in; the
+    /// message it came back for shows.
+    ApeiriaWindowIn,
     /// なないろリンカネーション: a load with no cover record brings the
     /// scene back one step at a time (`games::nanairo::records`).
     NanairoLoad(crate::games::nanairo::records::LoadStep),
@@ -551,6 +554,10 @@ impl Runtime {
                 self.apeiria_window_gone();
                 Flow::Continue
             }
+            FollowUp::ApeiriaWindowIn => match self.apeiria_window_back() {
+                Some((text, index)) => self.show_message(vm, text, index),
+                None => Flow::Continue,
+            },
             FollowUp::EndRoll => {
                 self.roll_locked = false;
                 // The staff roll answers once it is over.
@@ -564,6 +571,20 @@ impl Runtime {
             self.pause = None;
         }
         true
+    }
+
+    /// Shows a message and waits for the player (`MesWnd.3`).
+    fn show_message(&mut self, vm: &mut Vm, text: String, index: usize) -> Flow {
+        self.scene.text = Some(text);
+        if self.message_script.is_empty() {
+            self.message_script = vm.script_name().unwrap_or("").to_ascii_lowercase();
+        }
+        let key = format!("{}:{index}", self.message_script);
+        self.read_before = !self.system.read.insert(key);
+        self.system_changed |= !self.read_before;
+        self.pause = Some(Pause::Text { index });
+        vm.push(0);
+        Flow::Yield
     }
 
     /// The value the scripts wrote to the original's configuration at
@@ -1526,18 +1547,15 @@ impl Host for Runtime {
                             Some(Value::Str(_)) | None => self.last_text.unwrap_or(0),
                             Some(v) => v.int().max(0) as usize,
                         };
-                        self.scene.text = Some(text);
-                        if self.message_script.is_empty() {
-                            self.message_script =
-                                vm.script_name().unwrap_or("").to_ascii_lowercase();
-                        }
-                        let key = format!("{}:{index}", self.message_script);
-                        self.read_before = !self.system.read.insert(key);
-                        self.system_changed |= !self.read_before;
-                        self.pause = Some(Pause::Text { index });
-                        vm.push(0);
                         self.handled += 1;
-                        return Ok(Flow::Yield);
+                        // 景の海のアペイリア: the window first comes back
+                        // if it was taken away.
+                        if title == Title::Apeiria {
+                            if let Some(r) = self.apeiria_window_in(Some((&text, index))) {
+                                return r;
+                            }
+                        }
+                        return Ok(self.show_message(vm, text, index));
                     }
                 }
                 // MesWnd.2(0) takes the message window away (before scene
@@ -1554,6 +1572,11 @@ impl Host for Runtime {
                         }
                         if *on == 0 && title == Title::Apeiria {
                             if let Some(r) = self.apeiria_window_out() {
+                                return r;
+                            }
+                        }
+                        if *on == 1 && title == Title::Apeiria {
+                            if let Some(r) = self.apeiria_window_in(None) {
                                 return r;
                             }
                         }

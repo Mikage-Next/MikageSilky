@@ -65,10 +65,20 @@ pub struct Panels {
     /// until the script fades it out (999). Not kept in saves.
     #[serde(skip)]
     pub movie_cover: Option<MovieCover>,
-    /// The message window's opacity while it fades away (`MesWnd.2(0)`).
-    /// Not kept in saves.
+    /// The message window's opacity while it fades away (`MesWnd.2(0)`)
+    /// or back in. Not kept in saves.
     #[serde(skip)]
-    pub window_out: Option<Tween>,
+    pub window_fade: Option<Tween>,
+    /// The fade brings the window back in.
+    #[serde(skip)]
+    pub window_coming: bool,
+    /// `MesWnd.2(0)` took the window away and nothing has brought it
+    /// back yet.
+    #[serde(skip)]
+    pub window_away: bool,
+    /// The message (text and index) the window is fading in for.
+    #[serde(skip)]
+    pub window_message: Option<(String, usize)>,
 }
 
 /// The layer a clothes-change movie played on (the screen's size, over
@@ -82,8 +92,8 @@ pub struct MovieCover {
 
 /// Frames of the movie layer's fade-out.
 pub const MOVIE_OUT_FRAMES: i32 = 32;
-/// Frames of the message window's fade-out.
-pub const WINDOW_OUT_FRAMES: i32 = 12;
+/// Frames of the message window's fade-out and fade-in.
+pub const WINDOW_FADE_FRAMES: i32 = 12;
 
 impl Panels {
     /// A clothes-change movie ended: its last picture stays.
@@ -126,7 +136,7 @@ impl Panels {
         if let Some(t) = self.movie_cover.as_mut().and_then(|c| c.out.as_mut()) {
             moved |= t.advance(ms);
         }
-        if let Some(t) = &mut self.window_out {
+        if let Some(t) = &mut self.window_fade {
             moved |= t.advance(ms);
         }
         if let Some(t) = &mut self.explain_fade {

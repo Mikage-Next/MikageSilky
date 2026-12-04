@@ -116,7 +116,10 @@ pub struct Session {
     /// きまぐれテンプテーション2's notebook, collection and costume screens.
     archive: Archive,
     /// Movie playing.
-    movie: Option<MoviePlay>,
+    pub(crate) movie: Option<MoviePlay>,
+    /// 景の海のアペイリア: a clothes-change movie cut short goes on playing
+    /// on its layer while the script goes on, until the layer is gone.
+    pub(crate) movie_behind: Option<MoviePlay>,
     /// Messages shown since the start or the last load (the backlog
     /// keeps only the last [`LOG_MAX`]).
     pub(crate) logged: usize,
@@ -162,9 +165,9 @@ pub struct Session {
     pub(crate) douk_system: Option<crate::games::doukyuusei::system::System>,
 }
 
-struct MoviePlay {
-    movie: Movie,
-    ms: f64,
+pub(crate) struct MoviePlay {
+    pub(crate) movie: Movie,
+    pub(crate) ms: f64,
 }
 
 pub(crate) struct Busy {
@@ -283,6 +286,7 @@ impl Session {
             menus,
             archive,
             movie: None,
+            movie_behind: None,
             logged: 0,
             choice_points: Vec::new(),
             modes_at_choice: (false, false),
@@ -1702,8 +1706,8 @@ impl Session {
             }
         }
         if self.state == State::Movie {
-            // A clothes-change movie takes no click.
-            if self.rt.movie_layer {
+            // 景の海のアペイリア's movies take no click.
+            if self.rt.movie_layer || self.apeiria_movie_cancel(false)? {
                 return Ok(());
             }
             return self.end_movie(true);
@@ -1857,6 +1861,9 @@ impl Session {
         if self.roll_cancel() {
             return Ok(());
         }
+        if self.apeiria_movie_cancel(false)? {
+            return Ok(());
+        }
         if self.back()? {
             return Ok(());
         }
@@ -1910,6 +1917,9 @@ impl Session {
             return Ok(());
         }
         if self.roll_cancel() {
+            return Ok(());
+        }
+        if self.apeiria_movie_cancel(false)? {
             return Ok(());
         }
         if self.douk_cancel_key()? {
@@ -2087,6 +2097,9 @@ impl Session {
 
     pub fn delete_key(&mut self) -> Result<()> {
         if self.roll_cancel() {
+            return Ok(());
+        }
+        if self.apeiria_movie_cancel(false)? {
             return Ok(());
         }
         // Same as Escape on the game's own CG, scene and music screens.
@@ -2405,14 +2418,16 @@ impl Session {
 
     /// Ends the movie: `skipped` by a click, else it ran out. Doujin's
     /// `Movie.2` answers 1 only for a skip; the other games answer 1 either way.
-    fn end_movie(&mut self, skipped: bool) -> Result<()> {
+    pub(crate) fn end_movie(&mut self, skipped: bool) -> Result<()> {
         if let Some(play) = self.movie.take() {
-            // 景の海のアペイリア's clothes-change movie answers 0 when it
-            // ran out.
             let layer = self.apeiria_movie_ended(&play.movie);
             self.nanairo_movie_ended(&play.movie);
-            let answer = !layer
-                && (skipped || self.rt.assets.game().title != silky_format::game::Title::Doujin);
+            // 景の海のアペイリア's movies answer whether they were cut short.
+            let title = self.rt.assets.game().title;
+            let answer = match title {
+                silky_format::game::Title::Apeiria => skipped,
+                _ => !layer && (skipped || title != silky_format::game::Title::Doujin),
+            };
             self.rt.answer_movie(&mut self.vm, answer);
             self.state = State::Busy;
             self.run()?;
@@ -4236,6 +4251,10 @@ impl Session {
         if self.rt.system_changed && self.ui.clock >= self.system_stored + SYSTEM_STORE_MS {
             self.flush_system();
         }
+        if self.ctrl_held && self.state == State::Movie {
+            self.apeiria_movie_cancel(true)?;
+        }
+        self.apeiria_movie_behind(ms);
         if let Some(p) = &mut self.movie {
             match self.rt.movie_clock() {
                 Some(Some(t)) => p.ms = t,
@@ -4692,13 +4711,22 @@ impl Session {
 
     /// The game while its message window fades away or back in.
     fn window_fade_frame(&mut self, alpha: f32) -> Result<Canvas> {
+        // 景の海のアペイリア: the button ring turns on its own, over the
+        // fading window.
+        self.ui.ring_turn = self.apeiria_ring_turn();
         let was = self.ui.win_off;
         self.ui.win_off = true;
         let bare = self.game_frame();
         self.ui.win_off = false;
         let full = self.game_frame();
         self.ui.win_off = was;
-        Ok(Canvas::blend(&bare?, &full?, alpha, None))
+        let mut frame = Canvas::blend(&bare?, &full?, alpha, None);
+        let drawn = self
+            .layout
+            .draw_ring_turn(&mut frame, &mut self.rt.assets, &self.ui);
+        self.ui.ring_turn = None;
+        drawn?;
+        Ok(frame)
     }
 
     /// The game with its interface.

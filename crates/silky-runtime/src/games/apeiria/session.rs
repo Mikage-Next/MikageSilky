@@ -1,6 +1,6 @@
 //! Apeiria and Casablanca: the session's parts that only these games use.
 
-use crate::session::Session;
+use crate::session::{Session, State};
 
 use crate::audio::Bus;
 use crate::menus::ExtrasScreen;
@@ -16,23 +16,88 @@ impl Session {
         if !std::mem::take(&mut self.rt.movie_layer) {
             return false;
         }
-        let image = silky_format::akb::Image {
-            width: movie.width,
-            height: movie.height,
-            rgba: movie.rgba.clone(),
-        };
-        self.rt.scene.panels.cover_with(std::sync::Arc::new(image));
+        self.rt.scene.panels.cover_with(movie_picture(movie));
         self.rt.movie = None;
         self.base = None;
         self.frame = None;
         true
     }
 
+    /// 景の海のアペイリア: a cancel (Escape, Delete, the secondary click; or
+    /// Ctrl held, `ctrl`) while a movie plays (`Movie.3`). It cuts the
+    /// movie short when global 55 allows it (see [`movie_cut_by`]); the
+    /// primary click and every other input do nothing. Returns whether a
+    /// movie was playing.
+    pub(crate) fn apeiria_movie_cancel(&mut self, ctrl: bool) -> crate::Result<bool> {
+        if self.state != State::Movie
+            || self.rt.assets.game().title != silky_format::game::Title::Apeiria
+        {
+            return Ok(false);
+        }
+        if movie_cut_by(self.vm.var_g(55).int(), ctrl) {
+            self.apeiria_cut_movie()?;
+        }
+        Ok(true)
+    }
+
+    /// Cuts the movie short: `Movie.3` answers 1. A clothes-change movie
+    /// goes on playing on its layer while the script goes on (the layer
+    /// fades out over it with `Game.999` sub 1); any other is closed.
+    fn apeiria_cut_movie(&mut self) -> crate::Result<()> {
+        if !self.rt.movie_layer {
+            return self.end_movie(true);
+        }
+        let Some(play) = self.movie.take() else {
+            return Ok(());
+        };
+        self.rt.movie_layer = false;
+        self.rt.scene.panels.cover_with(movie_picture(&play.movie));
+        self.rt.movie = None;
+        self.base = None;
+        self.frame = None;
+        self.movie_behind = Some(play);
+        self.rt.answer_movie(&mut self.vm, true);
+        self.state = State::Busy;
+        self.run()
+    }
+
+    /// A clothes-change movie cut short goes a tick on, on its layer; it
+    /// stops when the layer is gone (or with its last picture).
+    pub(crate) fn apeiria_movie_behind(&mut self, ms: u64) {
+        let Some(p) = &mut self.movie_behind else {
+            return;
+        };
+        let Some(cover) = &mut self.rt.scene.panels.movie_cover else {
+            self.movie_behind = None;
+            return;
+        };
+        p.ms += ms as f64;
+        if p.movie.seek_forward(p.ms) {
+            cover.image = movie_picture(&p.movie);
+            self.base = None;
+            self.frame = None;
+        }
+        if p.movie.ended {
+            self.movie_behind = None;
+        }
+    }
+
     /// 景の海のアペイリア: the message window's opacity (0 to 1) while it
-    /// fades away (`MesWnd.2(0)`).
+    /// fades away (`MesWnd.2(0)`) or back in.
     pub(crate) fn apeiria_window_fade(&self) -> Option<f32> {
-        let t = self.rt.scene.panels.window_out.as_ref()?;
+        let t = self.rt.scene.panels.window_fade.as_ref()?;
         Some(t.value() as f32 / 255.0)
+    }
+
+    /// 景の海のアペイリア: how far the ring of window buttons is open while
+    /// the window fades; it folds and unfolds on its own over the fade.
+    pub(crate) fn apeiria_ring_turn(&self) -> Option<crate::games::apeiria::ui::RingTurn> {
+        let p = &self.rt.scene.panels;
+        let t = p.window_fade.as_ref()?;
+        Some(crate::games::apeiria::ui::RingTurn {
+            open: t.value() as f32 / 255.0,
+            coming: p.window_coming,
+        })
     }
 
     /// 景の海のアペイリア: the next message ends the voice line's picture
@@ -248,5 +313,41 @@ pub(crate) fn wheel_extras(e: &mut crate::menus::ExtrasScreen, bytes: &[u8], up:
             e.page = (e.page as isize + d).clamp(0, pages as isize - 1) as usize;
             e.ap.preview = None;
         }
+    }
+}
+
+/// The movie's current picture.
+fn movie_picture(movie: &crate::movie::Movie) -> std::sync::Arc<silky_format::akb::Image> {
+    std::sync::Arc::new(silky_format::akb::Image {
+        width: movie.width,
+        height: movie.height,
+        rgba: movie.rgba.clone(),
+    })
+}
+
+/// Global 55: bit 11 lets a cancel cut a movie short; bit 14 keeps held
+/// Ctrl from doing it.
+const CAN_CUT: i32 = 0x800;
+const NO_CTRL: i32 = 0x4000;
+
+/// Whether a cancel (or held Ctrl, `ctrl`) cuts a movie short, by global
+/// 55.
+pub(crate) fn movie_cut_by(g55: i32, ctrl: bool) -> bool {
+    g55 & CAN_CUT != 0 && !(ctrl && g55 & NO_CTRL != 0)
+}
+
+#[cfg(test)]
+mod movie_cut_tests {
+    use super::movie_cut_by;
+
+    #[test]
+    fn a_cancel_cuts_a_movie_short_only_when_global_55_allows() {
+        assert!(!movie_cut_by(0, false));
+        assert!(!movie_cut_by(0, true));
+        assert!(movie_cut_by(0x800, false));
+        assert!(movie_cut_by(0x800, true));
+        assert!(movie_cut_by(0x4800, false));
+        assert!(!movie_cut_by(0x4800, true));
+        assert!(!movie_cut_by(0x4000, false));
     }
 }

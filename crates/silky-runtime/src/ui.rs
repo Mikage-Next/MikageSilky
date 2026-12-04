@@ -236,6 +236,9 @@ pub struct Ui {
     pub plate_keep: bool,
     /// 景の海のアペイリア: the button ring is folded away.
     pub ring_closed: bool,
+    /// 景の海のアペイリア: the button ring folds or unfolds on its own
+    /// while the window fades; the window's drawing leaves it out.
+    pub ring_turn: Option<crate::games::apeiria::ui::RingTurn>,
     /// Buttons of きまぐれテンプテーション2's action menu, while it is up.
     pub actions: Vec<crate::ActionButton>,
     /// きまぐれテンプテーション2's map, while it is up.
@@ -952,17 +955,17 @@ pub struct Layout {
 /// `mes_o.area` holds the ring buttons as ids 1..=11 (bar id + 1) and
 /// the ball as id 0 in screen pixels; the hide button (256) and the
 /// window (512) are relative to the window top.
-struct Ring {
+pub(crate) struct Ring {
     /// (bar id, click area, sheet column).
-    buttons: Vec<(i32, Area, u32)>,
+    pub(crate) buttons: Vec<(i32, Area, u32)>,
 }
 
 impl Ring {
-    const POS: (i32, i32) = (957, 464);
-    const BALL: u32 = 302;
-    const BACKDROP_ROW: u32 = 6;
-    const CELL: u32 = 40;
-    const SHEET_TOP: u32 = 424;
+    pub(crate) const POS: (i32, i32) = (957, 464);
+    pub(crate) const BALL: u32 = 302;
+    pub(crate) const BACKDROP_ROW: u32 = 6;
+    pub(crate) const CELL: u32 = 40;
+    pub(crate) const SHEET_TOP: u32 = 424;
     const HIDE_COLUMN: u32 = 11;
     const WINDOW_TOP: i32 = 508;
     /// Click-wait hourglass: ten 76 x 80 frames down `message_p.akb` from
@@ -1004,22 +1007,32 @@ impl Ring {
             .map(|&(id, _, _)| Button::Bar(id))
     }
 
+    /// The sheet row of a button in its state.
+    pub(crate) fn row(ui: &Ui, id: i32) -> u32 {
+        let b = Button::Bar(id);
+        let active = match id {
+            bar::AUTO => ui.auto,
+            bar::SKIP => ui.skip,
+            _ => false,
+        };
+        ui.state(b, ui.enabled(b), active) as u32
+    }
+
     fn draw(&self, canvas: &mut Canvas, assets: &mut Assets, ui: &Ui) -> Result<()> {
         let balls = assets.image("menu_p00.akb")?;
         let (x, y) = Self::POS;
         let n = Self::BALL;
-        if !ui.ring_closed {
+        // A turning ring is drawn over the fading window, on its own.
+        let turning = ui.ring_turn.is_some();
+        if !ui.ring_closed && !turning {
             canvas.draw_part(&balls, (0, n * Self::BACKDROP_ROW, n, n), x, y, false, 255);
         }
         let sheet = assets.image("message_p.akb")?;
         for &(id, a, column) in self.shown(ui) {
-            let b = Button::Bar(id);
-            let active = match id {
-                bar::AUTO => ui.auto,
-                bar::SKIP => ui.skip,
-                _ => false,
-            };
-            let state = ui.state(b, ui.enabled(b), active) as u32;
+            if turning && id != bar::HIDE {
+                continue;
+            }
+            let state = Self::row(ui, id);
             if id == bar::RING {
                 let row = state.min(2);
                 canvas.draw_part(&balls, (0, n * row, n, n), x, y, false, 255);
@@ -2139,6 +2152,20 @@ impl Layout {
             .iter()
             .find(|a| a.contains(x, y))
             .map(|a| Button::Bar(a.id))
+    }
+
+    /// 景の海のアペイリア: draws the button ring while it folds or unfolds
+    /// ([`Ui::ring_turn`]).
+    pub(crate) fn draw_ring_turn(
+        &self,
+        canvas: &mut Canvas,
+        assets: &mut Assets,
+        ui: &Ui,
+    ) -> Result<()> {
+        match (&self.ring, ui.ring_turn) {
+            (Some(r), Some(t)) if !ui.window_hidden => r.draw_turning(canvas, assets, ui, t),
+            _ => Ok(()),
+        }
     }
 
     /// Draws the title buttons, or the message window buttons and the
