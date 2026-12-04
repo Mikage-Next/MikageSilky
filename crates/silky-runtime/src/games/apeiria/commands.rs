@@ -750,6 +750,9 @@ impl Runtime {
             }
             _ => return None,
         };
+        // The fades (3, 4, 7) and the waited scroll (10) take no click: it
+        // neither cuts them nor is kept for later.
+        self.k1_hold = wait > 0;
         self.live_wait(wait)
     }
 
