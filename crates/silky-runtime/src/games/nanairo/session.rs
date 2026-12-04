@@ -24,4 +24,24 @@ impl Session {
         let nanairo = self.rt.assets.game().title == silky_format::game::Title::Nanairo;
         (self.ctrl_held && nanairo).then(|| self.reveal_ms().max(super::keys::CTRL_ADVANCE_MS))
     }
+
+    /// A full-screen movie ended, by running out or by a click: its last
+    /// picture stays on the screen as it is, with no fade, until something
+    /// is copied onto the screen (see [`super::video::leave_screen`]).
+    pub(crate) fn nanairo_movie_ended(&mut self, movie: &crate::movie::Movie) {
+        if self.rt.assets.game().title != silky_format::game::Title::Nanairo {
+            return;
+        }
+        let image = silky_format::akb::Image {
+            width: movie.width,
+            height: movie.height,
+            rgba: movie.rgba.clone(),
+        };
+        self.rt
+            .assets
+            .keep_image(super::video::LAST_FRAME, std::sync::Arc::new(image));
+        super::video::leave_screen(&mut self.rt.scene.effects);
+        self.base = None;
+        self.frame = None;
+    }
 }

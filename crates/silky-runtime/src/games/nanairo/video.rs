@@ -19,7 +19,7 @@ use crate::games::apeiria::anim::{Look, Sprite, Stage, Step};
 use crate::host::Runtime;
 use silky_format::game::Kind;
 
-use super::effects::{clear, Fx};
+use super::effects::{clear, Fx, STAFF_SCREEN, Z_OLD};
 
 /// Owner on the stage of the moving background of `Movie.1`.
 pub(super) const BACKGROUND: u32 = 2301;
@@ -108,6 +108,25 @@ pub fn background_begin(st: &mut Stage, name: &str) {
 /// shows again.
 pub fn background_end(st: &mut Stage) {
     clear(st, BACKGROUND);
+}
+
+/// Name the last picture of a full-screen movie is kept under among the
+/// pictures (it is not a file of the archives).
+pub(crate) const LAST_FRAME: &str = "movie_last_frame.akb";
+
+/// A full-screen movie (`Movie.3`) is over: the screen keeps its last
+/// picture, at once and with no fade, under the figures, until something
+/// is copied onto the screen (as what the staff roll leaves there; the
+/// picture is kept as [`LAST_FRAME`]). The script decides how long: the
+/// extras screen waits for a click after the ending movies.
+pub fn leave_screen(st: &mut Stage) {
+    clear(st, STAFF_SCREEN);
+    let mut fx = Fx::new(st, STAFF_SCREEN);
+    fx.sprite(0, Look::picture(LAST_FRAME), Z_OLD);
+    if let Some(Step::Add(s)) = fx.steps.last_mut() {
+        s.shown = true;
+    }
+    fx.run();
 }
 
 /// A looping movie sprite's look.
@@ -344,6 +363,51 @@ mod tests {
         assert!(matches!(&s.look, Look::Video { looped: true, .. }));
         st.background_changed();
         assert!(!st.sprites.iter().any(is_background));
+    }
+
+    #[test]
+    fn a_full_screen_movie_leaves_its_last_picture_until_the_screen_is_copied_over() {
+        let mut st = Stage::default();
+        leave_screen(&mut st);
+        let held = |st: &Stage| {
+            st.sprites
+                .iter()
+                .filter(|s| {
+                    s.shown
+                        && s.alpha == 255
+                        && super::super::figures::is_under(s)
+                        && matches!(&s.look, Look::Picture { name, .. } if name == LAST_FRAME)
+                })
+                .count()
+        };
+        // Up at once, with no fade, under the figures.
+        assert_eq!(held(&st), 1);
+        st.settle();
+        assert_eq!(held(&st), 1);
+        // The script's clearing of its effects keeps it; a second movie
+        // puts its own in its place.
+        super::super::effects::clear_effects(&mut st);
+        leave_screen(&mut st);
+        assert_eq!(st.sprites.len(), 1);
+        // A copy onto the screen takes it away, as does the title.
+        super::super::effects::screen_copied(&mut st);
+        assert!(st.sprites.is_empty());
+        leave_screen(&mut st);
+        super::super::effects::clear_all(&mut st);
+        assert!(st.sprites.is_empty());
+    }
+
+    /// A movie that has run out still holds its last picture, which is
+    /// what the screen keeps.
+    #[test]
+    fn a_movie_that_ran_out_holds_its_last_picture() {
+        let mut m = clip();
+        let first = m.rgba.clone();
+        m.seek_forward(1.0e9);
+        assert!(m.ended);
+        assert_eq!(m.rgba.len(), first.len());
+        assert!(m.rgba.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(m.rgba.chunks_exact(4).any(|p| p[1] > 128));
     }
 
     fn clip() -> crate::movie::Movie {

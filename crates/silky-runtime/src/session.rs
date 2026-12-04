@@ -2365,6 +2365,7 @@ impl Session {
             // 景の海のアペイリア's clothes-change movie answers 0 when it
             // ran out.
             let layer = self.apeiria_movie_ended(&play.movie);
+            self.nanairo_movie_ended(&play.movie);
             let answer = !layer
                 && (skipped || self.rt.assets.game().title != silky_format::game::Title::Doujin);
             self.rt.answer_movie(&mut self.vm, answer);
