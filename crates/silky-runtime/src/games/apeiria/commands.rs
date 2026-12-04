@@ -674,18 +674,20 @@ impl Runtime {
                 }
                 0
             }
-            // (frames, rule, file) and (frames, file): the picture fades
-            // in while the script waits (the rule is not used).
+            // (frames, rule, file) and (frames, file): the script waits
+            // `frames` frames (the rule is not used). Sub 4 fades the
+            // picture into the layer; sub 3 shows nothing and copies it in
+            // at the end.
             (3, 3) | (4, 2) => {
                 let file = c.str(c.args.len() - 1)?;
                 let frames = c.int(0);
-                let on_screen = c.sub == 3;
+                let unseen = c.sub == 3;
                 let height = self.picture_height(&file);
                 self.scene
                     .panels
                     .slides
                     .as_mut()
-                    .map_or(0, |s| s.fade(file, height, frames, on_screen))
+                    .map_or(0, |s| s.fade(file, height, frames, unseen))
             }
             // (file): a picture over the slides blinks until sub 6.
             (5, 1) => {

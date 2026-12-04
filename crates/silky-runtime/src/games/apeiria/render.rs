@@ -284,16 +284,9 @@ impl Renderer {
         };
         let layer = |canvas: &mut Canvas, s: &Slides, assets: &mut Assets| -> Result<()> {
             let at = s.position();
-            match &s.fade_in {
-                // A picture fading in on the screen's corner (sub 3) goes
-                // over the layer; one fading in the layer (sub 4) takes
-                // its place.
-                Some(f) if f.on_screen => {
-                    stack(canvas, assets, &s.pictures, at, None)?;
-                    let img = assets.image(&f.picture)?;
-                    put(canvas, &img, (0, 0), (0, f.height), f.alpha());
-                    Ok(())
-                }
+            // A picture fading in the layer (sub 4) takes its place; one
+            // of sub 3 is not drawn until it is copied in.
+            match s.visible_fade() {
                 Some(f) => {
                     let new = (f.picture.as_str(), f.height, at, f.alpha());
                     stack(canvas, assets, &s.pictures, at, Some(new))

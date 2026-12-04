@@ -10,6 +10,10 @@
 //! A picture shorter than the one before leaves the old one's lower
 //! lines. A second picture over the layer (subs 5 and 9) is drawn on the
 //! screen and does not move with it.
+//!
+//! Sub 3 fades its picture on a sprite that is never put on the screen, so
+//! nothing changes while the script waits; then it copies the picture into
+//! the layer like sub 2.
 
 use serde::{Deserialize, Serialize};
 
@@ -28,7 +32,7 @@ pub const OUT_FRAMES: i32 = 12;
 pub struct Slides {
     /// 0 for `tbg.akb`, 1 for `wbg.akb`.
     pub kind: i32,
-    /// Shown (from sub 2, 3 or 4 until the fade-out ends).
+    /// Shown (from sub 2 or 4 until the fade-out ends).
     pub shown: bool,
     /// Pictures copied into the layer with their heights, the oldest
     /// first; only those taller than every later one are kept.
@@ -52,9 +56,11 @@ pub struct FadeIn {
     pub height: u32,
     pub frames: i32,
     pub ms: u64,
-    /// Fades on the screen's top left corner (sub 3) instead of inside
-    /// the layer (sub 4).
-    pub on_screen: bool,
+    /// Sub 3: the fade is not drawn (its sprite is not on the screen);
+    /// the picture only comes into the layer at the end. Sub 4 fades it
+    /// inside the layer.
+    #[serde(alias = "on_screen")]
+    pub unseen: bool,
 }
 
 /// The layer moving from one place to another, in a straight line; then
@@ -163,18 +169,25 @@ impl Slides {
     }
 
     /// Subs 3 and 4: a picture fades in over `frames` frames. Returns how
-    /// long the script waits (ms).
-    pub fn fade(&mut self, file: String, height: u32, frames: i32, on_screen: bool) -> u64 {
+    /// long the script waits (ms). Sub 3 (`unseen`) shows nothing until
+    /// the end, when the picture is copied in, and leaves the panel as it
+    /// is; sub 4 shows the panel and blends the picture into the layer.
+    pub fn fade(&mut self, file: String, height: u32, frames: i32, unseen: bool) -> u64 {
         let frames = frames.max(1);
-        self.shown = true;
+        self.shown |= !unseen;
         self.fade_in = Some(FadeIn {
             picture: file,
             height,
             frames,
             ms: 0,
-            on_screen,
+            unseen,
         });
         frames as u64 * TICK_MS
+    }
+
+    /// The picture fading in as the screen shows it (sub 4 only).
+    pub fn visible_fade(&self) -> Option<&FadeIn> {
+        self.fade_in.as_ref().filter(|f| !f.unseen)
     }
 
     /// Subs 10 and 12: the layer moves from where it is to `to` over
@@ -330,6 +343,34 @@ mod tests {
         assert_eq!(s.pictures, [("b".to_string(), 1720)]);
         s.show("c".into(), 720);
         assert_eq!(s.pictures.len(), 2);
+    }
+
+    #[test]
+    fn sub_3_shows_nothing_until_it_copies_the_picture_in() {
+        let mut s = Slides::new(0);
+        s.show("a".into(), 1720);
+        s.scroll_to((0, -300), 100, false);
+        assert_eq!(s.fade("b".into(), 720, 12, true), 12 * TICK_MS);
+        s.advance(11 * TICK_MS);
+        // Still fading, but nothing of it is drawn.
+        assert!(s.fade_in.is_some());
+        assert!(s.visible_fade().is_none());
+        assert_eq!(s.pictures, [("a".to_string(), 1720)]);
+        s.advance(TICK_MS);
+        // Copied into the layer's top left corner: the old picture keeps
+        // its lower lines, and the scroll goes on.
+        assert!(s.fade_in.is_none());
+        assert_eq!(
+            s.pictures,
+            [("a".to_string(), 1720), ("b".to_string(), 720)]
+        );
+        assert!(s.scroll.is_some());
+        // It does not show a hidden panel; sub 4 does.
+        let mut h = Slides::new(0);
+        h.fade("b".into(), 720, 12, true);
+        assert!(!h.shown);
+        h.fade("b".into(), 720, 12, false);
+        assert!(h.shown && h.visible_fade().is_some());
     }
 
     #[test]
