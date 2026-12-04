@@ -6,13 +6,12 @@
 //! the same sheet laid out over the click areas of `mes.area`, which are
 //! relative to the window.
 
-use std::cell::Cell;
-
 use silky_format::area::{self, Area};
 
+use super::toolbar;
 use crate::assets::Assets;
 use crate::render::Canvas;
-use crate::ui::{bar, Button, Ui};
+use crate::ui::{Button, Ui};
 use crate::Result;
 
 /// Sheet of the window and its buttons.
@@ -153,70 +152,115 @@ impl Mark {
     }
 }
 
-/// The window buttons: (bar id, click area on screen, sheet cell, cell
-/// size, state row step). State rows are normal, hover, pressed and
-/// disabled.
-pub struct Bar {
-    buttons: Vec<(i32, Area, (u32, u32), (u32, u32), u32)>,
-    /// The wait mark's animation while a message waits.
-    mark: Cell<Option<Mark>>,
+/// The button layer's place: `x` on the screen and below the window top.
+const BAR_AT: (i32, i32) = (828, 23);
+
+/// One window button: the program's id, the click area on the screen, the
+/// place of its picture, the sheet cell, the cell size and the state row
+/// step. State rows are normal, hover, pressed and disabled.
+#[derive(Clone, Copy, Debug)]
+struct Spot {
+    id: i32,
+    area: Area,
+    at: (i32, i32),
+    cell: (u32, u32),
+    size: (u32, u32),
+    step: u32,
 }
+
+/// The window buttons.
+pub struct Bar {
+    buttons: Vec<Spot>,
+    /// The wait mark's animation while a message waits.
+    mark: std::cell::Cell<Option<Mark>>,
+}
+
+/// The program's table of the buttons: place on the button layer, sheet
+/// cell and size. The pictures are placed from the layer, the clicks
+/// from `mes.area`; the two agree but for the title button, whose
+/// picture is one pixel right of its click area.
+const CELLS: [((i32, i32), (u32, u32), (u32, u32)); 13] = [
+    ((0, 0), (0, 433), (77, 22)),
+    ((79, 0), (77, 433), (77, 22)),
+    ((158, 0), (154, 433), (77, 22)),
+    ((237, 0), (231, 433), (77, 22)),
+    ((316, 0), (308, 433), (77, 22)),
+    ((398, 0), (646, 433), (45, 44)),
+    ((251, 61), (1000, 199), (45, 44)),
+    ((300, 61), (1045, 199), (45, 44)),
+    ((349, 61), (1135, 199), (45, 44)),
+    ((398, 61), (1090, 199), (45, 44)),
+    ((300, 123), (511, 433), (45, 44)),
+    ((349, 123), (556, 433), (45, 44)),
+    ((398, 123), (601, 433), (45, 44)),
+];
 
 impl Bar {
     pub fn load(assets: &Assets) -> Result<Self> {
         let mut buttons = Vec::new();
         for a in area::parse(&assets.data("mes.area")?)? {
-            let (id, cell, size, step) = match a.id {
-                0 => (bar::SAVE, (0, 433), (77, 22), 22),
-                1 => (bar::LOAD, (77, 433), (77, 22), 22),
-                2 => (bar::QUICK_SAVE, (154, 433), (77, 22), 22),
-                3 => (bar::QUICK_LOAD, (231, 433), (77, 22), 22),
-                4 => (bar::LOOP_VOICE, (308, 433), (77, 22), 22),
-                5 => (bar::HIDE, (646, 433), (45, 44), 44),
-                6 => (bar::AUTO, (1000, 199), (45, 44), 44),
-                7 => (bar::SKIP, (1045, 199), (45, 44), 44),
-                8 => (bar::NEXT_CHOICE, (1135, 199), (45, 44), 44),
-                9 => (bar::PREVIOUS_CHOICE, (1090, 199), (45, 44), 44),
-                10 => (bar::TITLE, (511, 433), (45, 44), 44),
-                11 => (bar::BACKLOG, (556, 433), (45, 44), 44),
-                12 => (bar::CONFIG, (601, 433), (45, 44), 44),
-                _ => continue,
+            let Some(&((lx, ly), cell, size)) =
+                usize::try_from(a.id).ok().and_then(|i| CELLS.get(i))
+            else {
+                continue;
             };
-            let mut a = a;
-            a.top += TOP;
-            a.bottom += TOP;
-            buttons.push((id, a, cell, size, step));
+            let mut area = a;
+            area.top += TOP;
+            area.bottom += TOP;
+            buttons.push(Spot {
+                id: a.id,
+                area,
+                at: (BAR_AT.0 + lx, TOP + BAR_AT.1 + ly),
+                cell,
+                size,
+                step: size.1,
+            });
         }
         Ok(Self {
             buttons,
-            mark: Cell::new(None),
+            mark: std::cell::Cell::new(None),
         })
     }
 
+    /// The button under a point: a greyed button is not there for the
+    /// pointer (no hover, and a press is a click on the text).
     pub fn hit(&self, ui: &Ui, x: i32, y: i32) -> Option<Button> {
         self.buttons
             .iter()
-            .find(|(id, a, ..)| a.contains(x, y) && ui.enabled(Button::Bar(*id)))
-            .map(|&(id, ..)| Button::Bar(id))
+            .find(|c| c.area.contains(x, y) && !toolbar::greyed(ui, c.id))
+            .map(|c| Button::Bar(toolbar::bar_id(c.id)))
+    }
+
+    /// The middle of a button's click area, by the program's id.
+    pub fn middle(&self, id: i32) -> Option<(i32, i32)> {
+        self.buttons.iter().find(|c| c.id == id).map(|c| {
+            (
+                (c.area.left + c.area.right) / 2,
+                (c.area.top + c.area.bottom) / 2,
+            )
+        })
+    }
+
+    /// The scene skip's picture over the whole screen.
+    pub fn draw_skip(&self, canvas: &mut Canvas, assets: &mut Assets) -> Result<()> {
+        let skip = assets.image(toolbar::SKIP_PICTURE)?;
+        canvas.draw(&skip, 0, 0, false);
+        Ok(())
     }
 
     pub fn draw(&self, canvas: &mut Canvas, assets: &mut Assets, ui: &Ui) -> Result<()> {
         let sheet = assets.image(SHEET)?;
-        for &(id, a, (sx, sy), (w, h), step) in &self.buttons {
-            let b = Button::Bar(id);
-            // Auto, skip and voice loop show pressed while on.
-            let active = match id {
-                bar::AUTO => ui.auto,
-                bar::SKIP => ui.skip,
-                bar::LOOP_VOICE => ui.loop_voice,
-                _ => false,
-            };
-            let state = ui.state(b, ui.enabled(b), active) as u32;
+        for c in &self.buttons {
+            let b = Button::Bar(toolbar::bar_id(c.id));
+            let enabled = !toolbar::greyed(ui, c.id);
+            let state = ui.state(b, enabled, toolbar::shown_on(ui, c.id)) as u32;
+            let (sx, sy) = c.cell;
+            let (w, h) = c.size;
             canvas.draw_part(
                 &sheet,
-                (sx, sy + step * state, w, h),
-                a.left,
-                a.top,
+                (sx, sy + c.step * state, w, h),
+                c.at.0,
+                c.at.1,
                 false,
                 255,
             );
@@ -237,6 +281,17 @@ impl Bar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pictures sit on the button layer at (828, top + 23); all but
+    /// the title button's match their click areas, which starts one pixel
+    /// left of its picture.
+    #[test]
+    fn title_picture_is_one_pixel_right_of_its_area() {
+        let place = |i: usize| (BAR_AT.0 + CELLS[i].0 .0, TOP + BAR_AT.1 + CELLS[i].0 .1);
+        assert_eq!(place(10), (1128, 667));
+        assert_eq!(place(0), (828, 544));
+        assert_eq!(place(12), (1226, 667));
+    }
 
     /// A line of the scripts' longest length (30 cells) fits the box, a
     /// 32nd cell does not.

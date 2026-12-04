@@ -116,6 +116,9 @@ pub struct Settings {
     pub map_speed: u8,
     /// 同級生 Remake: ask before jumping to an event of the flag list.
     pub confirm_event: bool,
+    /// なないろリンカネーション: the voice of a message plays again each
+    /// time it ends (`/Config/Voice/Loop`, the window's voice loop button).
+    pub voice_loop: bool,
 }
 
 impl Default for Settings {
@@ -154,6 +157,7 @@ impl Default for Settings {
             classic_mode: false,
             map_speed: 1,
             confirm_event: true,
+            voice_loop: false,
         }
     }
 }
@@ -198,6 +202,11 @@ impl Settings {
             s.music = 200.0 / 267.0;
             // The effect volume starts at the bar's end (267 of 267).
             s.effects = 1.0;
+            // Skip and auto stay on through a selection unless switched
+            // off (`/Config/SkipContinue/Enable` and
+            // `/Config/AutoContinue/Enable` read 1 when not set).
+            s.keep_skip_after_choices = true;
+            s.keep_auto_after_choices = true;
         } else {
             s.window_opacity = 0.6;
         }

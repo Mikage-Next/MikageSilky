@@ -19,6 +19,7 @@ pub(crate) mod records;
 pub mod scene;
 pub(crate) mod session;
 pub(crate) mod stage;
+pub mod toolbar;
 mod ui;
 pub mod video;
 pub(crate) mod window;

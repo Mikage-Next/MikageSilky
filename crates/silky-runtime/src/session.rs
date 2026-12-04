@@ -119,7 +119,7 @@ pub struct Session {
     movie: Option<MoviePlay>,
     /// Messages shown since the start or the last load (the backlog
     /// keeps only the last [`LOG_MAX`]).
-    logged: usize,
+    pub(crate) logged: usize,
     /// Places to go back to with "previous choice": [`Session::logged`]
     /// and the state of the message before each selection.
     choice_points: Vec<(usize, SaveState)>,
@@ -133,7 +133,7 @@ pub struct Session {
     /// The player clicked while the message was still appearing.
     reveal_all: bool,
     /// Characters of the message drawn; `None` for all.
-    shown_chars: Option<usize>,
+    pub(crate) shown_chars: Option<usize>,
     /// Clock time of the last system data write.
     system_stored: u64,
     /// Character jolts playing: slot, offsets, start time.
@@ -426,7 +426,7 @@ impl Session {
             Some(t) => Some(t.clone()),
             None => self.scene_thumb().ok(),
         };
-        if slot == save::QUICK && self.layout.is_kimaten1() {
+        if slot == save::QUICK && (self.layout.is_kimaten1() || self.is_nanairo()) {
             saves.push_quick();
         }
         saves.write_with_comment(slot, state, thumb.as_ref(), comment)?;
@@ -968,6 +968,7 @@ impl Session {
         self.base = None;
         self.frame = None;
         self.update_previous_choice();
+        self.nanairo_after_run();
         Ok(())
     }
 
@@ -1194,7 +1195,7 @@ impl Session {
     }
 
     /// Goes on from the current message.
-    fn advance(&mut self) -> Result<()> {
+    pub(crate) fn advance(&mut self) -> Result<()> {
         // The doujinshi screen puts the rest of a bubble's words up first.
         if self.state == State::Text && crate::games::doujin::comic::finish(&mut self.rt) {
             self.frame = None;
@@ -1799,6 +1800,7 @@ impl Session {
         match hit {
             Some(b) if !self.ui.enabled(b) => Ok(()),
             Some(b) => self.press(b),
+            None if self.state == State::Text && self.is_nanairo() => self.nanairo_text_click(),
             None if self.state == State::Text => {
                 use crate::games::doujin::comic::{click, Click};
                 match click(&mut self.rt, x, y) {
@@ -1858,6 +1860,9 @@ impl Session {
         if self.poll_cancel() {
             return Ok(());
         }
+        if self.nanairo_cancel()? {
+            return Ok(());
+        }
         if self.state != State::Text {
             return Ok(());
         }
@@ -1902,8 +1907,10 @@ impl Session {
         if self.mail_select_up() {
             return self.mail_select_secondary();
         }
-        self.poll_cancel();
-        Ok(())
+        if self.poll_cancel() {
+            return Ok(());
+        }
+        self.nanairo_cancel().map(|_| ())
     }
 
     /// なないろリンカネーション: a secondary click or Escape while the
@@ -1926,6 +1933,9 @@ impl Session {
         }
         if self.nanairo_mode_up() {
             return self.back().map(|_| ());
+        }
+        if self.nanairo_cancel()? {
+            return Ok(());
         }
         self.douk_cancel_key().map(|_| ())
     }
@@ -1953,6 +1963,9 @@ impl Session {
                     self.k1_answer(click)?;
                 }
             }
+            return Ok(());
+        }
+        if self.nanairo_enter()? {
             return Ok(());
         }
         if self.douk_system.is_some() && self.veil.is_none() && !self.menu_sliding() {
@@ -2054,6 +2067,9 @@ impl Session {
         if self.nanairo_mode_up() {
             return self.back().map(|_| ());
         }
+        if self.nanairo_cancel()? {
+            return Ok(());
+        }
         if self.douk_cancel_key()? || self.cancel_walk() {
             return Ok(());
         }
@@ -2069,6 +2085,9 @@ impl Session {
     /// Backspace: on 同級生 Remake's room and place screens with their
     /// buttons up, opens the backlog as the menu's backlog button does.
     pub fn backspace_key(&mut self) -> Result<()> {
+        if self.nanairo_backspace() {
+            return Ok(());
+        }
         let room_up = self.douk_system.is_some()
             && self.screen.is_none()
             && self.dialog.is_none()
@@ -2436,6 +2455,9 @@ impl Session {
         if let Some(to) = self.k1_arrow(key) {
             return Ok(to);
         }
+        if let Some(to) = self.nanairo_arrow(key) {
+            return Ok(to);
+        }
         if matches!(self.ui.panel, Some(DoukPanel::Room(_)))
             && self.dialog.is_none()
             && self.screen.is_none()
@@ -2510,6 +2532,9 @@ impl Session {
             if s.notebook().is_some() || self.ui.k1_menu.is_some() {
                 return Ok(());
             }
+        }
+        if self.nanairo_wheel(up)? {
+            return Ok(());
         }
         let d = if up { -1 } else { 1 };
         match &mut self.screen {
@@ -3534,6 +3559,15 @@ impl Session {
     }
 
     /// Key that goes on (Enter, Space).
+    /// The space bar: as [`Session::proceed`], but for なないろリンカネーション,
+    /// where it does nothing.
+    pub fn space(&mut self) -> Result<()> {
+        if self.nanairo_space() {
+            return Ok(());
+        }
+        self.proceed()
+    }
+
     pub fn proceed(&mut self) -> Result<()> {
         // Space is not bound on the game's own CG, scene and music
         // screens.
@@ -3802,8 +3836,10 @@ impl Session {
                 self.ui.skip = skip && st.keep_skip_after_choices;
                 self.ui.auto = auto && st.keep_auto_after_choices;
                 self.rt.answer_choice(&mut self.vm, i);
+                self.nanairo_choice_made();
                 self.run()?;
             }
+            Button::Bar(id) if self.is_nanairo() => self.nanairo_press_bar(id)?,
             Button::Bar(bar::MENU) => self.toggle_side_menu(),
             Button::Bar(bar::RING) => {
                 self.ui.ring_closed = !self.ui.ring_closed;
@@ -4033,6 +4069,9 @@ impl Session {
         }
         if self.ui.has_log == self.log.is_empty() {
             self.ui.has_log = !self.log.is_empty();
+            self.frame = None;
+        }
+        if self.nanairo_sync_bar() {
             self.frame = None;
         }
         if self.playing_marked && !self.rt.voice_playing() {
@@ -4289,7 +4328,7 @@ impl Session {
             while self.state == State::Busy && steps < 64 {
                 let Some(b) = &mut self.busy else { break };
                 // The roll does not look at the skip mode either.
-                if self.ui.skip
+                if (self.ui.skip || self.ui.nanairo.skip_all)
                     && b.skippable()
                     && self.rt.scene.intro.is_none()
                     && !self.rt.roll_locked
@@ -4364,7 +4403,7 @@ impl Session {
             let jump = self.layout.is_kimaten2() && self.skip_to_choice;
             let due = if self.ui.skip && jump {
                 Some(0)
-            } else if self.ui.skip {
+            } else if self.ui.skip || self.nanairo_forced() {
                 Some(st.skip_ms())
             } else if let Some(ms) = self.nanairo_ctrl_advance_ms() {
                 Some(ms)

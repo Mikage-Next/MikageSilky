@@ -143,6 +143,9 @@ pub mod bar {
     pub const MAP: i32 = 24;
     /// きまぐれテンプテーション only: the notebook button of the bar.
     pub const K1_NOTEBOOK: i32 = 25;
+    /// なないろリンカネーション only: skip on to unread text, the next
+    /// selection or the next day.
+    pub const SCENE_SKIP: i32 = 26;
 }
 
 /// Interface state kept by the frontend.
@@ -170,6 +173,8 @@ pub struct Ui {
     /// The voice of the message plays again each time it ends
     /// (きまぐれテンプテーション2's voice loop button).
     pub loop_voice: bool,
+    /// なないろリンカネーション: the state its button bar is drawn from.
+    pub nanairo: crate::games::nanairo::toolbar::BarState,
     /// A message waits for a click: the indicator animates.
     pub waiting: bool,
     /// きまぐれテンプテーション2: the jump to the next unread text or
@@ -1848,6 +1853,11 @@ impl Layout {
         self.k1.is_some()
     }
 
+    /// なないろリンカネーション's window buttons.
+    pub(crate) fn nanairo_bar(&self) -> Option<&crate::games::nanairo::window::Bar> {
+        self.nanairo.as_ref()
+    }
+
     /// Whether some byte variables are kept across games (see
     /// [`Layout::global_bytes`]).
     pub fn keeps_global_bytes(&self) -> bool {
@@ -2131,6 +2141,9 @@ impl Layout {
         // with one picture (`skip.akb`); plain skipping does not.
         // The latter keeps it up between messages too, for the whole jump.
         let jump_picture = (self.doujin.is_some() && text_shown) || self.kimaten2.is_some();
+        if let (Some(n), true, None) = (&self.nanairo, ui.nanairo.scene_skip, ui.title) {
+            return n.draw_skip(canvas, assets);
+        }
         if let (true, true, None) = (jump_picture, ui.skip && ui.jumping, ui.title) {
             let skip = assets.image(crate::games::doujin::window::SKIP_PICTURE)?;
             canvas.draw(&skip, 0, 0, false);

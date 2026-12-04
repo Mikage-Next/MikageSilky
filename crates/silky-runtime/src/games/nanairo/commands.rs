@@ -6,7 +6,7 @@ use super::cg::ROWS;
 use super::cgmode::CgMode;
 use super::mode::{self, Mode};
 use super::music::{self, MusicMode};
-use super::{figures, stage};
+use super::{figures, stage, toolbar};
 use crate::audio::Bus;
 use crate::games::kimaten1::Screen;
 use crate::games::Call;
@@ -224,10 +224,19 @@ impl Runtime {
                 crate::games::nanairo::effects::clear_effects(&mut self.scene.effects);
                 self.scene.text = None;
                 self.scene.speaker_name = None;
+                // A running scene skip ends here (at the end of a day).
+                if self.config_value(toolbar::SCENE_SKIP_PATH, 0) == 1 {
+                    self.xml_set(toolbar::SCENE_SKIP_PATH, 0);
+                    self.nanairo_skip_end = true;
+                }
                 self.done()
             }
             INIT => {
                 self.scene.speaker_name = None;
+                // The scene skip and the skip of all text end, and the
+                // skip picture goes.
+                self.xml_set(toolbar::SCENE_SKIP_PATH, 0);
+                self.nanairo_skip_end = true;
                 self.done()
             }
             CG_MODE => {

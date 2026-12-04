@@ -514,7 +514,7 @@ impl ApplicationHandler for App {
                 }
                 let r = match event.logical_key {
                     Key::Named(NamedKey::Enter) => self.session.enter(),
-                    Key::Named(NamedKey::Space) => self.session.proceed(),
+                    Key::Named(NamedKey::Space) => self.session.space(),
                     Key::Named(NamedKey::Escape) => self.session.escape(),
                     Key::Named(NamedKey::Delete) => self.session.delete_key(),
                     Key::Named(NamedKey::Backspace) if !self.session.wants_text() => {
