@@ -181,6 +181,7 @@ impl ExSelect {
 
     pub fn click(&mut self, id: i32) -> Click {
         if let Some(c) = chrome::bar_click(id) {
+            self.sound = chrome::bar_sound(chrome::BarKind::Option, id);
             return c;
         }
         match id {

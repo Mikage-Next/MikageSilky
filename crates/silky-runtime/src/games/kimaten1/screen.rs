@@ -237,7 +237,6 @@ impl Screen {
     pub fn take_bytes(&mut self) -> Vec<(usize, u8)> {
         match self {
             Screen::Action(s) => s.take_bytes(),
-            Screen::Map(m) => m.take_bytes(),
             Screen::Notebook(n) => n.take_bytes(),
             Screen::Omake(o) => o.take_bytes(),
             Screen::Doujin(o) => o.take_bytes(),
@@ -311,7 +310,6 @@ impl Screen {
     /// mode).
     pub fn press_at(&mut self, id: i32, x: i32, y: i32) {
         match self {
-            Screen::Map(m) => m.press_at(id, x, y),
             Screen::Notebook(n) => n.press_at(id, x, y),
             Screen::Omake(o) => o.press_at(id, x, y),
             Screen::Doujin(o) => o.press_at(id, x, y),
@@ -321,11 +319,10 @@ impl Screen {
         }
     }
 
-    /// The notebook this screen is, or the one the map has open.
+    /// The notebook this screen is.
     pub fn notebook(&self) -> Option<&Notebook> {
         match self {
             Screen::Notebook(n) => Some(n),
-            Screen::Map(m) => m.book(),
             _ => None,
         }
     }
@@ -359,7 +356,6 @@ impl Screen {
     /// has something to scroll.
     pub fn wheel(&mut self, up: bool) -> bool {
         match self {
-            Screen::Map(m) => m.wheel(up),
             Screen::Notebook(n) => n.wheel(up),
             Screen::Viewer(v) => v.wheel(up),
             _ => false,
@@ -546,7 +542,6 @@ impl Screen {
     /// What the screen asks of the voice channel (taken once).
     pub fn take_voice(&mut self) -> Option<Voice> {
         match self {
-            Screen::Map(m) => m.take_voice(),
             Screen::Notebook(n) => n.take_voice(),
             _ => None,
         }
@@ -555,7 +550,6 @@ impl Screen {
     /// Whether the screen waits for the voice line it started to end.
     pub fn voice_wait(&self) -> bool {
         match self {
-            Screen::Map(m) => m.voice_wait(),
             Screen::Notebook(n) => n.voice_wait(),
             _ => false,
         }
@@ -565,7 +559,6 @@ impl Screen {
     /// the next line with [`Self::take_voice`]).
     pub fn voice_ended(&mut self) -> bool {
         match self {
-            Screen::Map(m) => m.voice_ended(),
             Screen::Notebook(n) => n.voice_ended(),
             _ => false,
         }

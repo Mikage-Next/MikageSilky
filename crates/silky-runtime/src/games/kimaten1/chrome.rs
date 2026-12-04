@@ -35,26 +35,42 @@ const HELP_POS: (i32, i32) = (716, 695);
 const HELP_SIZE: f32 = 16.0;
 
 /// What each system button does, as a message window button
-/// ([`crate::ui::bar`]). The sound settings open the settings screen.
-const BAR_ACTIONS: [Option<i32>; BAR_LEN] = {
+/// ([`crate::ui::bar`]). The settings button opens the system page of the
+/// settings and the sound button its sound page.
+const BAR_ACTIONS: [i32; BAR_LEN] = {
     use crate::ui::bar;
     [
-        Some(bar::CONFIG),
-        Some(bar::CONFIG),
-        Some(bar::BACKLOG),
-        Some(bar::SAVE),
-        Some(bar::LOAD),
-        Some(bar::QUICK_SAVE),
-        Some(bar::QUICK_LOAD),
-        Some(bar::K1_NOTEBOOK),
+        bar::K1_SYSTEM,
+        bar::K1_SOUND,
+        bar::BACKLOG,
+        bar::SAVE,
+        bar::LOAD,
+        bar::QUICK_SAVE,
+        bar::QUICK_LOAD,
+        bar::K1_NOTEBOOK,
     ]
 };
+
+/// The interface's OK sound (`/Config/Sound/OK`).
+pub const OK_SOUND: &str = "ses_001.wav";
 
 /// A press on system button `id`: the message window button it stands
 /// for. `None` when `id` is not a system button.
 pub fn bar_click(id: i32) -> Option<Click> {
+    bar_index(id).map(|i| Click::Bar(BAR_ACTIONS[i]))
+}
+
+/// The sound a press on system button `id` plays: the OK sound, but on
+/// the bars of the action menu, investigation, evidence choice and map
+/// quick save and quick load have their own. The option list plays the
+/// OK sound for all eight.
+pub fn bar_sound(kind: BarKind, id: i32) -> Option<&'static str> {
     let i = bar_index(id)?;
-    Some(BAR_ACTIONS[i].map_or(Click::None, Click::Bar))
+    Some(match (kind, i) {
+        (BarKind::Action, 5) => "ses_003.wav",
+        (BarKind::Action, 6) => "ses_004.wav",
+        _ => OK_SOUND,
+    })
 }
 
 /// Index of the system button `id` names.

@@ -8,8 +8,8 @@
 //!
 //! No `Game` command opens this screen: the script only announces it
 //! (`Game.44`, see [`super::notice`]). The player opens it from the message
-//! window's menu and the map's menu; the map here opens it on its own
-//! button.
+//! window's bar, from the system buttons of the investigation screens and
+//! the map, and from the title's extras.
 //!
 //! The whole screen fades in over 12 frames when it opens and out over 12
 //! when it is left; the page and the background are the two layers that
@@ -506,12 +506,6 @@ impl Notebook {
         (self.leave != Leave::No).then_some(Click::Close)
     }
 
-    /// Whether the screen is fading in or out and so lets what is under
-    /// it show.
-    pub fn fading(&self, ms: u64) -> bool {
-        self.alpha(ms) < 255
-    }
-
     /// The mouse wheel: ten pixels a notch, when the page scrolls.
     pub fn wheel(&mut self, up: bool) -> bool {
         if self.leave != Leave::No || self.max_scroll() == 0 {
@@ -859,7 +853,10 @@ impl Notebook {
             NEXT => "捜査手帳項目リストを１ページ進めます",
             VOICE if self.selected == Some(VOICE_ENTRY) => "録音音声を再生します",
             UNLOCK if self.extras => "全ての捜査手帳項目を解放します",
-            0xf00..=0xf05 => MENU_INFO[(id - MENU) as usize],
+            // The sixth button is the notebook's own; the quick save and
+            // quick load lines of the screens' bars are not in this row.
+            MENU_NOTEBOOK => MENU_INFO[7],
+            0xf00..=0xf04 => MENU_INFO[(id - MENU) as usize],
             _ => return None,
         };
         Some(text.to_string())

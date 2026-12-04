@@ -1807,7 +1807,10 @@ impl Session {
         }
         match hit {
             Some(b) if !self.ui.enabled(b) => Ok(()),
-            Some(b) => self.press(b),
+            Some(b) => {
+                self.k1_press_sound(b);
+                self.press(b)
+            }
             None if self.state == State::Text && self.is_nanairo() => self.nanairo_text_click(),
             None if self.state == State::Text => {
                 use crate::games::doujin::comic::{click, Click};
@@ -1878,6 +1881,9 @@ impl Session {
             return Ok(());
         }
         self.frame = None;
+        if self.k1_modes_off() {
+            return Ok(());
+        }
         if self.ui.window_hidden {
             self.ui.window_hidden = false;
             self.base = None;
@@ -2073,6 +2079,12 @@ impl Session {
 
     /// Delete: ends the walk on the map, or on the mail forward screen
     /// does what a secondary click does.
+    /// F1: the menu bar's key of きまぐれテンプテーション for auto read.
+    pub fn f1_key(&mut self) -> Result<()> {
+        self.k1_f1();
+        Ok(())
+    }
+
     pub fn delete_key(&mut self) -> Result<()> {
         if self.roll_cancel() {
             return Ok(());
@@ -2452,6 +2464,7 @@ impl Session {
             opened: self.ui.clock,
             ..SettingsScreen::new()
         }));
+        self.k1_settings_opened(None);
         self.ui.skip = false;
         self.ui.hover = None;
         self.frame = None;
@@ -3392,6 +3405,8 @@ impl Session {
                     Page::Sound
                 };
                 s.scroll = 0;
+                let sound = s.page == Page::Sound;
+                self.k1_keep_settings_page(sound);
             }
             set_ids::RESET => {
                 let page = s.page;
@@ -3868,6 +3883,7 @@ impl Session {
                     self.ui.skip = false;
                     self.shown_ms = 0;
                 }
+                bar::SKIP if self.layout.is_kimaten1() => self.k1_read_skip_press(),
                 bar::SKIP => {
                     self.ui.skip = !self.ui.skip || self.ui.skip_all;
                     self.ui.skip_all = false;
@@ -3875,7 +3891,11 @@ impl Session {
                     self.ui.auto = false;
                 }
                 bar::SKIP_ALL => {
-                    self.ui.skip = !(self.ui.skip && self.ui.skip_all);
+                    // きまぐれテンプテーション: the jump and skip-all share
+                    // one flag, so the button stops a running jump.
+                    let jump = self.layout.is_kimaten1() && self.jump_running();
+                    self.ui.skip = !(self.ui.skip && self.ui.skip_all) && !jump;
+                    self.rt.jump_scene_skip &= !jump;
                     self.ui.skip_all = self.ui.skip;
                     self.skip_to_choice = false;
                     self.ui.auto = false;
@@ -3889,6 +3909,7 @@ impl Session {
                 }
                 bar::PREVIOUS_CHOICE => self.previous_choice()?,
                 bar::CONFIG => self.room_system(room::Sys::Settings),
+                bar::K1_SYSTEM | bar::K1_SOUND => self.k1_open_settings(id == bar::K1_SOUND),
                 bar::COSTUME => self.open_costume(),
                 bar::PIN => {
                     let st = &mut self.rt.system.settings;
@@ -4123,7 +4144,7 @@ impl Session {
             }
             self.ui.k1_locked = self.vm.var_h(K1_LOCK_VAR).int() != 0;
             self.ui.k1_no_quick = !self.ui.has_quick;
-            if self.k1_grey_bars() {
+            if self.k1_grey_bars() | self.k1_refresh_bar() {
                 self.frame = None;
             }
         }
@@ -4398,15 +4419,16 @@ impl Session {
         }
         let st = &self.rt.system.settings;
         // Where unread text stops skipping: always for the jump button of
-        // きまぐれテンプテーション2 (to the next unread text or selection),
-        // never for skipping to the next selection of ふゆから、くるる。,
-        // else as the settings say.
+        // both きまぐれテンプテーション (to the next unread text or
+        // selection), never for skipping to the next selection of
+        // ふゆから、くるる。, else as the settings say.
         let stops_at_unread = if self.skip_to_choice {
-            self.layout.is_kimaten2()
+            self.layout.is_kimaten1() || self.layout.is_kimaten2()
         } else {
-            !self.ui.skip_all && st.skip_read_only
+            !self.ui.skip_all && (st.skip_read_only || self.layout.is_kimaten1())
         };
         if self.state == State::Text && self.ui.skip && stops_at_unread && !self.rt.read_before {
+            self.k1_read_skip_waits();
             self.ui.skip = false;
             self.skip_to_choice = false;
             self.frame = None;
@@ -4414,9 +4436,11 @@ impl Session {
         if self.state == State::Text && !self.ui.window_hidden && self.ui.win_fx.is_none() {
             let st = &self.rt.system.settings;
             let text = self.rt.scene.text.as_deref().unwrap_or("");
-            // きまぐれテンプテーション2's jump shows no read message: it
-            // goes on at once (the skip picture covers the screen).
-            let jump = self.layout.is_kimaten2() && self.skip_to_choice;
+            // The jump of both きまぐれテンプテーション shows no read
+            // message: it goes on at once (the skip picture covers the
+            // screen).
+            let jump =
+                (self.layout.is_kimaten1() || self.layout.is_kimaten2()) && self.skip_to_choice;
             let due = if self.ui.skip && jump {
                 Some(0)
             } else if self.ui.skip || self.nanairo_forced() {

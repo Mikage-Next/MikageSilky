@@ -365,6 +365,23 @@ impl Session {
         if self.dialog.is_some() || self.screen.is_some() || self.veil.is_some() {
             return None;
         }
+        // The title's own keys put the pointer on its buttons.
+        if let (true, Some(extras), None, None) = (
+            self.layout.is_kimaten1(),
+            self.ui.title,
+            &self.ui.k1_menu,
+            &self.ui.k1,
+        ) {
+            let at = match self.ui.hover {
+                Some(Button::Title(e)) => Some(e),
+                _ => None,
+            };
+            let to = crate::games::kimaten1::title::arrow(extras, at, key);
+            if let Some((x, y)) = to {
+                self.pointer_move(x, y);
+            }
+            return Some(to);
+        }
         let screen = self.ui.k1_menu.as_ref().or(self.ui.k1.as_ref())?;
         // The game's own CG, scene and music screens move the pointer too.
         if screen.is_nanairo_mode() {
@@ -392,5 +409,140 @@ impl Session {
             self.pointer_move(x, y);
         }
         Some(to)
+    }
+
+    /// The read skip button: turns read skip on (unfolding the bar) or
+    /// off. Read skip is a mode: at unread text it waits, lit, and goes
+    /// on at the next line read before.
+    pub(crate) fn k1_read_skip_press(&mut self) {
+        let on = self.ui.k1_read_wait || (self.ui.skip && !self.ui.skip_all);
+        self.ui.k1_read_wait = false;
+        self.ui.skip_all = false;
+        self.skip_to_choice = false;
+        self.ui.auto = false;
+        self.ui.skip = !on;
+        if !on && self.ui.ring_closed {
+            self.ui.ring_closed = false;
+            self.ui.k1_fold = Some((true, self.ui.clock));
+        }
+    }
+
+    /// Read skip reached unread text: it stops there but stays on.
+    pub(crate) fn k1_read_skip_waits(&mut self) {
+        self.ui.k1_read_wait =
+            self.layout.is_kimaten1() && !self.ui.skip_all && !self.skip_to_choice;
+    }
+
+    /// Read skip that waits goes on at a line read before. A selection
+    /// ends it unless skipping is kept after choices.
+    fn k1_read_skip_goes_on(&mut self) {
+        if !self.ui.k1_read_wait {
+            return;
+        }
+        let at_choice = !self.ui.choices.is_empty() || self.ui.k1.is_some();
+        if at_choice && !self.rt.system.settings.keep_skip_after_choices {
+            self.ui.k1_read_wait = false;
+        } else if self.state == State::Text && self.rt.read_before && !self.ui.skip {
+            self.ui.k1_read_wait = false;
+            self.ui.skip = true;
+        }
+    }
+
+    /// A right click at a message first turns off read skip, auto read or
+    /// skipping, if one is on, and does nothing else.
+    pub(crate) fn k1_modes_off(&mut self) -> bool {
+        if !self.layout.is_kimaten1() || !(self.ui.skip || self.ui.auto || self.ui.k1_read_wait) {
+            return false;
+        }
+        self.ui.k1_read_wait = false;
+        self.ui.skip = false;
+        self.ui.skip_all = false;
+        self.skip_to_choice = false;
+        self.ui.auto = false;
+        true
+    }
+
+    /// F1 (a key of the game's menu bar) turns auto read on or off, with
+    /// no sound.
+    pub(crate) fn k1_f1(&mut self) {
+        if !self.layout.is_kimaten1() || self.ui.title.is_some() {
+            return;
+        }
+        self.ui.auto = !self.ui.auto;
+        self.ui.skip = false;
+        self.ui.k1_read_wait = false;
+        self.shown_ms = 0;
+        self.frame = None;
+    }
+
+    /// The sound of a press on the message window's bar or on the title,
+    /// before the press is carried out. The screens of the game play
+    /// their own.
+    pub(crate) fn k1_press_sound(&mut self, b: Button) {
+        if !self.layout.is_kimaten1() {
+            return;
+        }
+        let file = match b {
+            Button::Bar(action) => crate::games::kimaten1::window::press_sound(action),
+            Button::Title(_) => crate::games::kimaten1::chrome::OK_SOUND,
+            _ => return,
+        };
+        let _ = self.rt.play_sound(file);
+    }
+
+    /// The settings just opened: they show the page they were last left
+    /// on, or `page` (true: the sound page) when given.
+    pub(crate) fn k1_settings_opened(&mut self, page: Option<bool>) {
+        if !self.layout.is_kimaten1() {
+            return;
+        }
+        let sound = page.unwrap_or_else(|| self.rt.k1_top_page_sound());
+        if let Some(crate::screens::Screen::Settings(s)) = &mut self.screen {
+            s.page = if sound {
+                crate::menus::Page::Sound
+            } else {
+                crate::menus::Page::System
+            };
+        }
+        self.rt.k1_set_top_page(sound);
+    }
+
+    /// The settings or sound button of a screen's bar: the settings open
+    /// on that page.
+    pub(crate) fn k1_open_settings(&mut self, sound: bool) {
+        self.open_system(crate::games::doukyuusei::room::Sys::Settings);
+        self.k1_settings_opened(Some(sound));
+    }
+
+    /// The settings turned to another page; it is the one they open on
+    /// next time.
+    pub(crate) fn k1_keep_settings_page(&mut self, sound: bool) {
+        if self.layout.is_kimaten1() {
+            self.rt.k1_set_top_page(sound);
+        }
+    }
+
+    /// Works out the state of the window bar's buttons from what the
+    /// engine knows now; true when one changed.
+    pub(crate) fn k1_refresh_bar(&mut self) -> bool {
+        use crate::games::kimaten1::window::{cells, Facts};
+        self.k1_read_skip_goes_on();
+        let jumping = self.skip_to_choice;
+        let f = Facts {
+            skipping: self.ui.skip && (self.ui.skip_all || jumping),
+            read_skip: (self.ui.skip && !self.ui.skip_all && !jumping) || self.ui.k1_read_wait,
+            read: self.rt.read_before,
+            choice: !self.ui.choices.is_empty(),
+            replay: self.ui.k1_replay,
+            no_jump: self.vm.var_h(68).int() != 0,
+            log: !self.log.is_empty(),
+            saves: self.ui.has_saves,
+            quick: self.ui.has_quick,
+            notebook: self.ui.notebook,
+            auto: self.ui.auto,
+            loop_voice: self.ui.loop_voice,
+        };
+        let c = Some(cells(&f));
+        std::mem::replace(&mut self.ui.k1_bar, c) != c
     }
 }

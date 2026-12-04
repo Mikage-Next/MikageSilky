@@ -146,6 +146,11 @@ pub mod bar {
     /// なないろリンカネーション only: skip on to unread text, the next
     /// selection or the next day.
     pub const SCENE_SKIP: i32 = 26;
+    /// きまぐれテンプテーション only: the settings and sound buttons of the
+    /// screens' bars, which open the settings on their system or sound
+    /// page.
+    pub const K1_SYSTEM: i32 = 28;
+    pub const K1_SOUND: i32 = 29;
 }
 
 /// Interface state kept by the frontend.
@@ -260,6 +265,12 @@ pub struct Ui {
     /// きまぐれテンプテーション: variable H 70, a second lock on saving and
     /// loading.
     pub k1_locked: bool,
+    /// きまぐれテンプテーション: the state of each button of the window's
+    /// bar by `mes_o.area` id (see `games::kimaten1::window::cells`).
+    pub k1_bar: Option<[u8; 14]>,
+    /// きまぐれテンプテーション: read skip is on but waits at unread
+    /// text; it goes on by itself at the next line read before.
+    pub k1_read_wait: bool,
     /// きまぐれテンプテーション: the bar's buttons slide down (folding) or
     /// back up (unfolding): which way and the clock when it started.
     pub k1_fold: Option<(bool, u64)>,
@@ -363,6 +374,10 @@ impl Ui {
     pub fn enabled(&self, b: Button) -> bool {
         match b {
             Button::Title(t) if self.locked_titles.contains(&t) => false,
+            Button::Bar(a) if self.k1_bar.is_some() => self
+                .k1_bar
+                .as_ref()
+                .map_or(true, |c| crate::games::kimaten1::window::enabled(c, a)),
             Button::Title(title::CONTINUE | title::LOAD) => self.has_saves,
             // 同級生 Remake's menu: the flag list from the unlocked story
             // on, the map jump only where byte 7089 names a page (see
@@ -2136,11 +2151,13 @@ impl Layout {
         text_shown: bool,
         text: Option<&TextRenderer>,
     ) -> Result<()> {
-        // 先輩が私の妄想にドージンする and きまぐれテンプテーション2: the jump
-        // to the next unread text or selection covers the whole screen
-        // with one picture (`skip.akb`); plain skipping does not.
-        // The latter keeps it up between messages too, for the whole jump.
-        let jump_picture = (self.doujin.is_some() && text_shown) || self.kimaten2.is_some();
+        // 先輩が私の妄想にドージンする and both きまぐれテンプテーション: the
+        // jump to the next unread text or selection covers the whole
+        // screen with one picture (`skip.akb`); plain skipping does not.
+        // The latter two keep it up between messages too, for the whole
+        // jump.
+        let jump_picture =
+            (self.doujin.is_some() && text_shown) || self.kimaten2.is_some() || self.k1.is_some();
         if let (Some(n), true, None) = (&self.nanairo, ui.nanairo.scene_skip, ui.title) {
             return n.draw_skip(canvas, assets);
         }

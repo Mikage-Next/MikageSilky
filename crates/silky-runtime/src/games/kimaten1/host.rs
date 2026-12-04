@@ -16,8 +16,8 @@ impl Runtime {
 
     /// What a right click does on the selection screens of
     /// きまぐれテンプテーション (`/Config/System`): 0 puts the buttons away,
-    /// 1 turns auto read on or off, 2 opens the settings, 3 turns the
-    /// one-message mode on or off, 4 loads if a save exists (else the
+    /// 1 turns auto read on or off, 2 opens the settings, 3 turns read
+    /// skip (`/Config/OneMes`) on or off, 4 loads if a save exists (else the
     /// settings), 5 saves.
     pub(crate) fn k1_system_mode(&self) -> i32 {
         self.xml.get("/Config/System").copied().unwrap_or(0)
@@ -34,6 +34,17 @@ impl Runtime {
     /// Writes the tick box of a dialog.
     pub(crate) fn k1_set_dialog_asked(&mut self, n: u32, asked: bool) {
         self.xml_set(&format!("/Config/Dialog/{n:02}/Enable"), asked as i32);
+    }
+
+    /// Whether the settings open on their sound page (`/Config/TopPage`
+    /// 1): the page they were last left on.
+    pub(crate) fn k1_top_page_sound(&self) -> bool {
+        self.xml.get("/Config/TopPage") == Some(&1)
+    }
+
+    /// Keeps the settings page shown, for the next time they open.
+    pub(crate) fn k1_set_top_page(&mut self, sound: bool) {
+        self.xml_set("/Config/TopPage", sound as i32);
     }
 
     /// Turns a 0 or 1 configuration value over; any other value stays.

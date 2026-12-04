@@ -634,6 +634,7 @@ impl ApplicationHandler for App {
                     Key::Named(NamedKey::Space) => self.session.space(),
                     Key::Named(NamedKey::Escape) => self.session.escape(),
                     Key::Named(NamedKey::Delete) => self.session.delete_key(),
+                    Key::Named(NamedKey::F1) if !event.repeat => self.session.f1_key(),
                     Key::Named(NamedKey::Backspace) if !self.session.wants_text() => {
                         self.session.backspace_key()
                     }

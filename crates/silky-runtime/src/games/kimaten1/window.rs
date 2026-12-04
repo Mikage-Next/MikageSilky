@@ -54,8 +54,8 @@ const BLINK_ROUND_MS: u64 = 400;
 const BLINK_ROUNDS: u64 = 5;
 /// The tooltip of each button (by `mes_o.area` id) that shows above it
 /// while the pointer is on it, and above the notebook button while it
-/// blinks. `\n` breaks a line.
-const HELP: [(i32, &str); 13] = [
+/// blinks. `\n` breaks a line. The cross has one too.
+const HELP: [(i32, &str); 14] = [
     (0, "セーブ画面を開きます"),
     (1, "ロード画面を開きます"),
     (2, "クイックセーブします"),
@@ -69,6 +69,7 @@ const HELP: [(i32, &str); 13] = [
     (10, "環境設定を開きます"),
     (11, "捜査手帳を開きます"),
     (12, "メニューの開閉をします"),
+    (CROSS, "メッセージウィンドウを\n非表示にします"),
 ];
 /// Pieces of the balloon on `message_p.akb`: 30 pixel corners, 18 pixel
 /// edges and middle, three rows (top, side, bottom) at these tops, and the
@@ -118,6 +119,93 @@ pub fn action(id: i32) -> i32 {
         FOLD => bar::RING,
         _ => bar::HIDE,
     }
+}
+
+/// The sound a press on bar button `action` plays (a grey button plays
+/// none): quick save and quick load have their own, the cross plays the
+/// cancel sound (`/Config/Sound/Cancel`) and the others the OK sound.
+pub fn press_sound(action: i32) -> &'static str {
+    match action {
+        bar::QUICK_SAVE => "ses_003.wav",
+        bar::QUICK_LOAD => "ses_004.wav",
+        bar::HIDE => "ses_002.wav",
+        _ => super::chrome::OK_SOUND,
+    }
+}
+
+/// What the state of the bar's buttons follows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Facts {
+    /// Skipping all text, or the jump to the next unread text or
+    /// selection is running (the engine's one skip flag).
+    pub skipping: bool,
+    /// Skipping read text (`/Config/OneMes`).
+    pub read_skip: bool,
+    /// The message shown was read before.
+    pub read: bool,
+    /// A selection of the message window is up (not a message).
+    pub choice: bool,
+    /// H 69: a scene of the scene list is replayed.
+    pub replay: bool,
+    /// H 68: the jump is not allowed.
+    pub no_jump: bool,
+    /// The backlog has lines.
+    pub log: bool,
+    /// Some save slot holds a save.
+    pub saves: bool,
+    /// A quick slot holds a save.
+    pub quick: bool,
+    /// Byte 899: the notebook is unlocked.
+    pub notebook: bool,
+    pub auto: bool,
+    pub loop_voice: bool,
+}
+
+/// A button drawn as the pointer says.
+pub const CELL_FREE: u8 = 0;
+/// A button shown on (its pressed row): the mode it stands for is on.
+pub const CELL_ON: u8 = 2;
+/// A grey button, which takes no press.
+pub const CELL_OFF: u8 = 3;
+
+/// The state of each bar button, by `mes_o.area` id, as the engine works
+/// it out. While skipping all text (or jumping) everything is grey but
+/// the skip-all button, which shows on; while read text is skipped over
+/// read text most buttons are grey too. At a selection the save, load,
+/// history and settings buttons stay usable through a skip.
+pub fn cells(f: &Facts) -> [u8; 14] {
+    let msg = !f.choice;
+    let fast = f.read_skip && f.read;
+    let busy = (f.skipping || fast) && msg;
+    let off = |grey: bool| if grey { CELL_OFF } else { CELL_FREE };
+    let on = |grey: bool, lit: bool| match (grey, lit) {
+        (true, _) => CELL_OFF,
+        (false, true) => CELL_ON,
+        (false, false) => CELL_FREE,
+    };
+    [
+        off(busy || f.replay),
+        off(busy || !f.saves || f.replay),
+        off(busy || f.replay),
+        off(busy || !f.quick || f.replay),
+        on(f.skipping || (fast && msg), f.loop_voice),
+        off(f.skipping || f.choice || f.replay || f.no_jump || fast || !f.read),
+        off(busy || !f.log),
+        on(f.skipping || fast, f.auto),
+        on(f.skipping, f.read_skip),
+        if f.skipping { CELL_ON } else { off(fast) },
+        off(busy),
+        off(f.skipping || (fast && msg) || f.replay || !f.notebook),
+        off(f.skipping || f.read_skip),
+        CELL_FREE,
+    ]
+}
+
+/// Whether the button of `action_id` takes a press, by `cells`.
+pub fn enabled(cells: &[u8; 14], action_id: i32) -> bool {
+    (0..=CROSS)
+        .find(|&id| action(id) == action_id)
+        .map_or(true, |id| cells[id as usize] != CELL_OFF)
 }
 
 pub struct Bar {
@@ -172,7 +260,7 @@ impl Bar {
             Some(Button::Bar(action_id)) if ui.tooltips => self
                 .shown(ui)
                 .map(|(id, _)| *id)
-                .find(|id| *id < CROSS && action(*id) == action_id),
+                .find(|id| action(*id) == action_id),
             _ => None,
         };
         let blinking = ui
@@ -246,12 +334,15 @@ impl Bar {
             }
             let dy = dy.unwrap_or(0);
             let b = Button::Bar(action(*id));
-            let active = match *id {
-                7 => ui.auto,
-                8 => ui.skip && !ui.skip_all,
-                9 => ui.skip && ui.skip_all,
-                4 => ui.loop_voice,
-                _ => false,
+            let active = match &ui.k1_bar {
+                Some(cells) => cells[*id as usize] == CELL_ON,
+                None => match *id {
+                    7 => ui.auto,
+                    8 => ui.skip && !ui.skip_all,
+                    9 => ui.skip && ui.skip_all,
+                    4 => ui.loop_voice,
+                    _ => false,
+                },
             };
             let mut state = ui.state(b, ui.enabled(b), active);
             if *id == NOTEBOOK {
@@ -396,9 +487,85 @@ mod tests {
 
     #[test]
     fn every_bar_button_has_a_tooltip() {
-        for id in 0..CROSS {
+        for id in 0..=CROSS {
             assert!(HELP.iter().any(|(i, _)| *i == id));
         }
+    }
+
+    #[test]
+    fn a_message_greys_by_the_exe_rules() {
+        let f = Facts {
+            read: true,
+            log: true,
+            saves: true,
+            quick: true,
+            notebook: true,
+            ..Facts::default()
+        };
+        assert_eq!(cells(&f), [0; 14]);
+        // Unread: no jump. No backlog: no history.
+        let c = cells(&Facts {
+            read: false,
+            log: false,
+            ..f
+        });
+        assert_eq!((c[5], c[6]), (CELL_OFF, CELL_OFF));
+        // Skipping all: everything grey but the skip-all button and the
+        // cross.
+        let c = cells(&Facts {
+            skipping: true,
+            ..f
+        });
+        let mut want = [CELL_OFF; 14];
+        want[9] = CELL_ON;
+        want[13] = CELL_FREE;
+        assert_eq!(c, want);
+        // Skipping read text over read text: its own button is on.
+        let c = cells(&Facts {
+            read_skip: true,
+            ..f
+        });
+        assert_eq!(c[8], CELL_ON);
+        assert!(c
+            .iter()
+            .enumerate()
+            .all(|(i, &v)| i == 8 || i == 13 || v == CELL_OFF));
+        // A replay greys save, load, the quick pair, the jump and the
+        // notebook.
+        let c = cells(&Facts { replay: true, ..f });
+        for i in [0, 1, 2, 3, 5, 11] {
+            assert_eq!(c[i], CELL_OFF);
+        }
+        assert_eq!(c[6], CELL_FREE);
+    }
+
+    #[test]
+    fn a_selection_keeps_the_screens_through_a_skip() {
+        let f = Facts {
+            choice: true,
+            skipping: true,
+            read: true,
+            log: true,
+            saves: true,
+            quick: true,
+            notebook: true,
+            ..Facts::default()
+        };
+        let c = cells(&f);
+        for i in [0, 1, 2, 3, 6, 10] {
+            assert_eq!(c[i], CELL_FREE, "button {i}");
+        }
+        for i in [4, 5, 7, 8, 11, 12] {
+            assert_eq!(c[i], CELL_OFF, "button {i}");
+        }
+    }
+
+    #[test]
+    fn presses_play_the_exe_sounds() {
+        assert_eq!(press_sound(action(2)), "ses_003.wav");
+        assert_eq!(press_sound(action(3)), "ses_004.wav");
+        assert_eq!(press_sound(action(CROSS)), "ses_002.wav");
+        assert_eq!(press_sound(action(0)), "ses_001.wav");
     }
 
     #[test]

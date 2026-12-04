@@ -15,7 +15,6 @@
 use silky_format::area::{self, Area};
 
 use super::chrome::{self, BAR_LEN};
-use super::notebook::{Notebook, Voice, BOOK_FIRST, BOOK_VARS};
 use super::screen::{Click, Look};
 use crate::assets::Assets;
 use crate::render::Canvas;
@@ -35,8 +34,6 @@ const NOTEBOOK_VAR: usize = 899;
 pub const BACK: i32 = 256;
 pub const MENU: i32 = 3840;
 const MENU_BUTTONS: i32 = 8;
-/// The menu button that opens the notebook.
-const MENU_NOTEBOOK: i32 = MENU + 7;
 /// The answer of the back button.
 pub const BACK_RESULT: i32 = 100;
 
@@ -148,10 +145,6 @@ pub struct Map {
     /// The right click hides the buttons to show the picture under them.
     hidden: bool,
     sound: Option<String>,
-    /// The notebook, once its menu button is pressed.
-    book: Option<Box<Notebook>>,
-    book_vars: Vec<u8>,
-    book_areas: Vec<Area>,
     leave: Leave,
     /// The menu buttons that are grey.
     pub(super) off: [bool; BAR_LEN],
@@ -162,14 +155,12 @@ impl Map {
     /// `var` reads a byte variable.
     pub fn new(assets: &Assets, back: bool, var: impl Fn(usize) -> u8) -> Result<Self> {
         let areas = area::parse(&assets.data("mapselect.area")?)?;
-        let book_areas = area::parse(&assets.data("notebook.area")?)?;
         let mut shown = [false; PLACES];
         let mut visited = [false; PLACES];
         for i in 0..PLACES {
             shown[i] = var(SHOWN_VAR + i) != 0;
             visited[i] = var(VISITED_VAR + i) != 0;
         }
-        let book_vars = (0..BOOK_VARS).map(|i| var(BOOK_FIRST + i)).collect();
         let off = chrome::grey(
             chrome::BarKind::Action,
             &chrome::BarFacts {
@@ -184,9 +175,6 @@ impl Map {
             areas,
             hidden: false,
             sound: None,
-            book: None,
-            book_vars,
-            book_areas,
             leave: Leave::No,
             off,
         })
@@ -196,15 +184,7 @@ impl Map {
         (0..PLACES as i32).contains(&id).then_some(id as usize)
     }
 
-    /// The notebook, while it is open over the map.
-    pub fn book(&self) -> Option<&Notebook> {
-        self.book.as_deref()
-    }
-
     pub fn hit(&self, x: i32, y: i32) -> Option<i32> {
-        if let Some(b) = &self.book {
-            return b.hit(x, y);
-        }
         if self.hidden || self.leave != Leave::No {
             return None;
         }
@@ -212,9 +192,6 @@ impl Map {
     }
 
     pub fn enabled(&self, id: i32) -> bool {
-        if let Some(b) = &self.book {
-            return b.enabled(id);
-        }
         if let Some(i) = chrome::bar_index(id) {
             return !self.off[i];
         }
@@ -225,12 +202,6 @@ impl Map {
     }
 
     pub fn click(&mut self, id: i32) -> Click {
-        if let Some(b) = &mut self.book {
-            if b.click(id) == Click::Close {
-                self.book = None;
-            }
-            return Click::None;
-        }
         if !self.enabled(id) {
             return Click::None;
         }
@@ -248,18 +219,15 @@ impl Map {
                 self.leave = Leave::Pending(BACK_RESULT);
                 Click::None
             }
-            MENU_NOTEBOOK => {
-                self.sound = Some(OK_SOUND.into());
-                self.book = Some(Box::new(Notebook::with_areas(
-                    self.book_areas.clone(),
-                    self.book_vars.clone(),
-                    false,
-                )));
-                Click::None
-            }
-            // The other menu buttons open the engine's own screens, which
-            // the frontend's bar handles.
-            _ => chrome::bar_click(id).unwrap_or(Click::None),
+            // The menu buttons open the engine's own screens, the notebook
+            // among them, as on the other screens' bars.
+            _ => match chrome::bar_click(id) {
+                Some(c) => {
+                    self.sound = chrome::bar_sound(chrome::BarKind::Action, id).map(Into::into);
+                    c
+                }
+                None => Click::None,
+            },
         }
     }
 
@@ -270,12 +238,6 @@ impl Map {
     }
 
     pub fn cancel(&mut self) -> Click {
-        if let Some(b) = &mut self.book {
-            if b.cancel() == Click::Close {
-                self.book = None;
-            }
-            return Click::None;
-        }
         if self.leave != Leave::No {
             return Click::None;
         }
@@ -295,7 +257,7 @@ impl Map {
     /// Whether a right click goes by the right-click setting: the map has
     /// no back button and nothing is open over it.
     pub fn follows_setting(&self) -> bool {
-        self.book.is_none() && self.leave == Leave::No && !self.back
+        self.leave == Leave::No && !self.back
     }
 
     /// Whether the buttons are put away.
@@ -305,20 +267,11 @@ impl Map {
 
     /// Whether a fade is running at `ms` on the clock.
     pub fn animating(&self, ms: u64) -> bool {
-        match &self.book {
-            Some(b) => b.animating(ms),
-            None => self.leave != Leave::No || ms < FADE_MS,
-        }
+        self.leave != Leave::No || ms < FADE_MS
     }
 
     /// Runs the fade out; the answer goes to the script once it is over.
     pub fn tick(&mut self, ms: u64) -> Option<Click> {
-        if let Some(b) = &mut self.book {
-            if b.tick(ms) == Some(Click::Close) {
-                self.book = None;
-            }
-            return None;
-        }
         match self.leave {
             Leave::No => None,
             Leave::Pending(r) => {
@@ -331,60 +284,19 @@ impl Map {
 
     /// A headless run has no time: ends the fade out at once.
     pub fn settle(&mut self) -> Option<Click> {
-        if let Some(b) = &mut self.book {
-            if b.settle() == Some(Click::Close) {
-                self.book = None;
-            }
-            return None;
-        }
         match self.leave {
             Leave::No => None,
             Leave::Pending(r) | Leave::At(r, _) => Some(Click::Result(r)),
         }
     }
 
-    pub fn wheel(&mut self, up: bool) -> bool {
-        self.book.as_mut().is_some_and(|b| b.wheel(up))
-    }
-
-    pub fn press_at(&mut self, id: i32, x: i32, y: i32) {
-        if let Some(b) = &mut self.book {
-            b.press_at(id, x, y);
-        }
-    }
-
-    pub fn take_voice(&mut self) -> Option<Voice> {
-        self.book.as_mut().and_then(|b| b.take_voice())
-    }
-
-    pub fn voice_wait(&self) -> bool {
-        self.book.as_ref().is_some_and(|b| b.voice_wait())
-    }
-
-    pub fn voice_ended(&mut self) -> bool {
-        self.book.as_mut().is_some_and(|b| b.voice_ended())
-    }
-
-    pub fn take_bytes(&mut self) -> Vec<(usize, u8)> {
-        self.book
-            .as_mut()
-            .map(|b| b.take_bytes())
-            .unwrap_or_default()
-    }
-
     pub fn take_sound(&mut self) -> Option<String> {
-        match &mut self.book {
-            Some(b) => b.take_sound().or_else(|| self.sound.take()),
-            None => self.sound.take(),
-        }
+        self.sound.take()
     }
 
     /// The first room not looked at yet, else the first that can be
     /// entered, else the back button.
     pub fn auto_pick(&self) -> (Option<i32>, &'static str) {
-        if let Some(b) = &self.book {
-            return b.auto_pick();
-        }
         let open = (0..PLACES).filter(|&i| self.shown[i]);
         let pick = open
             .clone()
@@ -398,20 +310,6 @@ impl Map {
     }
 
     pub fn draw(&self, canvas: &mut Canvas, assets: &mut Assets, look: &Look) -> Result<()> {
-        if let Some(b) = &self.book {
-            // The map stays under the notebook while that fades.
-            if b.fading(look.ms) {
-                self.draw_map(
-                    canvas,
-                    assets,
-                    &Look {
-                        ms: u64::MAX / 2,
-                        ..*look
-                    },
-                )?;
-            }
-            return b.draw(canvas, assets, look);
-        }
         if self.hidden {
             return Ok(());
         }
@@ -524,6 +422,9 @@ pub(super) fn draw_info(tr: &TextRenderer, canvas: &mut Canvas, line: &str) {
 mod tests {
     use super::*;
 
+    /// The menu button that opens the notebook.
+    const MENU_NOTEBOOK: i32 = MENU + 7;
+
     fn map(shown: [bool; PLACES], visited: [bool; PLACES], back: bool) -> Map {
         let areas = (0..PLACES as i32)
             .map(|i| Area {
@@ -541,9 +442,6 @@ mod tests {
             areas,
             hidden: false,
             sound: None,
-            book: None,
-            book_vars: vec![0; BOOK_VARS],
-            book_areas: Vec::new(),
             leave: Leave::No,
             off: [false; BAR_LEN],
         }
@@ -609,9 +507,19 @@ mod tests {
         assert!(!m.enabled(MENU + 4) && !m.enabled(MENU_NOTEBOOK) && m.enabled(MENU));
         assert_eq!(m.click(MENU + 4), Click::None);
         assert_eq!(m.click(MENU_NOTEBOOK), Click::None);
-        assert!(m.book().is_none());
         assert!(matches!(m.click(MENU), Click::Bar(_)));
+        assert_eq!(m.take_sound().as_deref(), Some(OK_SOUND));
         assert!(!m.set_bar(&f));
+        // With the notebook unlocked its button opens the notebook, as the
+        // bars of the other screens do.
+        m.set_bar(&chrome::BarFacts::default());
+        assert_eq!(
+            m.click(MENU_NOTEBOOK),
+            Click::Bar(crate::ui::bar::K1_NOTEBOOK)
+        );
+        // Quick save and quick load have their own sounds.
+        m.click(MENU + 5);
+        assert_eq!(m.take_sound().as_deref(), Some("ses_003.wav"));
     }
 
     #[test]
