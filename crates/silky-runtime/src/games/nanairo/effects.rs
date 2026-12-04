@@ -38,6 +38,10 @@ pub(super) const ANIMATOR: u32 = 1006;
 /// The ending's message overlay (`Game.50`) and the staff roll (`Game.34`).
 pub(super) const ENDING: u32 = 50;
 pub(super) const STAFF: u32 = 34;
+/// What the staff roll leaves on the screen when it is over: its closing
+/// picture with the last page or the logo over it (see
+/// [`super::ending::leave_screen`]).
+pub(super) const STAFF_SCREEN: u32 = 10_034;
 
 /// Drawing order: the zoomed copy of the screen, the movie's picture, the
 /// effect pictures, the second layer of an animator, and the flash.
@@ -48,7 +52,7 @@ pub(super) const Z_SECOND: i32 = 6;
 /// The new scene picture of `Game.1005` comes in below the effect picture;
 /// the old screen it covers lies under the figures.
 const Z_CROSS: i32 = 4;
-const Z_OLD: i32 = 1;
+pub(super) const Z_OLD: i32 = 1;
 pub(super) const Z_FLASH: i32 = 10;
 
 /// The size of the screen.
@@ -177,6 +181,14 @@ pub fn clear(st: &mut Stage, owner: u32) {
 
 /// Takes every effect of this game off the stage.
 pub fn clear_all(st: &mut Stage) {
+    clear_effects(st);
+    clear(st, STAFF_SCREEN);
+}
+
+/// Takes every effect of this game off the stage but what the staff roll
+/// left on the screen, which stays until something is copied onto the
+/// screen.
+pub fn clear_effects(st: &mut Stage) {
     for owner in [
         KIRARA,
         EVENT,
@@ -463,14 +475,17 @@ pub fn screen_replaced(st: &mut Stage, old: Option<&str>, new: &str) {
 }
 
 /// Sprite 2 was copied onto the screen (or the layer-6 copy of it was):
-/// the screen shows the new picture, so the old one is let go.
+/// the screen shows the new picture, so the old one, and what a staff
+/// roll left there, is let go.
 pub fn screen_copied(st: &mut Stage) {
     clear(st, CROSS);
+    clear(st, STAFF_SCREEN);
 }
 
-/// Whether a sprite is the old screen, which lies under the figures.
+/// Whether a sprite is the old screen, or what the staff roll left on
+/// the screen; both lie under the figures.
 pub(super) fn is_old_screen(s: &Sprite) -> bool {
-    s.owner == CROSS
+    s.owner == CROSS || s.owner == STAFF_SCREEN
 }
 
 /// The two layers of the cross of `Game.1005`: the old screen, which

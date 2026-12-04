@@ -218,8 +218,10 @@ impl Runtime {
             },
             CHAPTER_END => {
                 // Ends the message window before the next script; the
-                // effect pictures do not go on into it.
-                crate::games::nanairo::effects::clear_all(&mut self.scene.effects);
+                // effect pictures do not go on into it. The screen keeps
+                // what a staff roll left on it (the endings call this
+                // right after the roll, and the screen then fades from it).
+                crate::games::nanairo::effects::clear_effects(&mut self.scene.effects);
                 self.scene.text = None;
                 self.scene.speaker_name = None;
                 self.done()

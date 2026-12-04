@@ -384,8 +384,9 @@ pub struct Runtime {
     pub(crate) vo_cancel: bool,
     /// Size of the screen quake to start (command 993, sub 2).
     pub(crate) quake_mode: i32,
-    /// The staff roll of 景の海のアペイリア ～カサブランカの騎士～ is on and
-    /// takes no click or skip (bit 11 of global 55 was clear).
+    /// The staff roll (景の海のアペイリア ～カサブランカの騎士～,
+    /// なないろリンカネーション) is on and takes no cancel (bit 11 of global
+    /// 55 was clear).
     pub(crate) roll_locked: bool,
     /// A click or the skip mode ended the staff roll before its end.
     pub(crate) roll_cut: bool,
@@ -418,9 +419,9 @@ pub(crate) enum FollowUp {
     /// 景の海のアペイリア: the mail forward screen takes input once it has
     /// faded in.
     MailChoice,
-    /// なないろリンカネーション: the staff roll is over (or was cut short),
-    /// and its music stops.
-    EndStaff,
+    /// なないろリンカネーション: the staff roll is over (or was cut short
+    /// this many ms in), and its music stops.
+    EndStaff(u64),
     /// 景の海のアペイリア ～カサブランカの騎士～: the staff roll is over.
     EndRoll,
     /// なないろリンカネーション: a load with no cover record brings the
@@ -541,10 +542,7 @@ impl Runtime {
                 vm.push(std::mem::take(&mut self.roll_cut) as i32);
                 Flow::Continue
             }
-            FollowUp::EndStaff => {
-                self.stop_music();
-                Flow::Continue
-            }
+            FollowUp::EndStaff(ms) => self.nanairo_staff_end(ms),
             FollowUp::NanairoLoad(step) => self.nanairo_load_step(vm, step),
         };
         if matches!(flow, Flow::Continue) {
@@ -561,7 +559,7 @@ impl Runtime {
 
     /// Whether the staff roll is running.
     pub(crate) fn rolling(&self) -> bool {
-        matches!(self.then, Some(FollowUp::EndRoll))
+        matches!(self.then, Some(FollowUp::EndRoll | FollowUp::EndStaff(_)))
     }
 
     /// Whether a load is still bringing its scene back (the fades before
@@ -571,9 +569,12 @@ impl Runtime {
     }
 
     /// Notes that a cancel key or the secondary click cut the staff roll short.
-    pub(crate) fn cut_roll(&mut self) {
-        if matches!(self.then, Some(FollowUp::EndRoll)) {
-            self.roll_cut = true;
+    /// `at` is how far into the roll it was cut, in ms.
+    pub(crate) fn cut_roll(&mut self, at: u32) {
+        match &mut self.then {
+            Some(FollowUp::EndRoll) => self.roll_cut = true,
+            Some(FollowUp::EndStaff(ms)) => *ms = at as u64,
+            _ => {}
         }
     }
 

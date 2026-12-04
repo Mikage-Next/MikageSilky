@@ -160,7 +160,7 @@ Commands of ふゆから、くるる。 general enough to try on a game not know
 | `1005.0`, `1005.1` | | Effect picture fades in over 64 frames (the script waits) and scrolls up a row a frame; the end stops the scroll and fades it out over 96 frames | Read |
 | `1006` subs 0, 1, 2, 3, 7 to 14, 17 to 20, 30 (20 waits) | | Event animator: bobbing figure, pan, swaying figure, big turning picture, scrolling beam of light. Not waiting, except sub 20 (128 frames). Some numbers are approximate (see the game's page) | Read |
 | `1006.4`, `1006.5`, `1006.6` | | Dissolve into the picture on sprite 2 (about 0.2 s); fade away (16 frames); wipe away through rule 18 (16 frames). The script waits | Read |
-| `34(staff picture, strip)` | 0 | Staff roll with `31.WAV`: 130.33 s, the script waits; a click ends it. The curves inside the stages are approximate | Read |
+| `34(staff picture, strip)` | 0 | Staff roll with `31.WAV`: 130.33 s, the script waits; only Escape, Delete, keypad 0 or the secondary click end it, and only while bit 11 of global 55 is set. The closing picture (with the last page or the logo) stays as the screen after it | Read |
 | `50.0`, `50.1(rule, frames, h, w, y, x)`, `50.2` | | Ending overlay: wipes in a rectangle of `moji.akb` through rule `NNN.BIN`, the script waits; `50.2` takes it away | Read |
 | `1001.3`, `1002.2`, `1003.2`, `1005.2`, `1006.100` | | Clean up: take the effect away | Read |
 | `1006` other subs | | Do nothing | Read |

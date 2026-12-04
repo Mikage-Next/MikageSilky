@@ -3,7 +3,7 @@
 
 use silky_vm::{Flow, Vm};
 
-use super::effects::{clear, scaled, Fx, ENDING, STAFF, Z_EFFECT, Z_FLASH};
+use super::effects::{clear, scaled, Fx, ENDING, STAFF, STAFF_SCREEN, Z_EFFECT, Z_FLASH, Z_OLD};
 use crate::games::apeiria::anim::{Key, Look, Stage, Step, TICK_MS};
 use crate::games::apeiria::effects::User;
 use crate::games::Call;
@@ -62,6 +62,12 @@ pub fn write_piece(st: &mut Stage, a: [i32; 6], factor: f32) {
 pub const ROLL_MS: u64 = 130_330;
 /// The music of the roll.
 const ROLL_MUSIC: &str = "31.WAV";
+/// Bit 11 of global 55: the cancel keys may end the roll early.
+const CAN_CANCEL: i32 = 0x800;
+/// The logo of the roll.
+const LOGO: &str = "staff_p8.akb";
+/// The slot of the closing picture among the roll's sprites.
+const CLOSING_SLOT: u32 = 6;
 
 /// The roll moves its pictures from the clock, thirty steps a second: the
 /// step number of `ms` milliseconds into a stage.
@@ -192,7 +198,8 @@ impl Track {
 ///   step) until it is in its place.
 /// - 127 to 129 s: the ending's picture fades in (4.25 a step), and the
 ///   logo goes from white to black from 128 to 129 s; it stays black
-///   over the picture. The roll ends at [`ROLL_MS`].
+///   over the picture. The roll ends at [`ROLL_MS`], when
+///   [`leave_screen`] puts what it leaves in its place.
 ///
 /// The pages and the logo lie over the strip and the ending's picture.
 pub fn roll(st: &mut Stage, picture: &str, strip: &str) {
@@ -276,7 +283,7 @@ pub fn roll(st: &mut Stage, picture: &str, strip: &str) {
     timeline.push((id, black.keys()));
     let id = add(&mut fx, 4, Some(strip), z + 1, &credits);
     timeline.push((id, credits.keys()));
-    let id = add(&mut fx, 6, Some(picture), z + 2, &closing);
+    let id = add(&mut fx, CLOSING_SLOT, Some(picture), z + 2, &closing);
     timeline.push((id, closing.keys()));
     for (slot, name, t) in [
         (1, "staff_p1.akb", &p1),
@@ -286,7 +293,7 @@ pub fn roll(st: &mut Stage, picture: &str, strip: &str) {
         let id = add(&mut fx, slot, Some(name), z + 3, t);
         timeline.push((id, t.keys()));
     }
-    let id = add(&mut fx, 5, Some("staff_p8.akb"), z + 3, &logo);
+    let id = add(&mut fx, 5, Some(LOGO), z + 3, &logo);
     // The lettering goes from white to black in the second from 128 s.
     let tint = fx.user(User::Tint {
         owner: STAFF,
@@ -301,15 +308,66 @@ pub fn roll(st: &mut Stage, picture: &str, strip: &str) {
             .user(tint),
     );
     timeline.push((id, keys_logo));
-    // One timeline for all of it; the roll is taken away when it ends.
+    // One timeline for all of it; when it is over (or cut short)
+    // `leave_screen` takes it away.
     let g = fx.st.id();
     let ids: Vec<u32> = timeline.iter().map(|(id, _)| *id).collect();
     for (id, keys) in timeline {
         fx.steps.push(Step::Keys(id, keys));
     }
-    fx.steps.push(Step::Start(g, ids.clone()));
+    fx.steps.push(Step::Start(g, ids));
     fx.steps.push(Step::Wait(g));
-    fx.steps.push(Step::Remove(ids));
+    fx.run();
+}
+
+/// What the roll's canvas holds `ms` into the roll, and the colour of the
+/// logo's lettering (255 white to 0 black). The pages and the logo are
+/// drawn into one canvas in turn: `staff_p1.akb` from the start,
+/// `staff_p2.akb` from 4 s, `staff_p3.akb` from 10 s and the logo from
+/// 120 s; the lettering goes from white to black in the second from
+/// 128 s.
+fn canvas_at(ms: u64) -> (&'static str, u8) {
+    match ms {
+        0..=3_999 => ("staff_p1.akb", 255),
+        4_000..=9_999 => ("staff_p2.akb", 255),
+        10_000..=119_999 => ("staff_p3.akb", 255),
+        _ => {
+            let into = ms.clamp(128_000, 129_000) - 128_000;
+            (LOGO, (255 - into * 255 / 1000) as u8)
+        }
+    }
+}
+
+/// The roll is over `ms` in (its whole length, or a cancel cut it short):
+/// its pictures go, and the screen keeps the closing picture with the
+/// canvas laid over it at its own place, at full strength (the pages are
+/// opaque, so a roll cut before 120 s leaves the page it was on; at the
+/// end it is the closing picture with the black logo). That stays as the
+/// screen, under the figures, until something is copied onto the screen.
+/// The script decides how long: the extras screen waits for a click, the
+/// endings fade the screen out at once.
+pub fn leave_screen(st: &mut Stage, ms: u64) {
+    let closing = st.slots.get(&(STAFF, CLOSING_SLOT)).copied();
+    let picture = closing
+        .and_then(|id| st.sprite(id))
+        .and_then(|s| match &s.look {
+            Look::Picture { name, .. } => Some(name.clone()),
+            _ => None,
+        });
+    clear(st, STAFF);
+    let Some(picture) = picture else {
+        return;
+    };
+    clear(st, STAFF_SCREEN);
+    let (canvas, tint) = canvas_at(ms);
+    let mut fx = Fx::new(st, STAFF_SCREEN);
+    for (slot, name, tint) in [(0, picture.as_str(), 255), (1, canvas, tint)] {
+        fx.sprite(slot, Look::picture(name), Z_OLD);
+        if let Some(Step::Add(s)) = fx.steps.last_mut() {
+            s.shown = true;
+            s.tint = [tint; 3];
+        }
+    }
     fx.run();
 }
 
@@ -337,9 +395,12 @@ impl Runtime {
 
     /// `Game.34(picture, strip)`: the staff roll. The music starts, the
     /// pictures play for [`ROLL_MS`] while the script waits, and the
-    /// music is stopped after it. A click (or the skip mode) ends it
-    /// early. It leaves 0 on the script's stack (the original's value is
-    /// not known; the scripts do not use it).
+    /// music is stopped after it. A primary click, Enter and the skip mode
+    /// do nothing; Escape, Delete, keypad 0 or the secondary click end it
+    /// early, but only while bit 11 of global 55 is set (the extras screen
+    /// sets it, the endings only for an ending seen before). It leaves 0
+    /// on the script's stack (the original's value is not known; the
+    /// scripts do not use it).
     pub(crate) fn nanairo_staff(
         &mut self,
         vm: &mut Vm,
@@ -354,13 +415,25 @@ impl Runtime {
         self.scene.speaker_name = None;
         roll(&mut self.scene.effects, &picture, &strip);
         let _ = self.play_music_once(ROLL_MUSIC);
-        self.then = Some(FollowUp::EndStaff);
+        self.roll_locked = vm.var_g(55).int() & CAN_CANCEL == 0;
+        self.then = Some(FollowUp::EndStaff(ROLL_MS));
         self.wait_for(Pause::Transition(Transition {
             ms: ROLL_MS as u32,
             rule: None,
             spin: None,
             live: true,
         }))
+    }
+}
+
+impl Runtime {
+    /// The staff roll is over, `ms` in: the music stops and the screen
+    /// keeps what the roll leaves (see [`leave_screen`]).
+    pub(crate) fn nanairo_staff_end(&mut self, ms: u64) -> Flow {
+        self.roll_locked = false;
+        self.stop_music();
+        leave_screen(&mut self.scene.effects, ms);
+        Flow::Continue
     }
 }
 
@@ -441,8 +514,100 @@ mod tests {
         // The ending's picture is there at the end.
         st.advance(8_000);
         assert!(shown(&st, "staff01.akb"));
-        // Settling (a click) takes it all away.
+        // At its end the roll goes; the closing picture with the black logo
+        // stays as the screen, under the figures.
         st.settle();
+        leave_screen(&mut st, ROLL_MS);
+        assert!(st.sprites.iter().all(|s| s.owner == STAFF_SCREEN));
+        let names: Vec<_> = st
+            .sprites
+            .iter()
+            .map(|s| match &s.look {
+                Look::Picture { name, .. } => (name.as_str(), s.tint, s.shown, s.alpha),
+                _ => panic!("not a picture"),
+            })
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("staff01.akb", [255; 3], true, 255),
+                ("staff_p8.akb", [0; 3], true, 255),
+            ]
+        );
+        assert!(st
+            .sprites
+            .iter()
+            .all(|s| (s.x, s.y) == (0.0, 0.0) && crate::games::nanairo::figures::is_under(s)));
+        // It is still there after any time.
+        st.advance(30_000);
+        assert_eq!(st.sprites.len(), 2);
+    }
+
+    #[test]
+    fn the_canvas_holds_the_last_page_drawn_into_it() {
+        assert_eq!(canvas_at(0), ("staff_p1.akb", 255));
+        assert_eq!(canvas_at(3_999), ("staff_p1.akb", 255));
+        assert_eq!(canvas_at(4_000), ("staff_p2.akb", 255));
+        assert_eq!(canvas_at(10_000), ("staff_p3.akb", 255));
+        assert_eq!(canvas_at(119_999), ("staff_p3.akb", 255));
+        assert_eq!(canvas_at(120_000), ("staff_p8.akb", 255));
+        assert_eq!(canvas_at(128_000), ("staff_p8.akb", 255));
+        assert_eq!(canvas_at(128_500).1, 128);
+        assert_eq!(canvas_at(129_000), ("staff_p8.akb", 0));
+        assert_eq!(canvas_at(ROLL_MS), ("staff_p8.akb", 0));
+    }
+
+    #[test]
+    fn a_cut_roll_leaves_the_page_it_was_on() {
+        let mut st = Stage::default();
+        roll(&mut st, "staff02.akb", "staff_p4.akb");
+        st.advance(60_000);
+        st.settle();
+        leave_screen(&mut st, 60_000);
+        let names: Vec<_> = st
+            .sprites
+            .iter()
+            .filter(|s| s.shown)
+            .filter_map(|s| match &s.look {
+                Look::Picture { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, vec!["staff02.akb", "staff_p3.akb"]);
+    }
+
+    #[test]
+    fn the_left_screen_stays_until_the_screen_is_copied_over() {
+        let mut st = Stage::default();
+        roll(&mut st, "staff01.akb", "staff_p4.akb");
+        st.settle();
+        leave_screen(&mut st, ROLL_MS);
+        // The chapter's end keeps it; the next roll plays over it and
+        // puts its own in its place.
+        crate::games::nanairo::effects::clear_effects(&mut st);
+        assert_eq!(st.sprites.len(), 2);
+        roll(&mut st, "staff02.akb", "staff_p4.akb");
+        assert_eq!(
+            st.sprites
+                .iter()
+                .filter(|s| s.owner == STAFF_SCREEN)
+                .count(),
+            2
+        );
+        st.settle();
+        leave_screen(&mut st, ROLL_MS);
+        assert_eq!(st.sprites.len(), 2);
+        assert!(st
+            .sprites
+            .iter()
+            .any(|s| matches!(&s.look, Look::Picture { name, .. } if name == "staff02.akb")));
+        // A copy onto the screen takes it away, as does the title.
+        crate::games::nanairo::effects::screen_copied(&mut st);
+        assert!(st.sprites.is_empty());
+        roll(&mut st, "staff01.akb", "staff_p4.akb");
+        st.settle();
+        leave_screen(&mut st, ROLL_MS);
+        crate::games::nanairo::effects::clear_all(&mut st);
         assert!(st.sprites.is_empty());
     }
 }

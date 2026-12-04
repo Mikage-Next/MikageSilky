@@ -1820,8 +1820,8 @@ impl Session {
         }
         if !self.rt.roll_locked {
             if let Some(b) = &mut self.busy {
+                self.rt.cut_roll(b.elapsed);
                 b.elapsed = b.ms;
-                self.rt.cut_roll();
             }
         }
         true
