@@ -57,7 +57,8 @@ pub struct FadeIn {
     pub on_screen: bool,
 }
 
-/// The layer moving from one place to another, in a straight line.
+/// The layer moving from one place to another, in a straight line; then
+/// along the legs that later scrolls added, one after the other.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scroll {
     pub from: (i32, i32),
@@ -66,6 +67,9 @@ pub struct Scroll {
     pub ms: u64,
     /// The script waits for it (sub 10) or goes on (sub 12).
     pub waited: bool,
+    /// Legs a sub 12 added while this one ran: (from, to, frames).
+    #[serde(default)]
+    pub then: Vec<((i32, i32), (i32, i32), i32)>,
 }
 
 /// What a script that drops the slides leaves in the scene (sub 8): the
@@ -91,19 +95,39 @@ impl FadeIn {
 }
 
 impl Scroll {
+    /// The legs in order: the first, then those added.
+    fn legs(&self) -> impl Iterator<Item = ((i32, i32), (i32, i32), i32)> + '_ {
+        std::iter::once((self.from, self.to, self.frames))
+            .chain(self.then.iter().copied())
+            .map(|(a, b, n)| (a, b, n.max(1)))
+    }
+
     /// Where the layer is now.
     pub fn at(&self) -> (i32, i32) {
-        let n = self.frames.max(1) as i64;
-        let f = (self.ms / TICK_MS) as i64;
-        if f >= n {
-            return self.to;
+        let mut f = (self.ms / TICK_MS) as i64;
+        for (from, to, n) in self.legs() {
+            let n = n as i64;
+            if f < n {
+                let v = |a: i32, b: i32| ((b - a) as i64 * f / n) as i32 + a;
+                return (v(from.0, to.0), v(from.1, to.1));
+            }
+            f -= n;
         }
-        let v = |a: i32, b: i32| ((b - a) as i64 * f / n) as i32 + a;
-        (v(self.from.0, self.to.0), v(self.from.1, self.to.1))
+        self.end()
+    }
+
+    /// Where the last leg ends.
+    pub fn end(&self) -> (i32, i32) {
+        self.then.last().map_or(self.to, |l| l.1)
+    }
+
+    /// Frames of all the legs.
+    fn length(&self) -> u64 {
+        self.legs().map(|l| l.2 as u64).sum()
     }
 
     fn done(&self) -> bool {
-        self.ms >= self.frames.max(1) as u64 * TICK_MS
+        self.ms >= self.length() * TICK_MS
     }
 }
 
@@ -155,15 +179,26 @@ impl Slides {
 
     /// Subs 10 and 12: the layer moves from where it is to `to` over
     /// `frames` frames. Returns how long the script waits (ms).
+    ///
+    /// A sub 12 while another sub 12 still runs adds its move to the
+    /// layer's list and starts the list over: the running scroll is played
+    /// again from its own start to its end, and then the new one runs from
+    /// where the layer was when it was asked for.
     pub fn scroll_to(&mut self, to: (i32, i32), frames: i32, waited: bool) -> u64 {
         let from = self.position();
         let frames = frames.max(1);
+        if let Some(s) = self.scroll.as_mut().filter(|s| !waited && !s.waited) {
+            s.then.push((from, to, frames));
+            s.ms = 0;
+            return 0;
+        }
         self.scroll = Some(Scroll {
             from,
             to,
             frames,
             ms: 0,
             waited,
+            then: Vec::new(),
         });
         if waited {
             frames as u64 * TICK_MS
@@ -172,9 +207,9 @@ impl Slides {
         }
     }
 
-    /// Sub 11: the layer is put there at once.
+    /// Sub 11: the layer is put there at once. A running scroll is left
+    /// alone and puts the layer back on its way at the next frame.
     pub fn set_position(&mut self, at: (i32, i32)) {
-        self.scroll = None;
         self.pos = at;
     }
 
@@ -197,7 +232,7 @@ impl Slides {
     /// is left shown.
     pub fn flush(&mut self) {
         if let Some(s) = self.scroll.take() {
-            self.pos = s.to;
+            self.pos = s.end();
         }
         if let Some((_, t)) = &mut self.over {
             t.flush();
@@ -250,7 +285,7 @@ impl Slides {
             f.ms = f.frames.max(1) as u64 * TICK_MS;
         }
         if let Some(s) = self.scroll.as_mut().filter(|s| s.waited) {
-            s.ms = s.frames.max(1) as u64 * TICK_MS;
+            s.ms = s.length() * TICK_MS;
         }
         if let Some(t) = &mut self.out {
             t.ms = t.length_ms();
@@ -267,7 +302,7 @@ impl Slides {
         }
         if self.scroll.as_ref().is_some_and(Scroll::done) {
             if let Some(s) = self.scroll.take() {
-                self.pos = s.to;
+                self.pos = s.end();
             }
         }
         if self.out.as_ref().is_some_and(Tween::done) {
@@ -324,6 +359,53 @@ mod tests {
         s.advance(10 * TICK_MS);
         s.flush();
         assert_eq!(s.shot().pos, (0, -500));
+    }
+
+    #[test]
+    fn a_second_scroll_replays_the_first_then_runs_from_where_it_was_asked() {
+        let mut s = Slides::new(0);
+        s.show("a".into(), 4000);
+        s.set_position((0, -100));
+        s.scroll_to((0, -500), 400, false);
+        s.advance(300 * TICK_MS);
+        assert_eq!(s.position(), (0, -400));
+        // Asked again while the first still runs.
+        assert_eq!(s.scroll_to((0, -1000), 250, false), 0);
+        assert_eq!(s.position(), (0, -100));
+        s.advance(200 * TICK_MS);
+        assert_eq!(s.position(), (0, -300));
+        s.advance(200 * TICK_MS);
+        assert_eq!(s.position(), (0, -400));
+        s.advance(125 * TICK_MS);
+        assert_eq!(s.position(), (0, -700));
+        s.advance(125 * TICK_MS);
+        assert_eq!((s.position(), s.scroll.is_none()), ((0, -1000), true));
+        // After the first has ended, the next one runs from its end.
+        s.scroll_to((0, -500), 100, false);
+        s.advance(100 * TICK_MS);
+        s.scroll_to((0, -1000), 100, false);
+        assert_eq!(s.position(), (0, -500));
+        // Flushed, the list goes to its last end.
+        s.scroll_to((0, 0), 100, false);
+        s.advance(10 * TICK_MS);
+        s.scroll_to((0, -50), 100, false);
+        s.flush();
+        assert_eq!(s.position(), (0, -50));
+    }
+
+    #[test]
+    fn sub_11_does_not_stop_a_running_scroll() {
+        let mut s = Slides::new(0);
+        s.show("a".into(), 4000);
+        s.scroll_to((0, -100), 10, false);
+        s.advance(5 * TICK_MS);
+        s.set_position((0, -900));
+        assert_eq!(s.position(), (0, -50));
+        s.advance(5 * TICK_MS);
+        assert_eq!(s.position(), (0, -100));
+        // With nothing running it puts the layer there.
+        s.set_position((0, -900));
+        assert_eq!(s.position(), (0, -900));
     }
 
     #[test]
