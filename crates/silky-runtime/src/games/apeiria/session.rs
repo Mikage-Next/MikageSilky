@@ -28,16 +28,34 @@ impl Session {
         true
     }
 
+    /// 景の海のアペイリア: the message window's opacity (0 to 1) while it
+    /// fades away (`MesWnd.2(0)`).
+    pub(crate) fn apeiria_window_fade(&self) -> Option<f32> {
+        let t = self.rt.scene.panels.window_out.as_ref()?;
+        Some(t.value() as f32 / 255.0)
+    }
+
     /// 景の海のアペイリア: the next message ends the voice line's picture
     /// change (see [`crate::games::apeiria::vo::flush`]).
+    ///
+    /// The picture on screen is kept for a transition the leaving line
+    /// starts (a standing character fading in) to fade from; when a change
+    /// was ended or made, it is drawn again with the change done.
     pub(crate) fn apeiria_flush_vo(&mut self) {
+        if self.vo_steps.is_empty() && self.rt.scene.vo_fade.is_none() {
+            return;
+        }
         let pending = std::mem::take(&mut self.vo_steps)
             .into_iter()
             .map(|(_, step)| step)
             .collect();
         crate::games::apeiria::vo::flush(&mut self.rt.scene, pending);
-        self.base = None;
+        let had_base = self.base.take().is_some();
         self.frame = None;
+        if had_base {
+            // Best effort: without it the next transition only cuts.
+            let _ = self.frame();
+        }
     }
 
     /// 景の海のアペイリア: the changes of the voice line whose time has come

@@ -65,6 +65,10 @@ pub struct Panels {
     /// until the script fades it out (999). Not kept in saves.
     #[serde(skip)]
     pub movie_cover: Option<MovieCover>,
+    /// The message window's opacity while it fades away (`MesWnd.2(0)`).
+    /// Not kept in saves.
+    #[serde(skip)]
+    pub window_out: Option<Tween>,
 }
 
 /// The layer a clothes-change movie played on (the screen's size, over
@@ -78,6 +82,8 @@ pub struct MovieCover {
 
 /// Frames of the movie layer's fade-out.
 pub const MOVIE_OUT_FRAMES: i32 = 32;
+/// Frames of the message window's fade-out.
+pub const WINDOW_OUT_FRAMES: i32 = 12;
 
 impl Panels {
     /// A clothes-change movie ended: its last picture stays.
@@ -118,6 +124,9 @@ impl Panels {
             moved |= s.advance(ms);
         }
         if let Some(t) = self.movie_cover.as_mut().and_then(|c| c.out.as_mut()) {
+            moved |= t.advance(ms);
+        }
+        if let Some(t) = &mut self.window_out {
             moved |= t.advance(ms);
         }
         if let Some(t) = &mut self.explain_fade {

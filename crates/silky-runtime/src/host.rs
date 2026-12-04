@@ -427,6 +427,8 @@ pub(crate) enum FollowUp {
     EndStaff(u64),
     /// 景の海のアペイリア ～カサブランカの騎士～: the staff roll is over.
     EndRoll,
+    /// 景の海のアペイリア: the message window has faded away.
+    ApeiriaWindowGone,
     /// なないろリンカネーション: a load with no cover record brings the
     /// scene back one step at a time (`games::nanairo::records`).
     NanairoLoad(crate::games::nanairo::records::LoadStep),
@@ -539,6 +541,10 @@ impl Runtime {
             FollowUp::MailChoice => {
                 self.pause = Some(Pause::Choice);
                 Flow::Yield
+            }
+            FollowUp::ApeiriaWindowGone => {
+                self.apeiria_window_gone();
+                Flow::Continue
             }
             FollowUp::EndRoll => {
                 self.roll_locked = false;
@@ -1538,6 +1544,11 @@ impl Host for Runtime {
                         // over 12 frames and the script waits.
                         if *on == 0 && title == Title::Nanairo {
                             if let Some(r) = self.nanairo_window_out() {
+                                return r;
+                            }
+                        }
+                        if *on == 0 && title == Title::Apeiria {
+                            if let Some(r) = self.apeiria_window_out() {
                                 return r;
                             }
                         }

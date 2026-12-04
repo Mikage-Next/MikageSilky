@@ -4561,9 +4561,13 @@ impl Session {
                 }
                 None => match &self.movie {
                     Some(p) => movie_frame(&p.movie, self.renderer.canvas()),
-                    None => match self.ui.win_fx {
-                        Some(fx) => self.window_fade_frame(fx)?,
-                        None => self.game_frame()?,
+                    None => match (self.ui.win_fx, self.apeiria_window_fade()) {
+                        (Some(fx), _) => {
+                            let a = fx.alpha(self.ui.clock);
+                            self.window_fade_frame(a)?
+                        }
+                        (None, Some(a)) => self.window_fade_frame(a)?,
+                        (None, None) => self.game_frame()?,
                     },
                 },
             };
@@ -4607,17 +4611,14 @@ impl Session {
     }
 
     /// The game while its message window fades away or back in.
-    fn window_fade_frame(
-        &mut self,
-        fx: crate::games::doukyuusei::menu::WindowFx,
-    ) -> Result<Canvas> {
+    fn window_fade_frame(&mut self, alpha: f32) -> Result<Canvas> {
         let was = self.ui.win_off;
         self.ui.win_off = true;
         let bare = self.game_frame();
         self.ui.win_off = false;
         let full = self.game_frame();
         self.ui.win_off = was;
-        Ok(Canvas::blend(&bare?, &full?, fx.alpha(self.ui.clock), None))
+        Ok(Canvas::blend(&bare?, &full?, alpha, None))
     }
 
     /// The game with its interface.
@@ -4738,7 +4739,16 @@ impl Session {
                 self.was_covered = self.rt.scene.cover.is_some();
             }
             self.ui.jumping = self.skip_to_choice;
-            let fade = self.nanairo_window_fade();
+            let fade = self
+                .nanairo_window_fade()
+                // 景の海のアペイリア: the window, its text and the ring of
+                // buttons come in whole; the frame with them is blended
+                // with the one without (see `window_fade_frame`).
+                .or_else(|| {
+                    self.apeiria_window_fade()
+                        .filter(|_| !self.ui.win_off)
+                        .map(|_| 1.0)
+                });
             let (text_shown, ui_alpha) = (text_shown || fade.is_some(), fade.unwrap_or(ui_alpha));
             if ui_alpha > 0.0 {
                 let bare = (ui_alpha < 1.0).then(|| frame.clone());
