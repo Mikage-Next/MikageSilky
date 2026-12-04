@@ -43,10 +43,18 @@
 - 中途打断：`Movie.3` 等待时读取输入。全局变量 55 的第 11 位置位时（脚本在游戏开始时置位，在标题画面清除），Escape、Delete 或副键点击会打断影片；按住 Ctrl 也会，除非第 14 位也置位（S0513 会置位一段时间）。这时 `Movie.3` 返回 1。主键点击和小键盘 0 不起作用。`Movie.0` 的全屏影片（片头、ev0400 等）也是这样：脚本把返回值存进全局变量 18，为 1 时显示影片本该结束的那张图。被打断的换装影片并不停止：它在图层上继续播放，脚本同时摆好新的立绘，子命令 1 的 32 帧淡出在影片仍在动时进行，之后影片才停止。脚本不理会这种情况下的返回值。运行时也这样做；被打断的全屏影片则直接关闭。
 - 绘制顺序：屏幕上的所有东西是一个按优先级排序的精灵列表。场景图层为 0；全息面板上的アペイリア按位置为 0 到 2（左边 2，右边 0），全息面板为 1；立绘为 5 加深度（5 到 8）；影片图层（图层 6，由 `start.mes` 用 `Sprite.0` 建立）为 12，攻击效果也是；消息窗口从 36 起（渐变带 36 到 38，沙漏和圆环 40 和 41）。所以影片盖在场景、全息面板和所有立绘之上，在消息窗口之下。运行时在同样的位置绘制影片的最后一帧：在立绘和面板之后、窗口之前。
 - 播放方式：通过 DirectShow，用 `CoCreateInstance` 创建。程序本身不导入任何 DirectShow 的 DLL（它的导入是 KERNEL32、USER32、GDI32、ADVAPI32、SHELL32、ole32、OLEAUT32、WINMM、d3d9、d3dx9_43、SHLWAPI 和 IMM32）。它创建一个滤镜图（CLSID_FilterGraph），从中取得 IGraphBuilder、IMediaControl、IMediaEventEx（事件以窗口消息 0x8001 送达）、IBasicAudio（音量）和 IMediaSeeking（能按帧就按帧，否则按时间）。它通过滤镜映射器（CLSID_FilterMapper2）降低其他所有滤镜的优先值，使 Microsoft 的 MPEG-1 分离器（CLSID_MPEG1Splitter）、视频解码器（CLSID_CMpegVideoCodec）和音频解码器（CLSID_CMpegAudioCodec）被选中，之后再恢复。它加入两个自己的滤镜：一个从 `movie.arc` 读出影片、跳过 `VSD1` 头、以 MPEG-1 系统流（MEDIATYPE_Stream、MEDIASUBTYPE_MPEG1System）输出的源；一个只接受未压缩 32 位 RGB 视频（MEDIASUBTYPE_RGB32）并把它画进影片图层的渲染器。然后让滤镜图渲染源的输出引脚。在 Windows 上这些类都在 quartz.dll 里。
-- `.vsd` 是一个前面加了头的普通 MPEG-1 系统流：`VSD1`、一个给出填充长度的 u32（0x4b400），然后是这么多个零字节。换装影片只有视频：MPEG-1 视频，1280 x 720，8.32 秒，每秒 30 帧（流里写的是 60）。其他影片还带 MPEG-1 layer II 声音。
-- Wine 播放它们需要什么：Wine 的 quartz 建立滤镜图，三个 Microsoft 类由 winegstreamer 提供（MPEG-I Stream Splitter、MPEG Video Decoder、MPEG Audio Decoder），它把工作交给与游戏同架构（32 位）的 GStreamer。这个 GStreamer 需要 mpegpsdemux 和 mpegvideoparse（gst-plugins-bad）、一个 MPEG-1 视频解码器（gstreamer1.0-libav 的 avdec_mpeg1video，或 gst-plugins-ugly 的 mpeg2dec），以及声音用的 mpegaudioparse 和 mpg123audiodec（gst-plugins-good）；解码后的画面必须以 RGB32 交给游戏的渲染器。用来核对的 Wine 9.0 只有 32 位的 base 和 good 插件，所以那里不可能播放影片。
+- `.vsd` 是一个前面加了头的普通 MPEG-1 系统流：`VSD1`、一个给出填充长度的 u32（0x4b400），然后是这么多个零字节。换装影片只有视频：MPEG-1 视频，1280 x 720，250 帧，每秒 30 帧（8.33 秒）。序列头给出的帧率代码是 5（每秒 30 帧），时间戳每次加 1/30 秒，没有 pulldown。FFmpeg 报告 r_frame_rate 为 60，只是因为它按场的时钟来数 MPEG-1 视频；帧率是 30。运行时的解码器从序列头取帧率，所以按每秒 30 帧实时播放。影片自带 19 帧的淡出到黑，最后一帧是黑的。其他影片还带 MPEG-1 layer II 声音。
+- Wine 播放它们需要什么：Wine 的 quartz 建立滤镜图，三个 Microsoft 类由 winegstreamer 提供（MPEG-I Stream Splitter、MPEG Video Decoder、MPEG Audio Decoder），它把工作交给与游戏同架构（32 位）的 GStreamer。这个 GStreamer 需要 mpegpsdemux 和 mpegvideoparse（gst-plugins-bad）、一个 MPEG-1 视频解码器（gstreamer1.0-libav 的 avdec_mpeg1video，或 gst-plugins-ugly 的 mpeg2dec），以及声音用的 mpegaudioparse 和 mpg123audiodec（gst-plugins-good）；解码后的画面必须以 RGB32 交给游戏的渲染器。早先核对用的 Wine 只有 32 位的 base 和 good 插件，所以那里没有播放影片；装上上面这些 32 位插件后（Wine 9.0），影片可以播放。
 
-Wine 实测（S0008，离开第 840 条时）：那次运行的配置关闭了影片（`/Config/Movie/Play` 为 0），所以脚本走的是没有影片的路：穿旧衣服的アペイリア在这句文字上淡入（立绘 12 帧的交叉淡入），消息窗口淡出，画面约 16 步变白，纯白保持 0.3 到 1.0 秒（每次运行不同），再约 16 步从白色淡入到换上新衣服的场景，窗口回来并显示「装備しました」。白色是这条路自己的淡变，不是影片。开启影片时，运行时的顺序是：她淡入、窗口淡出，然后播放影片，最后一帧（几乎全黑）保留到子命令 1 用 32 帧淡出到新场景，然后是下一句。
+Wine 实测（S0008，离开第 840 条时，开启影片，`/Config/Movie/Play` 为 1）：
+
+- 影片之前：穿旧衣服的アペイリア淡入（立绘 12 帧的交叉淡入，`Game.13` 子命令 2），然后消息窗口淡出（`MesWnd.2(0)`），然后影片开始。Wine 第一次启动解码器时在第一帧前多停了一会儿（一次 4.5 秒，另一次 0.2 秒）；那是 Wine 的问题，不是游戏的。
+- 影片铺满整个屏幕，上面什么也不画：没有窗口、立绘、全息面板或圆环。它按每秒 30 帧实时播放。播放时主键点击不起作用。
+- 自然结束：最后一帧（黑色）留着，然后换上新衣服的场景用 32 个相等的步长线性淡入（子命令 1），然后窗口淡入，打出「装備しました」。影片结束到淡入之间约有 0.5 秒黑屏。这不是单独的等待：`Movie.3` 之后脚本隐藏一些图层，摆好新的立绘，用 `Game.13` 子命令 2 应用（12 帧交叉淡入，与影片前相同），这一步在黑色图层下进行；这里 Wine 下游戏大约每秒 30 帧，所以 12 帧约 0.4 秒。
+- 播放时按 Escape（全局变量 55 的第 11 位置位）：等待结束，约 0.5 秒后（同样是 12 帧的应用）开始 32 步淡出到场景，影片在下面继续播放；然后窗口淡入，显示文字。
+- 不播放影片时（`/Config/Movie/Play` 为 0）脚本走另一条路：画面约 16 步变白，纯白保持 0.3 到 1.0 秒，再约 16 步从白色淡入到新场景。
+
+运行时以相同的顺序做同样的事，帧数如下：她 12 帧的淡入，窗口 12 帧的淡出，影片（8.3 秒），约 12 帧黑屏，32 步淡入，窗口 12 帧的淡入，然后是这一句。
 
 未确认：场景跳过开启时子命令 1 是否等待（这里不等待）。
 
