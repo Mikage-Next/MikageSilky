@@ -435,13 +435,20 @@ impl Session {
         Ok(())
     }
 
-    /// The game screen without the interface, as a save thumbnail.
+    /// The game screen without the interface (but with a selection screen
+    /// of きまぐれテンプテーション), as a save thumbnail.
     fn scene_thumb(&mut self) -> Result<Image> {
-        let canvas = self.renderer.render_scene(
-            &self.rt.scene,
-            &mut self.rt.assets,
-            !self.ui.window_hidden && self.state != State::Title,
-        )?;
+        // きまぐれテンプテーション's selection screens are in the picture,
+        // with the bar and the window as they show.
+        let canvas = if self.k1_selection_up() {
+            self.game_frame()?
+        } else {
+            self.renderer.render_scene(
+                &self.rt.scene,
+                &mut self.rt.assets,
+                !self.ui.window_hidden && self.state != State::Title,
+            )?
+        };
         let canvas = canvas.rasterize();
         let size = match self.douk_system {
             Some(_) => crate::games::doukyuusei::system::THUMB,
@@ -669,6 +676,7 @@ impl Session {
 
     /// Runs the scripts until they wait for the player.
     pub(crate) fn run(&mut self) -> Result<()> {
+        self.rt.k1_no_voice = self.layout.is_kimaten1() && (self.ctrl_held || self.ui.skip);
         // 景の海のアペイリア ends a voice line's picture change when the
         // message it came with goes.
         if self.state == State::Text && self.menus.is_apeiria() {
@@ -1927,6 +1935,14 @@ impl Session {
     /// pointer are on) and nothing else; otherwise they go on, as
     /// [`Session::proceed`].
     pub fn enter(&mut self) -> Result<()> {
+        // The replay question of きまぐれテンプテーション: Enter presses
+        // the button under the pointer, and nothing else.
+        if self.k1_replay_up() {
+            if let Some(b @ Button::Kimaten1(_)) = self.ui.hover {
+                self.press(b)?;
+            }
+            return Ok(());
+        }
         // The game's own CG, scene and music screens: Enter clicks the
         // button under the pointer (where the arrow keys put it).
         if self.nanairo_mode_up() {
@@ -3521,6 +3537,10 @@ impl Session {
         // Space is not bound on the game's own CG, scene and music
         // screens.
         if self.nanairo_mode_up() {
+            return Ok(());
+        }
+        // Nor on the replay question of きまぐれテンプテーション.
+        if self.k1_replay_up() {
             return Ok(());
         }
         // Space does nothing on 同級生 Remake's dialogs and name entry.

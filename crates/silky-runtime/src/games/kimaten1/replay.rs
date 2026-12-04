@@ -1,17 +1,20 @@
 //! The question asked when the player right clicks during a scene replay:
 //! "return to the scene list?". A box over the message window with a yes
 //! and a no button, and a tick box that stops the question being asked
-//! (the next right click then leaves at once).
+//! (the next right click then leaves at once). It fades in over 12
+//! frames, taking no input meanwhile, and goes at once when closed.
 //!
 //! The pictures are in `dialog_p.akb`; the three elements' areas are in
 //! `dialog.area` (ids 0 yes, 1 no, 256 the tick box).
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use silky_format::akb::Image;
 use silky_format::area::Area;
 
 use super::chrome;
+use super::map::{fade_alpha, faded, FADE_MS};
 use super::screen::{Click, Look};
 use crate::assets::Assets;
 use crate::render::Canvas;
@@ -27,7 +30,8 @@ pub const DIALOG: u32 = 7;
 /// What the question answers when it is closed with yes or no.
 pub const ANSWER_YES: i32 = 0;
 pub const ANSWER_NO: i32 = 1;
-/// Click sound of the interface, and the one of the no button.
+/// The interface's OK sound (yes, the tick box) and its cancel sound (no,
+/// right click, Escape).
 const CLICK: &str = "ses_001.wav";
 const CANCEL: &str = "ses_002.wav";
 
@@ -51,6 +55,8 @@ pub struct ReplayConfirm {
     /// Whether the question is asked (the tick box shows ticked when not).
     asked: bool,
     sound: Option<&'static str>,
+    /// The clock when the box was first seen.
+    since: Cell<Option<u64>>,
 }
 
 impl ReplayConfirm {
@@ -59,12 +65,27 @@ impl ReplayConfirm {
             areas,
             asked,
             sound: None,
+            since: Cell::new(None),
         }
     }
 
     /// Whether the question is still asked next time.
     pub fn asked(&self) -> bool {
         self.asked
+    }
+
+    /// Milliseconds since the box was first seen.
+    fn age(&self, ms: u64) -> u64 {
+        let since = self.since.get().unwrap_or_else(|| {
+            self.since.set(Some(ms));
+            ms
+        });
+        ms.saturating_sub(since)
+    }
+
+    /// Whether the fade in is still under way; no input is taken then.
+    pub fn animating(&self, ms: u64) -> bool {
+        self.age(ms) < FADE_MS
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Option<i32> {
@@ -93,8 +114,10 @@ impl ReplayConfirm {
         }
     }
 
-    /// A right click or Escape: the box goes away, as with no.
+    /// A right click, Escape or Delete: the box goes away with the cancel
+    /// sound.
     pub fn cancel(&mut self) -> Click {
+        self.sound = Some(CANCEL);
         Click::Close
     }
 
@@ -105,8 +128,11 @@ impl ReplayConfirm {
     /// Draws the dim layer and the box over what is up.
     pub fn draw(&self, canvas: &mut Canvas, assets: &mut Assets, look: &Look) -> Result<()> {
         let sheet = assets.image("dialog_p.akb")?;
-        self.draw_on(canvas, &sheet, look);
-        Ok(())
+        let alpha = fade_alpha(self.age(look.ms), false);
+        faded(canvas, alpha, |c| {
+            self.draw_on(c, &sheet, look);
+            Ok(())
+        })
     }
 
     fn draw_on(&self, canvas: &mut Canvas, sheet: &Arc<Image>, look: &Look) {
@@ -174,9 +200,17 @@ mod tests {
     }
 
     #[test]
-    fn a_right_click_closes_without_an_answer() {
+    fn a_right_click_closes_with_the_cancel_sound() {
         let mut d = ReplayConfirm::new(areas(), true);
         assert_eq!(d.cancel(), Click::Close);
-        assert_eq!(d.take_sound(), None);
+        assert_eq!(d.take_sound().as_deref(), Some("ses_002.wav"));
+    }
+
+    #[test]
+    fn it_fades_in_over_twelve_frames() {
+        let d = ReplayConfirm::new(areas(), true);
+        assert!(d.animating(1000));
+        assert!(d.animating(1000 + FADE_MS - 1));
+        assert!(!d.animating(1000 + FADE_MS));
     }
 }

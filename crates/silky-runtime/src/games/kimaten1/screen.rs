@@ -484,6 +484,7 @@ impl Screen {
             Screen::NanairoMusic(o) => o.animating(ms),
             Screen::NanairoCg(o) => o.animating(ms),
             Screen::NanairoScene(o) => o.animating(ms),
+            Screen::ReplayConfirm(d) => d.animating(ms),
             _ => false,
         }
     }
@@ -500,6 +501,7 @@ impl Screen {
                 | Screen::Item(_)
                 | Screen::Map(_)
                 | Screen::Notebook(_)
+                | Screen::ReplayConfirm(_)
         ) && self.animating(ms)
     }
 

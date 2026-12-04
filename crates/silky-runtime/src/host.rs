@@ -362,6 +362,9 @@ pub struct Runtime {
     /// きまぐれテンプテーション2 is running, which the original treats as
     /// its scene skip setting being on (the scripts read it too).
     pub jump_scene_skip: bool,
+    /// きまぐれテンプテーション: a line that starts with Ctrl held or skip
+    /// on plays no voice (the file is still set).
+    pub k1_no_voice: bool,
     /// きまぐれテンプテーション2: a scene start marker (`Game.10` sub 4)
     /// ended the jump; the session stops skipping.
     pub jump_stopped: bool,
@@ -483,6 +486,7 @@ impl Runtime {
             k1_keywait: false,
             k1_hold: false,
             jump_scene_skip: false,
+            k1_no_voice: false,
             jump_stopped: false,
             cover_under_name: None,
             town: None,
@@ -1327,7 +1331,9 @@ impl Runtime {
             (sound::CHANNELS, [_]) => {}
             (sound::VOICE_PLAY, [_, Value::Str(file)]) if bus == Bus::Voice => {
                 self.voice = Some(file.clone());
-                self.play(bus, kind, ch, file)?;
+                if !self.k1_no_voice {
+                    self.play(bus, kind, ch, file)?;
+                }
             }
             (sound::PLAY, [_, Value::Str(file)]) => {
                 if bus == Bus::Music {

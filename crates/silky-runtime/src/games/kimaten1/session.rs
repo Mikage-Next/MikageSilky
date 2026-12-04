@@ -80,6 +80,25 @@ impl Session {
         Ok(true)
     }
 
+    /// Whether one of the selection screens (action, area, extra, item,
+    /// map) is up with no system screen over it.
+    pub(crate) fn k1_selection_up(&self) -> bool {
+        use crate::games::kimaten1::Screen as K1;
+        self.ui.k1_menu.is_none()
+            && matches!(
+                self.ui.k1,
+                Some(K1::Action(_) | K1::Area(_) | K1::Ex(_) | K1::Item(_) | K1::Map(_))
+            )
+    }
+
+    /// Whether the replay question is up.
+    pub(crate) fn k1_replay_up(&self) -> bool {
+        matches!(
+            self.ui.k1_menu,
+            Some(crate::games::kimaten1::Screen::ReplayConfirm(_))
+        )
+    }
+
     /// Draws the replay question over the finished frame, if it is up.
     pub(crate) fn k1_draw_over(&mut self, frame: &mut crate::render::Canvas) -> Result<()> {
         let Some(s @ crate::games::kimaten1::Screen::ReplayConfirm(_)) = &self.ui.k1_menu else {
