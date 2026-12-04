@@ -14,7 +14,9 @@
 //! read text most buttons are greyed. The scene skip sets the force flag
 //! and `/Config/SceneSkip`, covers the screen with `SkipBG.akb` and ends at
 //! unread text, at a selection, at the end of the day (`Game.26`) or when
-//! a script starts the window again (`Game.27`).
+//! a script starts the window again (`Game.27`). At the first three the
+//! program saves the game where it stands and loads that save at once
+//! (see [`SkipEnd::Restart`]).
 
 use crate::games::apeiria::keys::Arrow;
 use crate::screens::Action;
@@ -28,21 +30,39 @@ use crate::Result;
 pub const SKIP_PICTURE: &str = "skipbg.akb";
 /// The configuration value the scene skip sets; the scripts read it.
 pub const SCENE_SKIP_PATH: &str = "/Config/SceneSkip";
-/// The OK sound (`/Config/Sound/OK`, this when not set), the quick save's
-/// and the quick load's sounds, from `effect.arc`.
+/// The OK sound, the quick save's and the quick load's sounds, from
+/// `effect.arc`. The program reads the OK sound's file from
+/// `/Config/Sound/OK` with this as its default; nothing in the game ever
+/// writes that value (no script, no screen of the settings, and the
+/// configuration the game writes has none), so it is always this file.
 pub const OK_SOUND: &str = "ses_001.wav";
 pub const QUICK_SAVE_SOUND: &str = "ses_003.wav";
 pub const QUICK_LOAD_SOUND: &str = "ses_004.wav";
 /// The sound channel the window's sounds play on.
 pub const SOUND_CHANNEL: i32 = 3;
 /// Variable H 69: a scene of the extras is replayed (1 from the scene
-/// list).
+/// list; the scripts set no other value).
 const REPLAY_VAR: usize = 69;
 /// Variable G 55: bit 4 enables the return to the title and bit 8 the
 /// settings in the window menu; the scene skip clears both.
 const MENU_VAR: usize = 55;
 /// Where the left arrow puts the pointer from the first button of a row.
 pub const LEFT_OUT: (i32, i32) = (1049, 653);
+/// The bit of G 55 that enables the settings in the window menu.
+const MENU_SETTINGS: i32 = 0x8;
+
+/// How a script command ended the scene skip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipEnd {
+    /// The skip stops and the game goes on as it stands (`Game.27`).
+    Stop,
+    /// The program saves the game where it stands to a slot of its own
+    /// and loads it at once, so the script starts again from that point
+    /// with the scene put up again from the save (`Game.26`, unread text,
+    /// a selection). Skip read text and auto are off afterwards; the
+    /// backlog keeps the lines the skip passed over.
+    Restart,
+}
 
 /// The program's button ids.
 pub mod id {
@@ -256,28 +276,32 @@ impl Session {
 
     /// After the scripts ran to a wait: a script's end of the skips, a
     /// new message, a selection.
-    pub(crate) fn nanairo_after_run(&mut self) {
+    pub(crate) fn nanairo_after_run(&mut self) -> Result<()> {
         if !self.is_nanairo() {
-            return;
+            return Ok(());
         }
-        if std::mem::take(&mut self.rt.nanairo_skip_end) {
+        let mut restart = false;
+        if let Some(end) = self.rt.nanairo_skip_end.take() {
             self.ui.nanairo.skip_all = false;
             self.ui.nanairo.scene_skip = false;
+            if end == SkipEnd::Restart {
+                // The script already went on from the restart (the scene
+                // comes back under the load's cover).
+                self.nanairo_restarted();
+            }
         }
+        let scene_skip_set = self.rt.config_value(SCENE_SKIP_PATH, 0) == 1;
         match self.state {
             State::Text => {
                 // The skip of read text runs from each message on while
                 // it is set.
                 self.ui.nanairo.right_skip = self.ui.skip;
                 // Unread text ends the scene skip.
-                if self.ui.nanairo.scene_skip && !self.rt.read_before {
-                    self.nanairo_end_scene_skip();
-                }
+                restart = scene_skip_set && !self.rt.read_before;
             }
             State::Choice => {
-                if self.ui.nanairo.scene_skip {
-                    self.nanairo_end_scene_skip();
-                }
+                // A selection ends the scene skip.
+                restart = scene_skip_set;
                 // Skip all stays on through the selection only with the
                 // keep-skip setting.
                 let keep = self.rt.system.settings.keep_skip_after_choices;
@@ -291,7 +315,68 @@ impl Session {
             }
             _ => {}
         }
+        if restart {
+            self.nanairo_scene_skip_restart()?;
+        }
         self.nanairo_sync_bar();
+        Ok(())
+    }
+
+    /// The end of a scene skip at unread text or at a selection: the skip
+    /// ends and the game is saved where it stands and loaded again at once
+    /// ([`SkipEnd::Restart`]). The screen is cut to black and the scene
+    /// fades back in from the records with the window gone; then the
+    /// message shows again, or the selection with the window empty.
+    fn nanairo_scene_skip_restart(&mut self) -> Result<()> {
+        self.nanairo_end_scene_skip();
+        self.nanairo_restarted();
+        let at_selection = self.state == State::Choice;
+        if at_selection {
+            self.rt.scene.text = None;
+            self.rt.scene.speaker_name = None;
+            self.ui.choices.clear();
+        }
+        self.rt.nanairo_restart(&mut self.vm);
+        if !self.rt.load_running() {
+            return Ok(());
+        }
+        // The load's last step shows the message again, and logs it.
+        if !at_selection && self.log.pop().is_some() {
+            self.logged = self.logged.saturating_sub(1);
+        }
+        self.run()
+    }
+
+    /// What every restart at the end of a scene skip does to the window:
+    /// skip read text and auto are off, and a hidden window shows. The
+    /// backlog keeps the lines the skip passed over.
+    fn nanairo_restarted(&mut self) {
+        self.ui.skip = false;
+        self.ui.auto = false;
+        self.ui.window_hidden = false;
+        self.ui.nanairo.right_skip = false;
+        self.base = None;
+        self.frame = None;
+    }
+
+    /// No auto save is written when a selection comes up in a replay of
+    /// the extras (H 69), or while the scene skip is set: the skip ends
+    /// there and the program starts again from the selection, which then
+    /// writes it.
+    pub(crate) fn nanairo_no_auto_save_at_choice(&self) -> bool {
+        self.is_nanairo()
+            && (self.vm.var_h(REPLAY_VAR).int() != 0
+                || self.rt.config_value(SCENE_SKIP_PATH, 0) == 1)
+    }
+
+    /// Yes in the box of the cancel in a replay marked 2 in H 69
+    /// ([`Action::ReplayEnd`]): the settings in the window menu are
+    /// enabled. The program would then start the script its table names
+    /// for this case, and the table names none, so the message waits on.
+    pub(crate) fn nanairo_replay_end(&mut self) {
+        let g = self.vm.var_g(MENU_VAR).int();
+        self.vm.set_g(MENU_VAR, g | MENU_SETTINGS);
+        self.frame = None;
     }
 
     /// A selection was answered: with the scene skip set (button 9 at the
@@ -437,11 +522,17 @@ impl Session {
             return Ok(true);
         }
         // In a replay from the scene list: the question about going back
-        // to it.
+        // to it. The program has a second case, 2, with a box of its own
+        // (the question of the load, no script to go to); the scripts
+        // never set it.
         match self.vm.var_h(REPLAY_VAR).int() {
             0 => {}
             1 => {
                 self.ask(Action::ReplayReturn)?;
+                return Ok(true);
+            }
+            2 => {
+                self.ask(Action::ReplayEnd)?;
                 return Ok(true);
             }
             v => {
@@ -564,6 +655,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use silky_vm::Flow;
 
     fn ui() -> Ui {
         Ui {
@@ -842,9 +934,13 @@ mod tests {
         let Some((mut s, _)) = session() else { return };
         s.rt.read_before = true;
         s.press(Button::Bar(bar::SKIP)).unwrap();
-        s.nanairo_after_run();
+        s.nanairo_after_run().unwrap();
         assert!(s.ui.nanairo.right_skip);
         assert!(greyed(&s.ui, id::SAVE) && !greyed(&s.ui, id::SKIP));
+        // The scene skip is greyed and its press does nothing.
+        assert!(greyed(&s.ui, id::SCENE_SKIP));
+        s.press(Button::Bar(bar::SCENE_SKIP)).unwrap();
+        assert!(!s.ui.nanairo.scene_skip && !s.ui.nanairo.skip_all);
         s.escape().unwrap();
         assert!(!s.ui.skip && !s.ui.nanairo.right_skip && !s.ui.window_hidden);
     }
@@ -915,9 +1011,146 @@ mod tests {
             args: Vec::new(),
         };
         let _ = s.rt.nanairo_game(&mut s.vm, &c);
-        s.nanairo_after_run();
+        s.nanairo_after_run().unwrap();
         assert!(!s.ui.nanairo.scene_skip && !s.ui.nanairo.skip_all);
         assert_eq!(s.rt.config_value(SCENE_SKIP_PATH, 0), 0);
+    }
+
+    /// Starts the scene skip on read text.
+    fn start_scene_skip(s: &mut Session) {
+        s.rt.read_before = true;
+        s.nanairo_sync_bar();
+        s.press(Button::Bar(bar::SCENE_SKIP)).unwrap();
+        assert!(s.ui.nanairo.scene_skip);
+    }
+
+    /// Runs the session until no load or transition is running.
+    fn settle(s: &mut Session) {
+        for _ in 0..200 {
+            if matches!(s.state, State::Text | State::Choice) && !s.rt.load_running() {
+                break;
+            }
+            s.tick(50).unwrap();
+        }
+    }
+
+    #[test]
+    fn scene_skip_end_at_unread_text_loads_the_game_where_it_stands() {
+        let Some((mut s, dir)) = session() else {
+            return;
+        };
+        s.press(Button::Bar(bar::QUICK_SAVE)).unwrap();
+        s.ui.auto = true;
+        start_scene_skip(&mut s);
+        let text = s.rt.scene.text.clone();
+        assert!(text.is_some());
+        let logged = s.log.len();
+        // The message is unread: the skip ends, and the game is saved and
+        // loaded again at once: the screen is cut to black and the scene
+        // comes back.
+        s.rt.read_before = false;
+        s.nanairo_after_run().unwrap();
+        assert!(!s.ui.nanairo.scene_skip && !s.ui.nanairo.skip_all);
+        assert_eq!(s.rt.config_value(SCENE_SKIP_PATH, 0), 0);
+        assert!(s.rt.load_running(), "no load after the scene skip");
+        assert_eq!(s.rt.scene.cover, Some(0));
+        settle(&mut s);
+        assert_eq!(s.state, State::Text);
+        assert_eq!(s.rt.scene.text, text);
+        // Auto is off; the quick save stays; the backlog keeps its lines
+        // and holds the message once.
+        assert!(!s.ui.auto && !s.ui.skip && s.ui.has_quick);
+        assert_eq!(s.log.len(), logged);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scene_skip_end_at_a_selection_lands_on_the_selection() {
+        let Some((mut s, dir)) = session() else {
+            return;
+        };
+        s.ui.auto = true;
+        start_scene_skip(&mut s);
+        let logged = s.log.len();
+        // A selection comes up while the skip is set: no auto save then.
+        let options = vec!["a".to_string(), "b".to_string()];
+        s.rt.choices = options.clone();
+        s.ui.choices = options.clone();
+        s.state = State::Choice;
+        assert!(s.nanairo_no_auto_save_at_choice());
+        s.nanairo_after_run().unwrap();
+        assert!(!s.ui.nanairo.scene_skip);
+        assert_eq!(s.rt.config_value(SCENE_SKIP_PATH, 0), 0);
+        assert!(s.rt.load_running() && s.ui.choices.is_empty());
+        settle(&mut s);
+        // The selection itself comes back, with the window empty.
+        assert_eq!(s.state, State::Choice);
+        assert_eq!(s.ui.choices, options);
+        assert!(s.rt.scene.text.is_none());
+        assert!(!s.ui.auto && !s.ui.skip);
+        assert_eq!(s.log.len(), logged);
+        // Landing on it wrote the auto save.
+        let saves = crate::save::Saves::new(&dir);
+        assert_eq!(saves.list_kind(crate::save::Kind::Auto).len(), 1);
+        assert!(!s.nanairo_no_auto_save_at_choice());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scene_skip_end_at_the_end_of_a_day_loads_and_goes_on() {
+        let Some((mut s, _)) = session() else { return };
+        start_scene_skip(&mut s);
+        let c = crate::games::Call {
+            command: 26,
+            sub: 0,
+            args: Vec::new(),
+        };
+        let flow = s.rt.nanairo_game(&mut s.vm, &c).unwrap().unwrap();
+        // The load's cover comes up before the script goes on.
+        assert!(matches!(flow, Flow::Yield), "{flow:?}");
+        assert!(s.rt.load_running());
+        assert_eq!(s.rt.config_value(SCENE_SKIP_PATH, 0), 0);
+        s.nanairo_after_run().unwrap();
+        assert!(!s.ui.nanairo.scene_skip && !s.ui.nanairo.skip_all);
+        assert!(!s.ui.auto && !s.ui.skip && !s.log.is_empty());
+        // With no message to show, the load's last step lets the script
+        // go on.
+        assert!(s.rt.scene.text.is_none());
+        let flow =
+            s.rt.nanairo_load_step(&mut s.vm, crate::games::nanairo::records::LoadStep::Message);
+        assert!(matches!(flow, Flow::Continue));
+        // Without a scene skip the end of a day goes on at once.
+        s.rt.then = None;
+        let flow = s.rt.nanairo_game(&mut s.vm, &c).unwrap().unwrap();
+        assert!(matches!(flow, Flow::Continue));
+        assert!(!s.rt.load_running());
+    }
+
+    #[test]
+    fn the_cancel_in_a_replay_marked_two_asks_the_load_question() {
+        let Some((mut s, _)) = session() else { return };
+        s.rt.system.settings.confirm[crate::screens::question::LOAD] = true;
+        s.vm.set_h(REPLAY_VAR, 2);
+        s.vm.set_g(MENU_VAR, 0);
+        s.escape().unwrap();
+        let action = s.dialog.as_ref().map(|d| d.action.clone());
+        assert_eq!(action, Some(Action::ReplayEnd));
+        assert_eq!(
+            super::super::dialog::question_row(&Action::ReplayEnd),
+            Some(0)
+        );
+        // Yes enables the settings in the window menu; the message stays.
+        let text = s.rt.scene.text.clone();
+        let yes = (0..720)
+            .step_by(4)
+            .flat_map(|y| (0..1280).step_by(4).map(move |x| (x, y)))
+            .find(|&(x, y)| s.hit(x, y) == Some(Button::Dialog(crate::screens::dialog_ids::YES)))
+            .expect("no yes button");
+        click(&mut s, yes);
+        assert!(s.dialog.is_none());
+        assert_eq!(s.vm.var_g(MENU_VAR).int() & MENU_SETTINGS, MENU_SETTINGS);
+        assert_eq!(s.state, State::Text);
+        assert_eq!(s.rt.scene.text, text);
     }
 
     #[test]

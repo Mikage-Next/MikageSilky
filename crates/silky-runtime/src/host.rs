@@ -363,8 +363,9 @@ pub struct Runtime {
     /// its scene skip setting being on (the scripts read it too).
     pub jump_scene_skip: bool,
     /// なないろリンカネーション: a script command ended the scene skip
-    /// and the skip of all text (the frontend clears its own flags).
-    pub(crate) nanairo_skip_end: bool,
+    /// and the skip of all text (the frontend clears its own flags), and
+    /// how.
+    pub(crate) nanairo_skip_end: Option<crate::games::nanairo::toolbar::SkipEnd>,
     /// きまぐれテンプテーション: a line that starts with Ctrl held or skip
     /// on plays no voice (the file is still set).
     pub k1_no_voice: bool,
@@ -491,7 +492,7 @@ impl Runtime {
             k1_keywait: false,
             k1_hold: false,
             jump_scene_skip: false,
-            nanairo_skip_end: false,
+            nanairo_skip_end: None,
             k1_no_voice: false,
             jump_stopped: false,
             cover_under_name: None,

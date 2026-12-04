@@ -798,11 +798,9 @@ impl Session {
                         break;
                     }
                     Some(Pause::Choice) => {
-                        // Nanairo: no auto save while the extras flag is set.
-                        let extras = self.rt.assets.game().title
-                            == silky_format::game::Title::Nanairo
-                            && self.vm.var_h(REPLAY_VAR).int() != 0;
-                        if self.rt.system.settings.auto_save_at_choices && !extras {
+                        if self.rt.system.settings.auto_save_at_choices
+                            && !self.nanairo_no_auto_save_at_choice()
+                        {
                             self.auto_save();
                         }
                         let len = self.logged;
@@ -968,8 +966,7 @@ impl Session {
         self.base = None;
         self.frame = None;
         self.update_previous_choice();
-        self.nanairo_after_run();
-        Ok(())
+        self.nanairo_after_run()
     }
 
     /// Shows the `.vo` pictures that are due and moves a quaking screen
@@ -3177,6 +3174,7 @@ impl Session {
             }
             Action::Scene(i) => self.leave_extras(i as i32)?,
             Action::ReplayReturn | Action::ComicReturn => self.leave_replay()?,
+            Action::ReplayEnd => self.nanairo_replay_end(),
             Action::Unlock(_) if matches!(self.ui.panel, Some(DoukPanel::Reel(_))) => {
                 if let Some(DoukPanel::Reel(r)) = &mut self.ui.panel {
                     let girl = r.girl.unwrap_or(0);

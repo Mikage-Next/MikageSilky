@@ -31,11 +31,13 @@ const CHECK_AT: (i32, i32) = (861, 394);
 const LABEL: (u32, u32, u32, u32) = (21, 528, 143, 16);
 const LABEL_AT: (i32, i32) = (886, 396);
 
-/// Row of the question strips for what "yes" does: load, save, delete,
+/// Row of the question strips for what "yes" does (the program's
+/// question number): load, save, delete,
 /// overwrite, delete all, scene list, title, quit.
-fn question_row(action: &Action) -> Option<u32> {
+pub(crate) fn question_row(action: &Action) -> Option<u32> {
     Some(match action {
-        Action::Load(_) => 0,
+        // The cancel in a replay marked 2 asks the program's question 0.
+        Action::Load(_) | Action::ReplayEnd => 0,
         Action::Save(None) => 1,
         Action::Delete(_) => 2,
         Action::Save(Some(_)) => 3,

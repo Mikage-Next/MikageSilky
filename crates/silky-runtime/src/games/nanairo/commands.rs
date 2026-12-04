@@ -224,10 +224,12 @@ impl Runtime {
                 crate::games::nanairo::effects::clear_effects(&mut self.scene.effects);
                 self.scene.text = None;
                 self.scene.speaker_name = None;
-                // A running scene skip ends here (at the end of a day).
+                // A running scene skip ends here (at the end of a day):
+                // the game starts again from this point, as after a load.
                 if self.config_value(toolbar::SCENE_SKIP_PATH, 0) == 1 {
                     self.xml_set(toolbar::SCENE_SKIP_PATH, 0);
-                    self.nanairo_skip_end = true;
+                    self.nanairo_skip_end = Some(toolbar::SkipEnd::Restart);
+                    return Some(Ok(self.nanairo_restart_here(vm)));
                 }
                 self.done()
             }
@@ -236,7 +238,7 @@ impl Runtime {
                 // The scene skip and the skip of all text end, and the
                 // skip picture goes.
                 self.xml_set(toolbar::SCENE_SKIP_PATH, 0);
-                self.nanairo_skip_end = true;
+                self.nanairo_skip_end = Some(toolbar::SkipEnd::Stop);
                 self.done()
             }
             CG_MODE => {

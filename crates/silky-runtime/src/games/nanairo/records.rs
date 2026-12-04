@@ -250,6 +250,9 @@ pub(super) fn load_cover(records: &Records, scene_skip: bool) -> LoadCover {
 pub(crate) enum LoadStep {
     /// The screen fades to black over [`LOAD_FADE_FRAMES`].
     FadeIn,
+    /// The screen is cut to black in one frame (the restart at the end of
+    /// a scene skip, in place of [`LoadStep::FadeIn`]).
+    Cut,
     /// The rebuild runs under the cover, which is then taken off.
     Rebuild,
     /// The scene fades in from the cover over [`LOAD_FADE_FRAMES`].
@@ -262,7 +265,7 @@ impl LoadStep {
     /// The step that follows this one, if any.
     pub(crate) fn next(self) -> Option<LoadStep> {
         match self {
-            LoadStep::FadeIn => Some(LoadStep::Rebuild),
+            LoadStep::FadeIn | LoadStep::Cut => Some(LoadStep::Rebuild),
             LoadStep::Rebuild => Some(LoadStep::FadeOut),
             LoadStep::FadeOut => Some(LoadStep::Message),
             LoadStep::Message => None,
@@ -286,6 +289,42 @@ impl Runtime {
         }
     }
 
+    /// The game starts again from where the script stands, as the end of
+    /// a scene skip does (the program saves there and loads the save at
+    /// once): the sounds stop, the music starts again from its beginning
+    /// and the scene is put up again from the records under the load's
+    /// cover, which is cut to black in one frame; then the message or the
+    /// selection shows again, or the script goes on. With the fades the
+    /// steps are left as follow-ups ([`Runtime::load_running`]).
+    pub(crate) fn nanairo_restart(&mut self, vm: &mut Vm) {
+        self.stop_sound();
+        for (ch, file) in self.scene.music.clone() {
+            let _ = self.play(
+                crate::audio::Bus::Music,
+                silky_format::game::Kind::Music,
+                ch,
+                &file,
+            );
+        }
+        self.nanairo_load(vm);
+        if matches!(self.then, Some(FollowUp::NanairoLoad(LoadStep::FadeIn))) {
+            self.then = Some(FollowUp::NanairoLoad(LoadStep::Cut));
+        }
+    }
+
+    /// [`Runtime::nanairo_restart`] from a script command: the first step
+    /// runs at once.
+    pub(crate) fn nanairo_restart_here(&mut self, vm: &mut Vm) -> Flow {
+        self.nanairo_restart(vm);
+        match self.then.take() {
+            Some(FollowUp::NanairoLoad(step)) => self.nanairo_load_step(vm, step),
+            other => {
+                self.then = other;
+                Flow::Continue
+            }
+        }
+    }
+
     /// One step of a load with no cover record, run as a follow-up. The
     /// step after it is set first; the fades use the screen's own cover
     /// and transition, at the effect speed, as `Screen.0` and `Screen.1` do.
@@ -295,12 +334,25 @@ impl Runtime {
                 self.scene.cover = Some(0x00_0000);
                 self.transition(LOAD_FADE_FRAMES, None)
             }
+            LoadStep::Cut => {
+                self.scene.cover = Some(0x00_0000);
+                self.transition(1, None)
+            }
             LoadStep::Rebuild => {
                 self.nanairo_rebuild(vm);
                 self.scene.cover = None;
                 Flow::Continue
             }
             LoadStep::FadeOut => self.transition(LOAD_FADE_FRAMES, None),
+            // A restart at a selection shows the selection again.
+            LoadStep::Message if !self.choices.is_empty() => {
+                self.pause = Some(Pause::Choice);
+                Flow::Yield
+            }
+            // A load made between two messages (the end of a scene skip
+            // at the end of a day) has no message to show: the script
+            // goes on.
+            LoadStep::Message if self.scene.text.is_none() => Flow::Continue,
             LoadStep::Message => {
                 self.pause = Some(Pause::Text {
                     index: self.last_text.unwrap_or(0),
