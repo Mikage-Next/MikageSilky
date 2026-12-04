@@ -310,16 +310,20 @@ pub fn calendar(
     all.extend(back);
     let split = [above, below, window];
 
-    // State 0: the curtains open while the background drifts.
-    if let Some(back) = back {
-        fx.play(
-            vec![(
-                back,
-                vec![Key::new(n(DRIFT)).show(true).moving((120, 0), (0, 0))],
-            )],
-            false,
-        );
-    }
+    // State 0: the curtains open while the background drifts. The drift
+    // is the timeline the hold waits for, so with no background it runs
+    // on the veil, which stays where it is.
+    let drift_keys = match back {
+        Some(back) => (
+            back,
+            vec![Key::new(n(DRIFT)).show(true).moving((120, 0), (0, 0))],
+        ),
+        None => (
+            veil,
+            vec![Key::new(n(DRIFT)).show(true).moving((0, 0), (0, 0))],
+        ),
+    };
+    fx.play(vec![drift_keys], false);
     let drift = fx.steps.iter().rev().find_map(|s| match s {
         Step::Start(g, _) => Some(*g),
         _ => None,
@@ -566,5 +570,53 @@ mod tests {
         let mut st = Stage::default();
         calendar(&mut st, 1, 1, None, 0.0);
         assert!(st.blocking_ms().unwrap() / TICK_MS < 20);
+    }
+
+    /// The first frame on which each part of the calendar has moved from
+    /// where it starts, frame 1 being the first step after the start.
+    fn first_moves(background: Option<&str>) -> (Vec<u64>, u64) {
+        let mut st = Stage::default();
+        calendar(&mut st, 5, 3, background, 1.0);
+        let wait = st.blocking_ms().unwrap() / TICK_MS;
+        let look = |st: &Stage| -> Vec<(f32, f32, u8)> {
+            st.sprites.iter().map(|s| (s.x, s.y, s.alpha)).collect()
+        };
+        let start = look(&st);
+        let mut first = vec![0; start.len()];
+        for frame in 1..=200u64 {
+            st.advance(TICK_MS);
+            for (i, now) in look(&st).into_iter().enumerate() {
+                if first[i] == 0 && now != start[i] {
+                    first[i] = frame;
+                }
+            }
+        }
+        (first, wait)
+    }
+
+    #[test]
+    fn each_phase_starts_when_the_one_before_has_stopped() {
+        // A key of n frames puts its start values up when it starts, steps
+        // 1/n to (n-1)/n on the next frames and ends on frame n; its
+        // timeline stops on the frame after, and the state function
+        // starts the next phase then, whose first step comes a frame
+        // later. So the phases begin n + 1 frames apart.
+        let (first, wait) = first_moves(Some("BG020000.akb"));
+        // The order the sprites are made in: background, veil, the two
+        // curtains, bar, disc, month, the whole column, and the column in
+        // three parts (each the frame of its first step that changes
+        // something).
+        assert_eq!(first[2], 1); // the curtains: 32 frames from 0
+        assert_eq!(first[6], 34); // the month: 32 frames from 33
+        assert_eq!(first[7], 67); // the column: 16 frames from 66
+        assert_eq!(first[4], 84); // the bar: 12 frames from 83
+        assert_eq!(first[5], 97); // the disc: 12 frames from 96
+        assert_eq!(first[8], 110); // the scroll: 32 frames from 109
+                                   // The hold of 260 frames from 0 stops on frame 261; the curtains
+                                   // leave over 20 frames from then and the calendar ends on 282.
+        assert_eq!(wait, 282);
+        // Without a background the hold is the same.
+        let (_, wait) = first_moves(None);
+        assert_eq!(wait, 282);
     }
 }

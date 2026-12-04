@@ -18,9 +18,7 @@ use silky_format::akb::Image;
 
 use super::cg::ROWS;
 use super::keys::{self, Arrow};
-use super::mode::{
-    self, Frame, Mode, Phase, BACK, FRAME_MS, QUIT, SLIDE_IN_FRAMES, SLIDE_OUT_FRAMES,
-};
+use super::mode::{self, Frame, Mode, Phase, BACK, FRAME_MS, QUIT, TIMELINE_FRAMES};
 use crate::assets::Assets;
 use crate::games::kimaten1::{Click, Look};
 use crate::render::Canvas;
@@ -492,7 +490,7 @@ impl CgMode {
     /// the screen opened.
     pub fn animating(&self, ms: u64) -> bool {
         self.leave != Leave::No
-            || ms < SLIDE_IN_FRAMES * FRAME_MS
+            || ms < TIMELINE_FRAMES * FRAME_MS
             || self
                 .view
                 .as_ref()
@@ -511,7 +509,7 @@ impl CgMode {
                 None
             }
             Leave::At(t0, a) => {
-                (ms >= t0 + SLIDE_OUT_FRAMES * FRAME_MS).then_some(Click::Result(a))
+                (ms >= t0 + mode::TIMELINE_FRAMES * FRAME_MS).then_some(Click::Result(a))
             }
         }
     }
@@ -855,7 +853,7 @@ mod tests {
         assert_eq!(m.take_sound().as_deref(), Some("ses_001.wav"));
         assert_eq!(m.take_globals(), vec![(17, 5)]);
         assert_eq!(m.tick(100), None);
-        assert_eq!(m.tick(100 + 12 * 16), Some(Click::Result(4)));
+        assert_eq!(m.tick(100 + 17 * 16), Some(Click::Result(4)));
         assert_eq!(mode::next(Mode::Cg, 4), mode::Next::Leave(4));
     }
 
@@ -935,10 +933,10 @@ mod tests {
     #[test]
     fn slide_in_and_out_run_on_the_clock() {
         let mut m = open(&[]);
-        assert!(m.animating(0) && !m.animating(14 * 16));
+        assert!(m.animating(0) && !m.animating(17 * 16));
         m.click(BACK);
         assert_eq!(m.tick(1000), None);
-        assert_eq!(m.tick(1000 + 11 * 16), None);
-        assert_eq!(m.tick(1000 + 12 * 16), Some(Click::Result(-1)));
+        assert_eq!(m.tick(1000 + 16 * 16), None);
+        assert_eq!(m.tick(1000 + 17 * 16), Some(Click::Result(-1)));
     }
 }

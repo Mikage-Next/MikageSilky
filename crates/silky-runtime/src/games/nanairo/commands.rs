@@ -53,6 +53,29 @@ const SCRIPT_PAGE: usize = 17;
 const SCRIPT_RESULT: usize = 18;
 const SCRIPT_SCREEN: usize = 19;
 
+/// What the mode loop leaves behind when it acts on the answer of screen
+/// `from`: a tab press clears the page variable and the script's screen
+/// number follows the screen; a scene picked is replayed by the script,
+/// which opens the screen again on the same page. Each time the music
+/// screen hands over to another screen the loop adds a -1 to the call's
+/// results, under the answer the call ends with (the script keeps only
+/// the top one).
+fn mode_left(vm: &mut Vm, from: Mode, page: usize, next: mode::Next) {
+    match next {
+        mode::Next::Go(to) => {
+            if from == Mode::Music {
+                vm.push(mode::LEAVE);
+            }
+            vm.set_g(SCRIPT_PAGE, 0);
+            vm.set_g(SCRIPT_SCREEN, script_screen(to));
+        }
+        mode::Next::Leave(v) if from == Mode::Scene && v >= 0 => {
+            vm.set_g(SCRIPT_PAGE, page as i32);
+        }
+        mode::Next::Leave(_) => {}
+    }
+}
+
 /// The script's number of a screen.
 fn script_screen(mode: Mode) -> i32 {
     match mode {
@@ -140,11 +163,8 @@ impl Runtime {
         }
     }
 
-    /// What the scene mode leaves in the script's variables when the mode
-    /// loop acts on its answer: a tab press clears the page variable and
-    /// the script's screen number follows the screen; a scene picked is
-    /// replayed by the script, which opens the screen again on the same
-    /// page.
+    /// What the mode loop leaves in the script's variables and on its stack
+    /// when it acts on a screen's answer, see [`mode_left`].
     pub(crate) fn nanairo_mode_left(
         &mut self,
         vm: &mut Vm,
@@ -152,16 +172,7 @@ impl Runtime {
         page: usize,
         next: mode::Next,
     ) {
-        match next {
-            mode::Next::Go(to) => {
-                vm.set_g(SCRIPT_PAGE, 0);
-                vm.set_g(SCRIPT_SCREEN, script_screen(to));
-            }
-            mode::Next::Leave(v) if from == Mode::Scene && v >= 0 => {
-                vm.set_g(SCRIPT_PAGE, page as i32);
-            }
-            mode::Next::Leave(_) => {}
-        }
+        mode_left(vm, from, page, next);
     }
 
     /// This game's own commands. `None` for the others.
@@ -536,4 +547,24 @@ pub(crate) fn nothing_to_do(class: i32, sub: i32) -> bool {
         (class, sub),
         (2, 1) | (10, 0 | 1) | (24, 0 | 2) | (26, 2..=4) | (1, 0) | (22, 0..=2)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_music_screen_leaves_a_minus_one_when_it_hands_over() {
+        let mut vm = Vm::new(silky_format::mes::Profile::default());
+        mode_left(&mut vm, Mode::Music, 0, mode::Next::Go(Mode::Cg));
+        assert_eq!(vm.stack().len(), 1);
+        assert_eq!(vm.pop_int().unwrap(), -1);
+        assert_eq!(vm.var_g(SCRIPT_SCREEN).int(), 0);
+        // The other screens hand over without one, and leaving adds none.
+        mode_left(&mut vm, Mode::Cg, 0, mode::Next::Go(Mode::Music));
+        mode_left(&mut vm, Mode::Scene, 3, mode::Next::Leave(5));
+        mode_left(&mut vm, Mode::Music, 0, mode::Next::Leave(-1));
+        assert!(vm.stack().is_empty());
+        assert_eq!(vm.var_g(SCRIPT_PAGE).int(), 3);
+    }
 }

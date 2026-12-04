@@ -13,9 +13,7 @@ use std::sync::Arc;
 
 use silky_format::akb::Image;
 
-use super::mode::{
-    self, Frame, Mode, Phase, BACK, CANCEL_SOUND, FRAME_MS, OK_SOUND, QUIT, SLIDE_OUT_FRAMES,
-};
+use super::mode::{self, Frame, Mode, Phase, BACK, CANCEL_SOUND, FRAME_MS, OK_SOUND, QUIT};
 use crate::assets::Assets;
 use crate::games::kimaten1::omake::Music;
 use crate::games::kimaten1::{Click, Look};
@@ -331,7 +329,7 @@ impl MusicMode {
     /// Whether the frame is sliding in or out at `ms` since the screen
     /// opened.
     pub fn animating(&self, ms: u64) -> bool {
-        self.leave != Leave::No || ms < mode::SLIDE_IN_FRAMES * FRAME_MS
+        self.leave != Leave::No || ms < mode::TIMELINE_FRAMES * FRAME_MS
     }
 
     /// Runs the slide out; the answer comes when it is over.
@@ -343,7 +341,7 @@ impl MusicMode {
                 None
             }
             Leave::At(t0, a) => {
-                (ms >= t0 + SLIDE_OUT_FRAMES * FRAME_MS).then_some(Click::Result(a))
+                (ms >= t0 + mode::TIMELINE_FRAMES * FRAME_MS).then_some(Click::Result(a))
             }
         }
     }
@@ -645,8 +643,8 @@ mod tests {
         assert_eq!(m.take_sound().as_deref(), Some("ses_001.wav"));
         // The answer waits for the slide out.
         assert_eq!(m.tick(1000), None);
-        assert_eq!(m.tick(1000 + 11 * 16), None);
-        assert_eq!(m.tick(1000 + 12 * 16), Some(Click::Result(0x100)));
+        assert_eq!(m.tick(1000 + 16 * 16), None);
+        assert_eq!(m.tick(1000 + 17 * 16), Some(Click::Result(0x100)));
         let mut m = open_all();
         m.click(0xf02);
         assert_eq!(m.settle(), Some(Click::Result(0x102)));
@@ -690,7 +688,7 @@ mod tests {
     fn slide_in_runs_on_the_clock() {
         let m = open_all();
         assert!(m.animating(0));
-        assert!(m.animating(13 * 16));
-        assert!(!m.animating(14 * 16));
+        assert!(m.animating(16 * 16));
+        assert!(!m.animating(17 * 16));
     }
 }

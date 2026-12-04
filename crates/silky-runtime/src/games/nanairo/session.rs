@@ -18,11 +18,26 @@ impl Session {
         super::effects::window_fading(&self.rt.scene.effects).map(|a| a as f32 / 255.0)
     }
 
-    /// While Ctrl is held a message goes on by itself once its text is up
-    /// and [`super::keys::CTRL_ADVANCE_MS`] have passed.
-    pub(crate) fn nanairo_ctrl_advance_ms(&self) -> Option<u64> {
-        let nanairo = self.rt.assets.game().title == silky_format::game::Title::Nanairo;
-        (self.ctrl_held && nanairo).then(|| self.reveal_ms().max(super::keys::CTRL_ADVANCE_MS))
+    /// Ctrl is held down and the scripts allow it (bit 0x4000 of global
+    /// 55 turns it off). While it is, the text of a message is drawn at
+    /// once, its voice is not started, a hidden window shows again, and
+    /// the message goes on as soon as it waits, the way it does while all
+    /// text is skipped: the original tests the key on every pass of the
+    /// message's wait and answers it like a click, with no wait for the
+    /// voice, the auto speed or a time of its own.
+    pub(crate) fn nanairo_ctrl(&self) -> bool {
+        self.ctrl_held
+            && self.rt.assets.game().title == silky_format::game::Title::Nanairo
+            && self.vm.var_g(55).int() & super::keys::NO_CTRL == 0
+    }
+
+    /// Held Ctrl at a message whose window is hidden: the window shows.
+    pub(crate) fn nanairo_ctrl_shows_window(&mut self) {
+        if self.ui.window_hidden && self.nanairo_ctrl() {
+            self.ui.window_hidden = false;
+            self.base = None;
+            self.frame = None;
+        }
     }
 
     /// A full-screen movie ended, by running out or by a click: its last

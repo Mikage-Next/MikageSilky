@@ -680,7 +680,8 @@ impl Session {
 
     /// Runs the scripts until they wait for the player.
     pub(crate) fn run(&mut self) -> Result<()> {
-        self.rt.k1_no_voice = self.layout.is_kimaten1() && (self.ctrl_held || self.ui.skip);
+        self.rt.k1_no_voice =
+            self.layout.is_kimaten1() && (self.ctrl_held || self.ui.skip) || self.nanairo_ctrl();
         // 景の海のアペイリア ends a voice line's picture change when the
         // message it came with goes.
         if self.state == State::Text && self.menus.is_apeiria() {
@@ -1090,7 +1091,7 @@ impl Session {
     fn revealed(&self) -> Option<usize> {
         let text = self.rt.scene.text.as_deref()?;
         let st = &self.rt.system.settings;
-        if !st.typewriter || self.reveal_all || self.ui.skip {
+        if !st.typewriter || self.reveal_all || self.ui.skip || self.nanairo_ctrl() {
             return None;
         }
         let mut t = 0;
@@ -4452,6 +4453,9 @@ impl Session {
             self.skip_to_choice = false;
             self.frame = None;
         }
+        if self.state == State::Text {
+            self.nanairo_ctrl_shows_window();
+        }
         if self.state == State::Text && !self.ui.window_hidden && self.ui.win_fx.is_none() {
             let st = &self.rt.system.settings;
             let text = self.rt.scene.text.as_deref().unwrap_or("");
@@ -4462,10 +4466,8 @@ impl Session {
                 (self.layout.is_kimaten1() || self.layout.is_kimaten2()) && self.skip_to_choice;
             let due = if self.ui.skip && jump {
                 Some(0)
-            } else if self.ui.skip || self.nanairo_forced() {
+            } else if self.ui.skip || self.nanairo_forced() || self.nanairo_ctrl() {
                 Some(st.skip_ms())
-            } else if let Some(ms) = self.nanairo_ctrl_advance_ms() {
-                Some(ms)
             } else if self.ui.auto && !self.rt.voice_playing() {
                 // Auto mode waits for the whole text and for the voice.
                 Some(

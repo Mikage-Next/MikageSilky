@@ -894,13 +894,14 @@ impl Runtime {
     }
 
     /// Whether the program maps volumes the way casablanca.exe does (and
-    /// apeiria.exe, which has the same engine code): through a DirectSound
-    /// attenuation in dB, see [`db_gain`].
+    /// apeiria.exe and nanairo.exe, which have the same engine code):
+    /// through a DirectSound attenuation in dB, see [`db_gain`].
     fn db_volumes(&self) -> bool {
         let game = self.assets.game();
         game.engine.build.is_some_and(|b| {
             b.exe.eq_ignore_ascii_case("casablanca.exe")
                 || b.exe.eq_ignore_ascii_case("apeiria.exe")
+                || b.exe.eq_ignore_ascii_case("nanairo.exe")
         })
     }
 
@@ -917,7 +918,12 @@ impl Runtime {
         self.audio.set_volume(Bus::Music, v(st.music_on, st.music));
         self.audio
             .set_volume(Bus::Effect, v(st.effects_on, st.effects));
-        self.audio.set_volume(Bus::HEffect, v(true, HEFFECT_VOLUME));
+        let heffect = if self.assets.game().title == silky_format::game::Title::Nanairo {
+            crate::games::nanairo::heffect_gain(crate::games::nanairo::HEFFECT_DEFAULT)
+        } else {
+            v(true, HEFFECT_VOLUME)
+        };
+        self.audio.set_volume(Bus::HEffect, heffect);
         self.audio.set_volume(Bus::Voice, v(st.voice_on, st.voice));
     }
 

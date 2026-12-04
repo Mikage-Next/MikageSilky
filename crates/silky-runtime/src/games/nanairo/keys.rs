@@ -16,10 +16,8 @@
 
 pub use crate::games::apeiria::keys::Arrow;
 
-/// While Ctrl is held a message goes on by itself once its text is up and
-/// this many milliseconds have passed since it came up: a recording of the
-/// original shows two or three messages in five seconds of Ctrl held.
-pub const CTRL_ADVANCE_MS: u64 = 1700;
+/// Bit of global 55 that keeps held Ctrl from hurrying the text on.
+pub const NO_CTRL: i32 = 0x4000;
 
 const PREV: i32 = 0x100;
 const NEXT: i32 = 0x101;
@@ -183,11 +181,6 @@ pub fn middle((l, t, r, b): (i32, i32, i32, i32)) -> (i32, i32) {
 mod tests {
     use super::*;
     use Arrow::*;
-
-    #[test]
-    fn ctrl_held_for_five_seconds_goes_on_two_or_three_times() {
-        assert!((2..=3).contains(&(5000 / CTRL_ADVANCE_MS)));
-    }
 
     fn all(_: usize) -> bool {
         true

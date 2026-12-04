@@ -94,9 +94,17 @@ pub fn next(from: Mode, answer: i32) -> Next {
     }))
 }
 
-/// Frames of the frame's slide in and slide out, 16 ms each.
-pub const SLIDE_IN_FRAMES: u64 = 14;
+/// Frames of the frame's slide in and slide out, 16 ms each. The four
+/// pictures fade in as they slide in and out as they slide out.
+pub const SLIDE_IN_FRAMES: u64 = 12;
 pub const SLIDE_OUT_FRAMES: u64 = 12;
+/// Frames of the page's fade in and fade out. They run in the same
+/// timeline as the slide, so the page is still fading when the frame
+/// is in place.
+pub const PAGE_FADE_FRAMES: u64 = 16;
+/// Frames the screen waits on that timeline: it is over the frame after
+/// its longest move ends. The answer of a screen that is left comes then.
+pub const TIMELINE_FRAMES: u64 = PAGE_FADE_FRAMES + 1;
 pub const FRAME_MS: u64 = 16;
 
 /// The four pictures of the frame: where they rest, where they slide in
@@ -144,7 +152,7 @@ impl Phase {
             return Phase::Out(ms.saturating_sub(t) / FRAME_MS);
         }
         let frames = ms / FRAME_MS;
-        if slide_in && frames < SLIDE_IN_FRAMES {
+        if slide_in && frames < PAGE_FADE_FRAMES {
             Phase::In(frames)
         } else {
             Phase::Rest
@@ -166,16 +174,29 @@ impl Phase {
         }
     }
 
-    /// Opacity of what the screen draws on its page: it fades in over 10
-    /// frames and out over 8.
-    pub fn page_alpha(self, ms: u64) -> u8 {
-        let ramp = |f: u64, n: u64| (f.min(n) * 255 / n) as u8;
+    /// Opacity of what the screen draws on its page: it fades in over 16
+    /// frames and out over 16.
+    pub fn page_alpha(self, _ms: u64) -> u8 {
         match self {
-            Phase::In(_) => ramp(ms / FRAME_MS, 10),
+            Phase::In(f) => ramp(f, PAGE_FADE_FRAMES),
             Phase::Rest => 255,
-            Phase::Out(f) => 255 - ramp(f, 8),
+            Phase::Out(f) => 255 - ramp(f, PAGE_FADE_FRAMES),
         }
     }
+
+    /// Opacity of the four pictures of the frame.
+    fn frame_alpha(self) -> u8 {
+        match self {
+            Phase::In(f) => ramp(f, SLIDE_IN_FRAMES),
+            Phase::Rest => 255,
+            Phase::Out(f) => 255 - ramp(f, SLIDE_OUT_FRAMES),
+        }
+    }
+}
+
+/// Step `f` of an `n` step move from 0 to 255, in whole numbers.
+fn ramp(f: u64, n: u64) -> u8 {
+    (f.min(n) * 255 / n) as u8
 }
 
 fn place(p: &Piece, (from_rest, k, n): (bool, i32, i32)) -> (i32, i32) {
@@ -224,17 +245,18 @@ impl Frame<'_> {
             at.0,
             at.1,
             false,
-            255,
+            self.phase.frame_alpha(),
         );
     }
 
     /// Draws the four pictures.
     pub fn draw(&self, canvas: &mut Canvas) {
         let away = self.phase.away();
+        let alpha = self.phase.frame_alpha();
         let (x, y) = place(&BANNER, away);
-        canvas.draw_part(self.sheet, (0, 0, 858, 60), x, y, false, 255);
+        canvas.draw_part(self.sheet, (0, 0, 858, 60), x, y, false, alpha);
         let (x, y) = place(&BAR, away);
-        canvas.draw_part(self.sheet, (0, 60, 1060, 30), x, y, false, 255);
+        canvas.draw_part(self.sheet, (0, 60, 1060, 30), x, y, false, alpha);
         let (x, y) = place(&TABS, away);
         for i in 0..3usize {
             let id = TAB_FIRST + i as i32;
@@ -332,8 +354,13 @@ mod tests {
         assert_eq!(Phase::at(0, None, true), Phase::In(0));
         assert_eq!(place(&TABS, Phase::In(0).away()), (-373, 6));
         assert_eq!(place(&BUTTONS, Phase::In(0).away()), (1280, 605));
-        assert_eq!(Phase::at(13 * 16, None, true), Phase::In(13));
-        assert_eq!(Phase::at(14 * 16, None, true), Phase::Rest);
+        assert_eq!(Phase::In(0).frame_alpha(), 0);
+        assert_eq!(Phase::In(6).frame_alpha(), 127);
+        // In place after 12 frames; the page goes on fading to 16.
+        assert_eq!(place(&TABS, Phase::In(12).away()), (25, 6));
+        assert_eq!(Phase::In(12).frame_alpha(), 255);
+        assert_eq!(Phase::at(15 * 16, None, true), Phase::In(15));
+        assert_eq!(Phase::at(16 * 16, None, true), Phase::Rest);
         assert_eq!(place(&BAR, Phase::Rest.away()), (0, 665));
         assert_eq!(place(&BANNER, Phase::Rest.away()), (422, 13));
         // Without the slide the frame is at rest from the start.
@@ -342,16 +369,20 @@ mod tests {
         let out = Phase::at(500 + 12 * 16, Some(500), true);
         assert_eq!(out, Phase::Out(12));
         assert_eq!(place(&TABS, out.away()), (-373, 6));
+        assert_eq!(out.frame_alpha(), 0);
         assert_eq!(place(&BAR, Phase::Out(6).away()), (-530, 665));
+        assert_eq!(Phase::Out(6).frame_alpha(), 128);
     }
 
     #[test]
     fn page_fades() {
         assert_eq!(Phase::In(0).page_alpha(0), 0);
-        assert_eq!(Phase::In(5).page_alpha(5 * 16), 127);
-        assert_eq!(Phase::In(12).page_alpha(12 * 16), 255);
+        assert_eq!(Phase::In(8).page_alpha(8 * 16), 127);
+        assert_eq!(Phase::In(12).page_alpha(12 * 16), 191);
+        assert_eq!(Phase::In(16).page_alpha(16 * 16), 255);
         assert_eq!(Phase::Rest.page_alpha(1000), 255);
-        assert_eq!(Phase::Out(8).page_alpha(0), 0);
+        assert_eq!(Phase::Out(8).page_alpha(0), 128);
+        assert_eq!(Phase::Out(16).page_alpha(0), 0);
     }
 
     #[test]
