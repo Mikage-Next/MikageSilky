@@ -341,6 +341,11 @@ fn fragment(mut c: [f32; 4], style: &Style) -> Option<[f32; 4]> {
             c[k] = (c[k] * 2.0).min(1.0);
         }
     }
+    if style.tint != 1.0 {
+        for k in 0..3 {
+            c[k] = (c[k] * style.tint).min(1.0);
+        }
+    }
     match mode & 0xFF0F {
         3 | 4 => {
             for k in 0..3 {
@@ -465,7 +470,45 @@ pub(crate) fn buffered(mode: u32, b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
 
 #[cfg(test)]
 mod tests {
-    use super::{blend, buffered, mosaic_cell, mosaic_sample};
+    use super::{blend, buffered, fragment, mosaic_cell, mosaic_sample};
+    use crate::emote::draws::Style;
+
+    fn style(tint: f32) -> Style {
+        Style {
+            texture: 0,
+            blend_mode: 0,
+            clip: [-1.0e30, -1.0e30, 1.0e30, 1.0e30],
+            wipe: None,
+            param: 0.0,
+            tint,
+        }
+    }
+
+    /// The colour byte works on each mesh before it blends: a bright
+    /// mesh clamps at 1 first, so its half transparent edge is less bright
+    /// than the same edge multiplied after the blend.
+    #[test]
+    fn tint_clamps_before_the_blend() {
+        let src = fragment([0.75, 0.25, 0.5, 0.5], &style(2.0)).unwrap();
+        assert_eq!(src, [1.0, 0.5, 1.0, 0.5]);
+        let mut per_mesh = [0.0, 0.0, 0.0, 1.0];
+        blend(&mut per_mesh, src, 0);
+        let mut plain = [0.0, 0.0, 0.0, 1.0];
+        blend(
+            &mut plain,
+            fragment([0.75, 0.25, 0.5, 0.5], &style(1.0)).unwrap(),
+            0,
+        );
+        let after = plain.map(|c| (c * 2.0).min(1.0));
+        assert!(per_mesh[0] < after[0] + 1e-6);
+        assert!(per_mesh[0] != after[0] || per_mesh[2] != after[2]);
+        // A factor of 1 changes nothing and alpha is never touched.
+        assert_eq!(
+            fragment([0.2, 0.3, 0.4, 0.9], &style(1.0)).unwrap(),
+            [0.2, 0.3, 0.4, 0.9]
+        );
+        assert_eq!(fragment([0.2, 0.3, 0.4, 0.9], &style(2.0)).unwrap()[3], 0.9);
+    }
 
     #[test]
     fn mosaic_cells() {

@@ -16,7 +16,9 @@
 use silky_format::game::Kind;
 use silky_vm::Flow;
 
-use super::video::{video, BRIGHTNESS_AS_OPACITY, GREEN_AS_OPACITY, OPAQUE, RED, WHITE};
+use super::video::{
+    video, video_with, BRIGHTNESS_AS_OPACITY, GREEN_AS_OPACITY, OPAQUE, RED, WHITE,
+};
 use crate::games::apeiria::anim::{Key, Look, Sprite, Stage, Step, TICK_MS};
 use crate::games::Call;
 use crate::host::{frames_ms, Pause, Runtime, Transition};
@@ -27,12 +29,19 @@ const EVENT: u32 = 1001;
 const MOVIE: u32 = 1002;
 const OVERLAY: u32 = 1003;
 const PULSE: u32 = 1005;
+/// The old screen kept under the figures while the script has already put
+/// the next scene picture into sprite 2 (see [`screen_replaced`]).
+pub(super) const CROSS: u32 = 10_005;
 /// The message window fading away (`MesWnd.2(0)`).
 const WINDOW: u32 = 2;
 pub(super) const ANIMATOR: u32 = 1006;
 /// The ending's message overlay (`Game.50`) and the staff roll (`Game.34`).
 pub(super) const ENDING: u32 = 50;
 pub(super) const STAFF: u32 = 34;
+/// What the staff roll leaves on the screen when it is over: its closing
+/// picture with the last page or the logo over it (see
+/// [`super::ending::leave_screen`]).
+pub(super) const STAFF_SCREEN: u32 = 10_034;
 
 /// Drawing order: the zoomed copy of the screen, the movie's picture, the
 /// effect pictures, the second layer of an animator, and the flash.
@@ -40,8 +49,17 @@ const Z_ZOOM: i32 = 0;
 const Z_MOVIE: i32 = 4;
 pub(super) const Z_EFFECT: i32 = 5;
 pub(super) const Z_SECOND: i32 = 6;
-pub(super) const Z_THIRD: i32 = 7;
+/// The picture the end of the event animator brings in over it.
+pub(super) const Z_COVER: i32 = 7;
+/// The new scene picture of `Game.1005` comes in below the effect picture;
+/// the old screen it covers lies under the figures.
+const Z_CROSS: i32 = 4;
+pub(super) const Z_OLD: i32 = 1;
 pub(super) const Z_FLASH: i32 = 10;
+
+/// The size of the screen.
+const SCREEN_W: u32 = 1280;
+const SCREEN_H: u32 = 720;
 
 /// The middle of the screen.
 pub(super) const CENTRE: (f32, f32) = (640.0, 360.0);
@@ -121,6 +139,21 @@ impl<'a> Fx<'a> {
         }
     }
 
+    /// Like [`Fx::play`], but the keyframes come after those the sprites
+    /// still have, and the whole list runs from its first keyframe. The
+    /// jumps in the new keyframes keep the numbers they were written with.
+    pub(super) fn play_after(&mut self, sprites: Vec<(u32, Vec<Key>)>, block: bool) {
+        let g = self.st.id();
+        let ids: Vec<u32> = sprites.iter().map(|(id, _)| *id).collect();
+        for (id, keys) in sprites {
+            self.steps.push(Step::Append(id, keys));
+        }
+        self.steps.push(Step::Start(g, ids));
+        if block {
+            self.steps.push(Step::Wait(g));
+        }
+    }
+
     /// Registers a step of the effect's own that keyframes can run.
     pub(super) fn user(&mut self, u: crate::games::apeiria::effects::User) -> u32 {
         let id = self.st.id();
@@ -150,12 +183,21 @@ pub fn clear(st: &mut Stage, owner: u32) {
 
 /// Takes every effect of this game off the stage.
 pub fn clear_all(st: &mut Stage) {
+    clear_effects(st);
+    clear(st, STAFF_SCREEN);
+}
+
+/// Takes every effect of this game off the stage but what the staff roll
+/// left on the screen, which stays until something is copied onto the
+/// screen.
+pub fn clear_effects(st: &mut Stage) {
     for owner in [
         KIRARA,
         EVENT,
         MOVIE,
         OVERLAY,
         PULSE,
+        CROSS,
         ANIMATOR,
         ENDING,
         STAFF,
@@ -212,6 +254,37 @@ pub fn kirara_down(st: &mut Stage) {
     clear(st, KIRARA);
 }
 
+/// `Game.22.0`: the engine's full-screen sprite (the one `22.1` puts the
+/// sparkle picture on) goes through a fade in and a fade out of 16
+/// frames, which the script waits for. If the sprite is hidden it is
+/// first filled white and goes from clear to opaque in one frame; if it
+/// is up (the sparkle picture) that part is left out and the picture
+/// fades out, 255 to 0. It is hidden at the end.
+pub fn veil_flash(st: &mut Stage, factor: f32) {
+    let up = kirara_up(st);
+    let mut fx = Fx::new(st, KIRARA);
+    let id = match fx.alive(0) {
+        Some(id) => id,
+        None => {
+            let look = Look::Fill {
+                color: [255, 255, 255, 255],
+                w: SCREEN_W,
+                h: SCREEN_H,
+            };
+            fx.sprite(0, look, Z_FLASH)
+        }
+    };
+    let mut keys = Vec::new();
+    if !up {
+        keys.push(Key::new(1).show(true).fade(0, 255));
+    }
+    keys.push(Key::new(scaled(16, factor)).fade(255, 0));
+    keys.push(Key::new(1).show(false));
+    fx.play(vec![(id, keys)], true);
+    fx.remove(&[id]);
+    fx.run();
+}
+
 /// `Game.22.1`: the sparkle picture (a full-screen picture, opaque all
 /// over) is put up at once at 1.2 times its size about the middle, fully
 /// opaque: the screen shows it until `22.2` has played out.
@@ -246,40 +319,87 @@ pub fn kirara_flash(st: &mut Stage, factor: f32) {
     fx.run();
 }
 
-/// `Game.1001.0`: a half clear copy of the screen starts at 1.2 times its
-/// size about the middle and shrinks to its own size over 16 frames, after
-/// a wait of two frames (the script waits); then the copy is gone.
+/// Steps the copy of `Game.1001.0` stands at 1.2 times before it starts
+/// to shrink. The original runs a key that only waits (a wait of two
+/// steps in a key of two) on its own and the shrink after it: the step
+/// that ends the wait leaves the layer with nothing to do, and the next
+/// step finds it idle and ends the run, so the shrink's first step is the
+/// fifth. At the second effect speed the key is one step long and ends at
+/// once (two steps), at the third it has no length (two steps).
+fn ghost_hold(factor: f32) -> i32 {
+    let (wait, frames) = if factor >= 1.0 {
+        (2, 2)
+    } else if factor > 0.0 {
+        (1, 1)
+    } else {
+        (0, 0)
+    };
+    if frames <= 1 {
+        2
+    } else {
+        wait + 2
+    }
+}
+
+/// `Game.1001.0`: a half clear copy of the screen (the copy the script
+/// made of the background) is up at once at 1.2 times its size about the
+/// middle, stands for four steps, and shrinks over 16 frames (the script
+/// waits); then the copy is gone. Like every key of the original, the
+/// shrink ends on its last step, short of its own size (1.0125 times), and
+/// one more step passes before the copy is taken away.
 pub fn event_zoom(st: &mut Stage, factor: f32) {
     clear(st, EVENT);
     let mut fx = Fx::new(st, EVENT);
     let zoom = fx.sprite(0, Look::Screen, Z_ZOOM);
-    let keys = vec![Key::new(scaled(16, factor))
-        .wait(scaled(2, factor))
-        .show(true)
-        .fade(128, 128)
-        .scaling((1.2, 1.2), (1.0, 1.0), CENTRE)];
+    let big = (1.2, 1.2);
+    let shrink = (16.0 * factor) as i32;
+    let end = if shrink > 0 { (1.0, 1.0) } else { big };
+    let keys = vec![
+        Key::new(ghost_hold(factor) + 1)
+            .show(true)
+            .fade(128, 128)
+            .scaling(big, big, CENTRE),
+        Key::new(shrink.max(1)).scaling(big, end, CENTRE),
+    ];
     fx.play(vec![(zoom, keys)], true);
     fx.remove(&[zoom]);
     fx.run();
 }
 
-/// `Game.1001.1`: the effect picture fades in over 24 frames and stays
-/// (the script does not wait). With the movie `movie` playing, its picture
-/// comes up as well, its brightness as opacity.
-///
-/// The original's key list also rolls the picture up a row a frame, but
-/// the same roll on the glow does not show in the original's recording, so
-/// it is not drawn.
+/// `Game.1001.1`: the effect fades in over 24 frames and stays (the
+/// script does not wait). With the movies off it is the picture, which
+/// also rolls up a row a frame for ever, the rows leaving at the top
+/// coming back at the bottom. With the movie `movie` playing it is only
+/// the movie's picture (the red fill, its green as the opacity), with no
+/// roll.
 pub fn event_in(st: &mut Stage, movie: Option<&str>, factor: f32) {
     let mut fx = Fx::new(st, EVENT);
     let frames = scaled(24, factor);
-    let effect = fx.sprite(1, Look::picture(EVENT_PICTURE), Z_EFFECT);
-    let mut keys = vec![(effect, vec![Key::new(frames).show(true).fade(0, 255)])];
+    let key = || Key::new(frames).show(true).fade(0, 255);
     if let Some(name) = movie {
         let second = fx.sprite(2, video(name, GREEN_AS_OPACITY, RED), Z_SECOND);
-        keys.push((second, vec![Key::new(frames).show(true).fade(0, 255)]));
+        fx.play(vec![(second, vec![key()])], false);
+        fx.run();
+        return;
     }
-    fx.play(keys, false);
+    let roll = Look::Roll {
+        source: Box::new(Look::picture(EVENT_PICTURE)),
+        rows: 0,
+    };
+    let effect = fx.sprite(1, roll, Z_EFFECT);
+    let driver = fx.sprite(3, Look::Nothing, Z_EFFECT);
+    let u = fx.user(crate::games::apeiria::effects::User::Roll {
+        owner: EVENT,
+        sprite: driver,
+        target: effect,
+        down: false,
+    });
+    // The roll runs on a timeline of its own, from the start.
+    fx.play(
+        vec![(driver, vec![Key::new(1 << 20).show(true).user(u)])],
+        false,
+    );
+    fx.play(vec![(effect, vec![key()])], false);
     fx.run();
 }
 
@@ -299,8 +419,11 @@ pub fn event_out(st: &mut Stage, factor: f32) {
             (id, vec![Key::new(frames).show(false).fade(from, 0)])
         })
         .collect();
+    // The roll of the picture goes on while it fades.
+    let mut gone = ids.clone();
+    gone.extend(fx.alive(3));
     fx.play(fades, true);
-    fx.remove(&ids);
+    fx.remove(&gone);
     fx.run();
 }
 
@@ -362,38 +485,180 @@ fn fade_away(st: &mut Stage, owner: u32, z: i32, look: Look, frames: i32, factor
     fx.run();
 }
 
+/// The script put `new` into sprite 2 while the screen still shows `old`
+/// (the screen changes only when sprite 2 is copied onto it): the old
+/// picture is kept, hidden, until the screen is copied over or `Game.1005`
+/// crosses to the new one. The first old picture stays when the script
+/// loads twice before the copy; a picture loaded again changes nothing.
+pub fn screen_replaced(st: &mut Stage, old: Option<&str>, new: &str) {
+    let Some(old) = old.filter(|old| !old.is_empty() && *old != new) else {
+        return;
+    };
+    let mut fx = Fx::new(st, CROSS);
+    if fx.alive(0).is_some() {
+        return;
+    }
+    fx.sprite(0, Look::picture(old), Z_OLD);
+    fx.run();
+}
+
+/// Sprite 2 was copied onto the screen (or the layer-6 copy of it was):
+/// the screen shows the new picture, so the old one, and what a staff
+/// roll left there, is let go.
+pub fn screen_copied(st: &mut Stage) {
+    clear(st, CROSS);
+    clear(st, STAFF_SCREEN);
+}
+
+/// Whether a sprite is the old screen, or what the staff roll left on
+/// the screen; both lie under the figures.
+pub(super) fn is_old_screen(s: &Sprite) -> bool {
+    s.owner == CROSS || s.owner == STAFF_SCREEN
+}
+
+/// Whether a sprite lies in the original's lowest planes, under the
+/// standing figures (planes 4 to 7): the copy and the effect of
+/// `Game.1001` and the movie of `1002` (plane 0), and the two layers of
+/// the event animator (planes 2 and 3). The picture the animator's end
+/// wipes in (plane 10) and the layers of `1005` (planes 11 and 12) lie
+/// over the figures.
+pub(super) fn is_low(s: &Sprite) -> bool {
+    matches!(s.owner, EVENT | MOVIE) || (s.owner == ANIMATOR && s.z < Z_COVER)
+}
+
+/// The two layers of the cross of `Game.1005`: the old screen, which
+/// stands as it was under the figures, and the new scene picture (layer 6)
+/// that fades in over everything below the effect picture. `None` without
+/// an old screen kept, or without a new picture, when there is nothing to
+/// cross.
+fn cross_layers(fx: &mut Fx, new: Option<&str>) -> Option<(u32, u32)> {
+    let old = fx.st.slots.get(&(CROSS, 0)).copied()?;
+    let new = new?;
+    fx.st.sprite(old)?.shown = true;
+    let layer = fx.sprite(2, Look::picture(new), Z_CROSS);
+    Some((old, layer))
+}
+
 /// `Game.1005.0`: the effect picture fades in over 64 frames, which the
-/// script waits for, and then stays up; it is not a pulse.
+/// script waits for, and then stays up; it is not a pulse. From the
+/// start it scrolls up a row a frame for ever, the rows leaving at the top
+/// coming back in at the bottom.
 ///
-/// Not drawn: the picture also scrolls up a pixel a frame for ever, and
-/// the new scene picture (layer 6) comes up over the old screen in the same
-/// 64 frames; here the picture changes when the script loads it.
-pub fn pulse_begin(st: &mut Stage, factor: f32) {
+/// In the same 64 frames the new scene picture (`new`, the copy the
+/// script made of sprite 2 in layer 6) fades in over the old screen, and
+/// over the standing figures; then it is copied into the screen and goes.
+/// Not drawn: the pictures composed over the old screen (they are not in
+/// the copy kept here).
+pub fn pulse_begin(st: &mut Stage, new: Option<&str>, factor: f32) {
     clear(st, PULSE);
     let mut fx = Fx::new(st, PULSE);
-    let id = fx.sprite(0, Look::picture(PULSE_PICTURE), Z_EFFECT);
+    let frames = scaled(64, factor);
+    let roll = Look::Roll {
+        source: Box::new(Look::picture(PULSE_PICTURE)),
+        rows: 0,
+    };
+    let id = fx.sprite(0, roll, Z_EFFECT);
+    let driver = fx.sprite(1, Look::Nothing, Z_EFFECT);
+    let u = fx.user(crate::games::apeiria::effects::User::Roll {
+        owner: PULSE,
+        sprite: driver,
+        target: id,
+        down: false,
+    });
+    // The scroll runs on a timeline of its own, from the start.
     fx.play(
-        vec![(
-            id,
-            vec![Key::new(scaled(64, factor)).show(true).fade(0, 255)],
-        )],
-        true,
+        vec![(driver, vec![Key::new(1 << 20).show(true).user(u)])],
+        false,
+    );
+    let mut keys = vec![(id, vec![Key::new(frames).show(true).fade(0, 255)])];
+    let crossed = cross_layers(&mut fx, new);
+    if let Some((_, layer)) = crossed {
+        keys.push((layer, vec![Key::new(frames).show(true).fade(0, 255)]));
+    }
+    fx.play(keys, true);
+    if let Some((old, layer)) = crossed {
+        fx.remove(&[old, layer]);
+    }
+    fx.run();
+}
+
+/// `Game.1005.3`: the effect picture is made again, shown at once and
+/// whole, and scrolls up for ever from its start (a load puts it back so).
+/// Nothing is waited for, and no new scene picture comes in.
+pub fn pulse_restore(st: &mut Stage) {
+    clear(st, PULSE);
+    let mut fx = Fx::new(st, PULSE);
+    let roll = Look::Roll {
+        source: Box::new(Look::picture(PULSE_PICTURE)),
+        rows: 0,
+    };
+    let id = fx.sprite(0, roll, Z_EFFECT);
+    if let Some(Step::Add(s)) = fx.steps.last_mut() {
+        s.shown = true;
+    }
+    let driver = fx.sprite(1, Look::Nothing, Z_EFFECT);
+    let u = fx.user(crate::games::apeiria::effects::User::Roll {
+        owner: PULSE,
+        sprite: driver,
+        target: id,
+        down: false,
+    });
+    fx.play(
+        vec![(driver, vec![Key::new(1 << 20).show(true).user(u)])],
+        false,
     );
     fx.run();
 }
 
 /// `Game.1005.1`: the effect picture fades out over 96 frames, which the
-/// script waits for, and is taken away. (The new scene picture comes up
-/// over 80 of them; not drawn.)
-pub fn pulse_end(st: &mut Stage, factor: f32) {
-    fade_away(
-        st,
-        PULSE,
-        Z_EFFECT,
-        Look::picture(PULSE_PICTURE),
-        96,
-        factor,
-    );
+/// script waits for, and is taken away; it keeps scrolling while it
+/// fades. The new scene picture (`new`) fades in over the old screen in
+/// the first 80 of them and is then copied into the screen.
+pub fn pulse_end(st: &mut Stage, new: Option<&str>, factor: f32) {
+    let mut fx = Fx::new(st, PULSE);
+    let picture = match fx.alive(0) {
+        Some(id) => id,
+        None => {
+            let id = fx.sprite(0, Look::picture(PULSE_PICTURE), Z_EFFECT);
+            if let Some(Step::Add(s)) = fx.steps.last_mut() {
+                s.shown = true;
+            }
+            id
+        }
+    };
+    let from = fx.alpha(picture);
+    let mut keys = vec![(
+        picture,
+        vec![Key::new(scaled(96, factor)).show(false).fade(from, 0)],
+    )];
+    let crossed = cross_layers(&mut fx, new);
+    if let Some((_, layer)) = crossed {
+        keys.push((
+            layer,
+            vec![Key::new(scaled(80, factor)).show(true).fade(0, 255)],
+        ));
+    }
+    let driver = fx.alive(1);
+    fx.play(keys, true);
+    let mut gone = vec![picture];
+    gone.extend(driver);
+    gone.extend(crossed.into_iter().flat_map(|(old, layer)| [old, layer]));
+    fx.remove(&gone);
+    fx.run();
+}
+
+/// Whether the call is an effect this module carries out. `Game.22.0` is
+/// one: the white flash plays before the picture is registered.
+pub(super) fn is_effect(command: i32, sub: i32) -> bool {
+    matches!(
+        (command, sub),
+        (22, 0..=2)
+            | (23, 0)
+            | (1001, 0 | 1 | 2)
+            | (1002, 0 | 1 | 3 | 4)
+            | (1003, 0 | 1)
+            | (1005, 0 | 1 | 3)
+    )
 }
 
 impl Runtime {
@@ -418,24 +683,17 @@ impl Runtime {
         if c.command == 1006 {
             return self.nanairo_animator(c);
         }
-        let known = matches!(
-            (c.command, c.sub),
-            (22, 1 | 2)
-                | (23, 0)
-                | (1001, 0 | 1 | 2)
-                | (1002, 0 | 1 | 3 | 4)
-                | (1003, 0 | 1)
-                | (1005, 0 | 1)
-        );
-        if !known {
+        if !is_effect(c.command, c.sub) {
             return None;
         }
         if self.scene_skip() {
             return self.done();
         }
         let f = self.system.settings.effect_scale();
+        let new = self.scene.layers.get(&super::BACKGROUND_SPRITE).cloned();
         let st = &mut self.scene.effects;
         match (c.command, c.sub) {
+            (22, 0) => veil_flash(st, f),
             (22, 1) => kirara_ready(st),
             (22, _) => kirara_flash(st, f),
             (23, _) => return self.nanairo_scroll(c),
@@ -451,11 +709,14 @@ impl Runtime {
                 // effect, so no picture stands in for it.
                 let name = c.str(0).unwrap_or_default();
                 let look = if self.movie_playable(&name) {
+                    // A scene movie plays once; one with a script that
+                    // goes back to its start plays for ever.
+                    let again = self.movie_loops(&name);
                     if sub == 0 {
                         self.movie_sound(&name);
-                        video(&name, OPAQUE, WHITE)
+                        video_with(&name, OPAQUE, WHITE, again)
                     } else {
-                        video(&name, BRIGHTNESS_AS_OPACITY, WHITE)
+                        video_with(&name, BRIGHTNESS_AS_OPACITY, WHITE, again)
                     }
                 } else {
                     let stem = name.rsplit_once('.').map_or(name.as_str(), |n| n.0);
@@ -474,8 +735,12 @@ impl Runtime {
             }
             (1003, 0) => overlay_begin(st, &c.str(0)?, c.int(1), f),
             (1003, _) => overlay_end(st, c.int(0), f),
-            (1005, 0) => pulse_begin(st, f),
-            (1005, 1) => pulse_end(st, f),
+            (1005, 0) => pulse_begin(st, new.as_deref(), f),
+            (1005, 1) => pulse_end(st, new.as_deref(), f),
+            (1005, 3) => {
+                pulse_restore(st);
+                return self.done();
+            }
             (1005, _) => clear(st, PULSE),
             _ => return None,
         }
@@ -645,12 +910,26 @@ mod tests {
     #[test]
     fn the_event_copy_shrinks_and_the_effect_fades_in_and_out() {
         let mut st = Stage::default();
+        st.last_step_ends = true;
         event_zoom(&mut st, 1.0);
         let wait = st.blocking_ms().unwrap();
-        assert!(wait >= 16 * TICK_MS && wait <= 20 * TICK_MS, "{wait}");
-        // Halfway through the 16 frames the copy is 1.1 times as big and
-        // half clear.
-        play(&mut st, 2 + 8);
+        assert_eq!(wait, 21 * TICK_MS);
+        let mut scales = Vec::new();
+        let mut probe = st.clone();
+        for _ in 0..21 {
+            play(&mut probe, 1);
+            let zoom = probe.sprites.iter().find(|s| s.look == Look::Screen);
+            scales.push(zoom.map(|s| s.scale.0));
+        }
+        // Held at 1.2 for four steps, then 15 steps of a sixteenth each; the
+        // last step of the key ends it before the 1.0 is reached.
+        assert!(scales[..4].iter().all(|&s| s == Some(1.2)), "{scales:?}");
+        assert!((scales[4].unwrap() - 1.1875).abs() < 1e-4);
+        assert!((scales[19].unwrap() - 1.0125).abs() < 1e-4);
+        assert_eq!(scales[20], None);
+        // Halfway through the shrink the copy is 1.1 times as big and half
+        // clear.
+        play(&mut st, 4 + 8);
         let zoom = st.sprites.iter().find(|s| s.look == Look::Screen).unwrap();
         assert!((zoom.scale.0 - 1.1).abs() < 0.03, "{:?}", zoom.scale);
         assert_eq!(zoom.alpha, 128);
@@ -663,12 +942,47 @@ mod tests {
         play(&mut st, 12);
         assert!((120..=135).contains(&st.sprites[0].alpha));
         play(&mut st, 500);
-        assert_eq!(st.sprites.len(), 1);
+        // The picture and the sprite that rolls it.
+        assert_eq!(st.sprites.len(), 2);
         assert_eq!(st.sprites[0].alpha, 255);
+        assert!(matches!(st.sprites[0].look, Look::Roll { .. }));
         // The end takes 24 frames and leaves nothing.
         event_out(&mut st, 1.0);
         let wait = st.blocking_ms().unwrap();
         assert!(wait >= 24 * TICK_MS && wait <= 26 * TICK_MS, "{wait}");
+        st.settle();
+        assert!(st.sprites.is_empty());
+    }
+
+    #[test]
+    fn the_lowest_planes_lie_under_the_figures() {
+        let mut st = Stage::default();
+        event_zoom(&mut st, 1.0);
+        assert!(st
+            .sprites
+            .iter()
+            .all(|s| is_low(s) && super::super::figures::is_under(s)));
+        let mut st = Stage::default();
+        event_in(&mut st, None, 1.0);
+        assert!(!st.sprites.is_empty());
+        assert!(st.sprites.iter().all(is_low));
+        // The picture `1005` brings in lies over them.
+        let mut st = Stage::default();
+        screen_replaced(&mut st, Some("old.akb"), "new.akb");
+        pulse_begin(&mut st, Some("new.akb"), 1.0);
+        let pulse = st.sprites.iter().find(|s| s.owner == PULSE).unwrap();
+        assert!(!is_low(pulse));
+    }
+
+    #[test]
+    fn the_event_movie_is_alone_and_does_not_roll() {
+        let mut st = Stage::default();
+        event_in(&mut st, Some("HG091010_H05.mov"), 1.0);
+        play(&mut st, 500);
+        assert_eq!(st.sprites.len(), 1);
+        assert!(!matches!(st.sprites[0].look, Look::Roll { .. }));
+        assert_eq!(st.sprites[0].alpha, 255);
+        event_out(&mut st, 1.0);
         st.settle();
         assert!(st.sprites.is_empty());
     }
@@ -711,19 +1025,129 @@ mod tests {
     #[test]
     fn the_effect_picture_comes_up_and_goes_away() {
         let mut st = Stage::default();
-        pulse_begin(&mut st, 1.0);
+        pulse_begin(&mut st, None, 1.0);
         let wait = st.blocking_ms().unwrap() / TICK_MS;
         assert!((62..=68).contains(&wait), "{wait}");
-        st.settle();
+        play(&mut st, 70);
         assert_eq!(st.blocking_ms(), Some(0));
         play(&mut st, 1000);
-        assert_eq!(st.sprites.len(), 1);
-        assert_eq!(st.sprites[0].alpha, 255);
-        pulse_end(&mut st, 1.0);
+        let picture = |st: &Stage| {
+            st.sprites
+                .iter()
+                .find_map(|s| match s.look {
+                    Look::Roll { rows, .. } => Some((rows, s.alpha)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // It scrolls a row a frame, for ever.
+        let (rows, alpha) = picture(&st);
+        assert_eq!(alpha, 255);
+        play(&mut st, 10);
+        assert_eq!(picture(&st).0, rows + 10);
+        pulse_end(&mut st, None, 1.0);
         let wait = st.blocking_ms().unwrap() / TICK_MS;
         assert!((94..=100).contains(&wait), "{wait}");
+        // It goes on scrolling while it fades.
+        let (rows, _) = picture(&st);
+        play(&mut st, 10);
+        assert_eq!(picture(&st).0, rows + 10);
         st.settle();
         assert!(st.sprites.is_empty());
+    }
+
+    #[test]
+    fn the_new_scene_crosses_over_the_old_screen() {
+        let alpha_of = |st: &Stage, owner: u32, z: i32| {
+            st.sprites
+                .iter()
+                .find(|s| s.owner == owner && s.z == z)
+                .map(|s| (s.alpha, s.shown))
+        };
+        let mut st = Stage::default();
+        // Nothing is kept for the first picture, or for the same one.
+        screen_replaced(&mut st, None, "new.akb");
+        screen_replaced(&mut st, Some("new.akb"), "new.akb");
+        assert!(st.sprites.is_empty());
+        // The old screen is kept, hidden, from the load; the first one
+        // stays when the script loads again.
+        screen_replaced(&mut st, Some("old.akb"), "mid.akb");
+        screen_replaced(&mut st, Some("mid.akb"), "new.akb");
+        assert_eq!(st.sprites.len(), 1);
+        assert!(!st.sprites[0].shown);
+        assert!(super::super::figures::is_under(&st.sprites[0]));
+        assert!(matches!(&st.sprites[0].look, Look::Picture { name, .. } if name == "old.akb"));
+        // Copying the screen over lets it go.
+        screen_copied(&mut st);
+        assert!(st.sprites.is_empty());
+        // `1005.0`: the new picture fades in over the old screen in 64
+        // frames, and is then in the screen.
+        screen_replaced(&mut st, Some("old.akb"), "new.akb");
+        pulse_begin(&mut st, Some("new.akb"), 1.0);
+        assert_eq!(alpha_of(&st, CROSS, Z_OLD), Some((255, true)));
+        let (alpha, shown) = alpha_of(&st, PULSE, Z_CROSS).unwrap();
+        assert!(shown && alpha <= 8, "{alpha}");
+        play(&mut st, 32);
+        let (alpha, _) = alpha_of(&st, PULSE, Z_CROSS).unwrap();
+        assert!((118..=138).contains(&alpha), "{alpha}");
+        st.settle();
+        assert_eq!(alpha_of(&st, PULSE, Z_CROSS), None);
+        assert_eq!(alpha_of(&st, CROSS, Z_OLD), None);
+        // `1005.1` the same in 80 frames, while the picture goes in 96.
+        screen_replaced(&mut st, Some("new.akb"), "next.akb");
+        pulse_end(&mut st, Some("next.akb"), 1.0);
+        play(&mut st, 40);
+        let (alpha, _) = alpha_of(&st, PULSE, Z_CROSS).unwrap();
+        assert!((118..=138).contains(&alpha), "{alpha}");
+        play(&mut st, 40);
+        assert_eq!(alpha_of(&st, PULSE, Z_CROSS).unwrap().0, 255);
+        assert!(st.sprites.iter().any(|s| s.z == Z_EFFECT));
+        st.settle();
+        assert!(st.sprites.is_empty());
+    }
+
+    #[test]
+    fn the_white_flash_comes_up_in_a_frame_and_fades_in_sixteen() {
+        let mut st = Stage::default();
+        veil_flash(&mut st, 1.0);
+        let wait = st.blocking_ms().unwrap() / TICK_MS;
+        assert!((17..=19).contains(&wait), "{wait}");
+        play(&mut st, 2);
+        let alpha = st.sprites[0].alpha;
+        assert!(alpha >= 200, "{alpha}");
+        play(&mut st, 8);
+        let alpha = st.sprites[0].alpha;
+        assert!((80..=150).contains(&alpha), "{alpha}");
+        st.settle();
+        assert!(st.sprites.is_empty());
+        // With the sparkle picture up there is no white and no rise.
+        kirara_ready(&mut st);
+        veil_flash(&mut st, 1.0);
+        play(&mut st, 8);
+        assert!(matches!(&st.sprites[0].look, Look::Picture { .. }));
+        assert!((100..=160).contains(&st.sprites[0].alpha));
+        st.settle();
+        assert!(!kirara_up(&mut st));
+    }
+
+    #[test]
+    fn the_white_flash_is_an_effect_call_and_falls_in_a_straight_line() {
+        assert!(is_effect(22, 0));
+        let mut st = Stage::default();
+        veil_flash(&mut st, 1.0);
+        // The frame it takes to come up, then the fall: the opacity loses
+        // the same amount in each of the sixteen frames.
+        play(&mut st, 1);
+        let mut last = st.sprites[0].alpha as i32;
+        let mut steps = Vec::new();
+        for _ in 0..7 {
+            play(&mut st, 2);
+            let now = st.sprites[0].alpha as i32;
+            steps.push(last - now);
+            last = now;
+        }
+        let (lo, hi) = (*steps.iter().min().unwrap(), *steps.iter().max().unwrap());
+        assert!(lo > 0 && hi - lo <= 3, "{steps:?}");
     }
 
     #[test]

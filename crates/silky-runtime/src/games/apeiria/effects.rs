@@ -144,6 +144,15 @@ pub enum User {
     /// 先輩が私の妄想にドージンする's puff of breath: the picture fades in
     /// to 196 over the first half of the keyframe and out over the rest.
     Breath { owner: u32, sprite: u32 },
+    /// An endless scroll: the [`Look::Roll`] of sprite `target` moves up
+    /// (or, with `down`, down) one row a frame of the keyframe `sprite`
+    /// runs it in.
+    Roll {
+        owner: u32,
+        sprite: u32,
+        target: u32,
+        down: bool,
+    },
     /// One of きまぐれテンプテーション's own effects (see
     /// `kimaten1::fx`).
     K1(Box<crate::games::kimaten1::fx::Fx>),
@@ -238,6 +247,7 @@ impl User {
             | User::Swords { owner, .. }
             | User::Ramp { owner, .. }
             | User::Tint { owner, .. }
+            | User::Roll { owner, .. }
             | User::Breath { owner, .. } => *owner,
             User::K1(k) => k.owner,
         }
@@ -258,6 +268,7 @@ impl User {
             | User::Swords { sprite, .. }
             | User::Ramp { sprite, .. }
             | User::Tint { sprite, .. }
+            | User::Roll { sprite, .. }
             | User::Breath { sprite, .. } => *sprite,
             User::K1(k) => k.sprite,
         }
@@ -547,6 +558,14 @@ impl User {
                 if let Some(i) = find(sprites, *sprite) {
                     if let Look::Reveal { threshold, .. } = &mut sprites[i].look {
                         *threshold = f as f32 * *step;
+                    }
+                }
+                return;
+            }
+            User::Roll { target, down, .. } => {
+                if let Some(i) = find(sprites, *target) {
+                    if let Look::Roll { rows, .. } = &mut sprites[i].look {
+                        *rows = if *down { -f } else { f };
                     }
                 }
                 return;
@@ -1925,12 +1944,45 @@ pub struct Drawn {
 }
 
 /// A movie a sprite shows.
-struct Playing {
-    name: String,
-    movie: crate::movie::Movie,
+pub(crate) struct Playing {
+    pub(crate) name: String,
+    pub(crate) movie: crate::movie::Movie,
     /// The stage's movie clock when it started.
-    origin: u64,
-    image: Arc<Image>,
+    pub(crate) origin: u64,
+    /// The last time a movie's own clock gave.
+    pub(crate) last: f64,
+    pub(crate) image: Arc<Image>,
+}
+
+/// Moves a playing movie to the picture its clock asks for. A movie with
+/// its own clock (`clock`, in ms: the position of its sound) shows the
+/// picture for that time, and starts again from its first picture when the
+/// clock goes back; otherwise the stage's movie clock `now` counts from
+/// the movie's start. Returns whether the picture changed.
+pub(crate) fn follow_movie(
+    p: &mut Playing,
+    clock: Option<f64>,
+    now: u64,
+    looped: bool,
+    stream: &Arc<Vec<u8>>,
+) -> Option<bool> {
+    if let Some(t) = clock {
+        let back = t + 1.0 < p.last;
+        p.last = t;
+        if back {
+            p.movie = crate::movie::Movie::open(stream.clone()).ok()?;
+            p.movie.seek_forward(t);
+            return Some(true);
+        }
+        return Some(p.movie.seek_forward(t));
+    }
+    let mut changed = p.movie.seek_forward(now.saturating_sub(p.origin) as f64);
+    if p.movie.ended && looped {
+        p.movie = crate::movie::Movie::open(stream.clone()).ok()?;
+        p.origin = now;
+        changed = true;
+    }
+    Some(changed)
 }
 
 /// The colour a movie of mode 2 takes where it is not opaque (stored as
@@ -2024,6 +2076,7 @@ impl Drawn {
                         (*mode, *colour),
                         *looped,
                         (s.started, stage.video_ms),
+                        stage.movie_clock.get(&s.id).copied(),
                         assets,
                     ) else {
                         continue;
@@ -2094,6 +2147,7 @@ impl Drawn {
         (mode, colour): (u8, [u8; 3]),
         looped: bool,
         (started, now): (u64, u64),
+        clock: Option<f64>,
         assets: &mut Assets,
     ) -> Option<Arc<Image>> {
         if !self.streams.contains_key(name) {
@@ -2111,17 +2165,13 @@ impl Drawn {
                     name,
                     movie,
                     origin: started,
+                    last: 0.0,
                     image,
                 },
             );
         }
         let p = self.movies.get_mut(&id)?;
-        let mut changed = p.movie.seek_forward(now.saturating_sub(p.origin) as f64);
-        if p.movie.ended && looped {
-            p.movie = crate::movie::Movie::open(stream).ok()?;
-            p.origin = now;
-            changed = true;
-        }
+        let changed = follow_movie(p, clock, now, looped, &stream)?;
         if changed {
             p.image = video_picture(&p.movie, mode, colour);
         }
@@ -2316,6 +2366,15 @@ fn picture(
         } => {
             let src = picture(source, canvas, screen, assets)?;
             rastered(&src, *amp, *step, *phase)
+        }
+        Look::Roll { source, rows } => {
+            let mut img = picture(source, canvas, screen, assets)?;
+            let (w, h) = (img.width as usize * 4, img.height as usize);
+            if h > 0 {
+                let by = rows.rem_euclid(h as i32) as usize * w;
+                img.rgba.rotate_left(by);
+            }
+            img
         }
         // Drawn by its own path.
         Look::Video { .. } => return None,

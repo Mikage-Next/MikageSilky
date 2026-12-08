@@ -27,6 +27,9 @@ pub(super) const OVERLAY_SPRITE: i32 = 6;
 /// A whole background copied onto the screen also takes the pictures laid
 /// over the background (`Game.14`) away.
 pub fn copied(scene: &mut Scene, a: &[i32]) {
+    if let [_, _, _, _, 0, _, _, _, _] = *a {
+        super::effects::screen_copied(&mut scene.effects);
+    }
     if let [_, source, 0, 0, target, 720, 1280, 0, 0] = *a {
         if source == super::BACKGROUND_SPRITE {
             if target == 0 {
@@ -43,6 +46,27 @@ pub fn copied(scene: &mut Scene, a: &[i32]) {
 fn id(body: &str) -> Option<String> {
     let b = body.to_ascii_lowercase();
     (b.starts_with('t') && b.len() > 3).then(|| b[1..3].to_string())
+}
+
+/// The kind of a character, from the two letters after the first letter of
+/// the body picture's name (the program stores it when it makes the figure):
+/// `iy` 0, `ai` 1, `ki` 2, `fu` 3, `ko` 4, `ao` 5, `az` 6, `yu` 7. Another
+/// name leaves the kind unset in the original; here it has none.
+pub fn kind(body: &str) -> Option<i32> {
+    let b = body.to_ascii_lowercase();
+    let b = b.as_bytes();
+    let letters = (*b.get(1)?, *b.get(2)?);
+    Some(match &[letters.0, letters.1] {
+        b"iy" => 0,
+        b"ai" => 1,
+        b"ki" => 2,
+        b"fu" => 3,
+        b"ko" => 4,
+        b"ao" => 5,
+        b"az" => 6,
+        b"yu" => 7,
+        _ => return None,
+    })
 }
 
 /// Lift of a character at full size.
@@ -156,25 +180,36 @@ const PORTRAIT_AT: (f32, f32) = (0.0, 448.0);
 const NAME_AT: (f32, f32) = (super::window::TEXT_LEFT, (super::window::TOP + 80) as f32);
 const NAME_SIZE: f32 = 22.0;
 
-/// Draws the face window and the speaker's name.
+/// Draws the face window and the speaker's name (`shift` pixels from its
+/// place, with the dragged message window).
 pub fn draw(
     canvas: &mut Canvas,
     assets: &mut Assets,
     scene: &Scene,
     text: Option<&TextRenderer>,
+    fade: f32,
+    shift: i32,
 ) -> Result<()> {
+    let alpha = (fade.clamp(0.0, 1.0) * 255.0) as u8;
     if let (true, Some((body, face))) = (scene.portrait_visible, &scene.portrait) {
         let (l, t) = crop(body);
         let window = (l, t, 532, 544);
         let img = assets.image(body)?;
-        canvas.draw_scaled(&cut(&img, window, 255), PORTRAIT_AT.0, PORTRAIT_AT.1, 0.5);
+        canvas.draw_scaled(&cut(&img, window, alpha), PORTRAIT_AT.0, PORTRAIT_AT.1, 0.5);
         if let Some(face) = face {
             let img = assets.image(face)?;
-            canvas.draw_scaled(&cut(&img, window, 255), PORTRAIT_AT.0, PORTRAIT_AT.1, 0.5);
+            canvas.draw_scaled(&cut(&img, window, alpha), PORTRAIT_AT.0, PORTRAIT_AT.1, 0.5);
         }
     }
     if let (Some(name), Some(tr)) = (&scene.speaker_name, text) {
-        tr.draw_line(canvas, name, NAME_AT.0, NAME_AT.1, NAME_SIZE, [255; 4]);
+        tr.draw_line(
+            canvas,
+            name,
+            NAME_AT.0,
+            NAME_AT.1 + shift as f32,
+            NAME_SIZE,
+            [255; 4],
+        );
     }
     Ok(())
 }

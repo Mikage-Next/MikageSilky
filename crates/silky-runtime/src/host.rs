@@ -260,6 +260,8 @@ pub struct Runtime {
     /// 同級生 Remake: the name a script gave its text table (`Game.24`, sub
     /// 2), without language and extension; kept until the next one.
     pub(crate) table_stem: Option<String>,
+    /// なないろリンカネーション: the sound that times the layer movies.
+    pub(crate) layer_audio: crate::games::nanairo::video::LayerAudio,
     /// The hero's name entered on the name screen (同級生 Remake).
     /// Set when a callback yields.
     pub pause: Option<Pause>,
@@ -316,6 +318,10 @@ pub struct Runtime {
     /// of `Movie.1`, or a game's own movie command); the next `Movie.3`
     /// answers 1 for it, as the original does after playing it.
     pub(crate) movie_unplayed: bool,
+    /// The movie set up is a clothes-change movie of 景の海のアペイリア
+    /// (`Game.999`): it plays on a layer, `Movie.3` waits for its end and
+    /// a click does not cut it short.
+    pub(crate) movie_layer: bool,
     /// Character jolts (command 13, sub 7) for the frontend to play: slot
     /// and four offsets.
     pub jolts: Vec<(i32, Jolt)>,
@@ -356,6 +362,13 @@ pub struct Runtime {
     /// きまぐれテンプテーション2 is running, which the original treats as
     /// its scene skip setting being on (the scripts read it too).
     pub jump_scene_skip: bool,
+    /// なないろリンカネーション: a script command ended the scene skip
+    /// and the skip of all text (the frontend clears its own flags), and
+    /// how.
+    pub(crate) nanairo_skip_end: Option<crate::games::nanairo::toolbar::SkipEnd>,
+    /// きまぐれテンプテーション: a line that starts with Ctrl held or skip
+    /// on plays no voice (the file is still set).
+    pub k1_no_voice: bool,
     /// きまぐれテンプテーション2: a scene start marker (`Game.10` sub 4)
     /// ended the jump; the session stops skipping.
     pub jump_stopped: bool,
@@ -373,10 +386,14 @@ pub struct Runtime {
     /// from now in milliseconds (ふゆから、くるる。, command 1007), for the
     /// frontend to show.
     pub vo_steps: Vec<(u32, crate::games::fuyukuru::vo::Step)>,
+    /// 景の海のアペイリア: the script ended the voice line's picture change
+    /// (command 1007, sub 1); the session drops what is waiting.
+    pub(crate) vo_cancel: bool,
     /// Size of the screen quake to start (command 993, sub 2).
     pub(crate) quake_mode: i32,
-    /// The staff roll of 景の海のアペイリア ～カサブランカの騎士～ is on and
-    /// takes no click or skip (bit 11 of global 55 was clear).
+    /// The staff roll (景の海のアペイリア ～カサブランカの騎士～,
+    /// なないろリンカネーション) is on and takes no cancel (bit 11 of global
+    /// 55 was clear).
     pub(crate) roll_locked: bool,
     /// A click or the skip mode ended the staff roll before its end.
     pub(crate) roll_cut: bool,
@@ -409,11 +426,19 @@ pub(crate) enum FollowUp {
     /// 景の海のアペイリア: the mail forward screen takes input once it has
     /// faded in.
     MailChoice,
-    /// なないろリンカネーション: the staff roll is over (or was cut short),
-    /// and its music stops.
-    EndStaff,
+    /// なないろリンカネーション: the staff roll is over (or was cut short
+    /// this many ms in), and its music stops.
+    EndStaff(u64),
     /// 景の海のアペイリア ～カサブランカの騎士～: the staff roll is over.
     EndRoll,
+    /// 景の海のアペイリア: the message window has faded away.
+    ApeiriaWindowGone,
+    /// 景の海のアペイリア: the message window has faded back in; the
+    /// message it came back for shows.
+    ApeiriaWindowIn,
+    /// なないろリンカネーション: a load with no cover record brings the
+    /// scene back one step at a time (`games::nanairo::records`).
+    NanairoLoad(crate::games::nanairo::records::LoadStep),
 }
 
 pub(crate) fn host_error(msg: impl Into<String>) -> silky_vm::Error {
@@ -432,6 +457,7 @@ impl Runtime {
             config,
             text_table: None,
             table_stem: None,
+            layer_audio: Default::default(),
             pause: None,
             ax: None,
             unhandled: BTreeMap::new(),
@@ -456,6 +482,7 @@ impl Runtime {
             read_before: false,
             movie: None,
             movie_unplayed: false,
+            movie_layer: false,
             pending_text: None,
             message_script: String::new(),
             actions: Vec::new(),
@@ -469,12 +496,15 @@ impl Runtime {
             k1_keywait: false,
             k1_hold: false,
             jump_scene_skip: false,
+            nanairo_skip_end: None,
+            k1_no_voice: false,
             jump_stopped: false,
             cover_under_name: None,
             town: None,
             sprites: Default::default(),
             then: None,
             vo_steps: Vec::new(),
+            vo_cancel: false,
             quake_mode: 0,
             roll_locked: false,
             roll_cut: false,
@@ -521,21 +551,41 @@ impl Runtime {
                 self.pause = Some(Pause::Choice);
                 Flow::Yield
             }
+            FollowUp::ApeiriaWindowGone => {
+                self.apeiria_window_gone();
+                Flow::Continue
+            }
+            FollowUp::ApeiriaWindowIn => match self.apeiria_window_back() {
+                Some((text, index)) => self.show_message(vm, text, index),
+                None => Flow::Continue,
+            },
             FollowUp::EndRoll => {
                 self.roll_locked = false;
                 // The staff roll answers once it is over.
                 vm.push(std::mem::take(&mut self.roll_cut) as i32);
                 Flow::Continue
             }
-            FollowUp::EndStaff => {
-                self.stop_music();
-                Flow::Continue
-            }
+            FollowUp::EndStaff(ms) => self.nanairo_staff_end(ms),
+            FollowUp::NanairoLoad(step) => self.nanairo_load_step(vm, step),
         };
         if matches!(flow, Flow::Continue) {
             self.pause = None;
         }
         true
+    }
+
+    /// Shows a message and waits for the player (`MesWnd.3`).
+    fn show_message(&mut self, vm: &mut Vm, text: String, index: usize) -> Flow {
+        self.scene.text = Some(text);
+        if self.message_script.is_empty() {
+            self.message_script = vm.script_name().unwrap_or("").to_ascii_lowercase();
+        }
+        let key = format!("{}:{index}", self.message_script);
+        self.read_before = !self.system.read.insert(key);
+        self.system_changed |= !self.read_before;
+        self.pause = Some(Pause::Text { index });
+        vm.push(0);
+        Flow::Yield
     }
 
     /// The value the scripts wrote to the original's configuration at
@@ -546,13 +596,22 @@ impl Runtime {
 
     /// Whether the staff roll is running.
     pub(crate) fn rolling(&self) -> bool {
-        matches!(self.then, Some(FollowUp::EndRoll))
+        matches!(self.then, Some(FollowUp::EndRoll | FollowUp::EndStaff(_)))
+    }
+
+    /// Whether a load is still bringing its scene back (the fades before
+    /// the message shows); the scripts do not run until it is done.
+    pub(crate) fn load_running(&self) -> bool {
+        matches!(self.then, Some(FollowUp::NanairoLoad(_)))
     }
 
     /// Notes that a cancel key or the secondary click cut the staff roll short.
-    pub(crate) fn cut_roll(&mut self) {
-        if matches!(self.then, Some(FollowUp::EndRoll)) {
-            self.roll_cut = true;
+    /// `at` is how far into the roll it was cut, in ms.
+    pub(crate) fn cut_roll(&mut self, at: u32) {
+        match &mut self.then {
+            Some(FollowUp::EndRoll) => self.roll_cut = true,
+            Some(FollowUp::EndStaff(ms)) => *ms = at as u64,
+            _ => {}
         }
     }
 
@@ -739,6 +798,9 @@ impl Runtime {
         for (ch, file) in self.scene.music.clone() {
             self.play(Bus::Music, Kind::Music, ch, &file)?;
         }
+        if self.assets.game().title == Title::Nanairo {
+            self.nanairo_load(vm);
+        }
         self.pause = None;
         self.option_count = 0;
         self.choices.clear();
@@ -833,13 +895,14 @@ impl Runtime {
     }
 
     /// Whether the program maps volumes the way casablanca.exe does (and
-    /// apeiria.exe, which has the same engine code): through a DirectSound
-    /// attenuation in dB, see [`db_gain`].
+    /// apeiria.exe and nanairo.exe, which have the same engine code):
+    /// through a DirectSound attenuation in dB, see [`db_gain`].
     fn db_volumes(&self) -> bool {
         let game = self.assets.game();
         game.engine.build.is_some_and(|b| {
             b.exe.eq_ignore_ascii_case("casablanca.exe")
                 || b.exe.eq_ignore_ascii_case("apeiria.exe")
+                || b.exe.eq_ignore_ascii_case("nanairo.exe")
         })
     }
 
@@ -856,7 +919,12 @@ impl Runtime {
         self.audio.set_volume(Bus::Music, v(st.music_on, st.music));
         self.audio
             .set_volume(Bus::Effect, v(st.effects_on, st.effects));
-        self.audio.set_volume(Bus::HEffect, v(true, HEFFECT_VOLUME));
+        let heffect = if self.assets.game().title == silky_format::game::Title::Nanairo {
+            crate::games::nanairo::heffect_gain(crate::games::nanairo::HEFFECT_DEFAULT)
+        } else {
+            v(true, HEFFECT_VOLUME)
+        };
+        self.audio.set_volume(Bus::HEffect, heffect);
         self.audio.set_volume(Bus::Voice, v(st.voice_on, st.voice));
     }
 
@@ -1305,7 +1373,9 @@ impl Runtime {
             (sound::CHANNELS, [_]) => {}
             (sound::VOICE_PLAY, [_, Value::Str(file)]) if bus == Bus::Voice => {
                 self.voice = Some(file.clone());
-                self.play(bus, kind, ch, file)?;
+                if !self.k1_no_voice {
+                    self.play(bus, kind, ch, file)?;
+                }
             }
             (sound::PLAY, [_, Value::Str(file)]) => {
                 if bus == Bus::Music {
@@ -1421,6 +1491,14 @@ impl Host for Runtime {
                     {
                         // A new background takes the moving one away.
                         self.scene.effects.background_changed();
+                        if let Some(new) = args[1].as_str() {
+                            let old = self.scene.layers.get(&layer);
+                            crate::games::nanairo::effects::screen_replaced(
+                                &mut self.scene.effects,
+                                old.map(String::as_str),
+                                new,
+                            );
+                        }
                     }
                     match args[1].as_str() {
                         Some(name) if !name.is_empty() => {
@@ -1479,18 +1557,15 @@ impl Host for Runtime {
                             Some(Value::Str(_)) | None => self.last_text.unwrap_or(0),
                             Some(v) => v.int().max(0) as usize,
                         };
-                        self.scene.text = Some(text);
-                        if self.message_script.is_empty() {
-                            self.message_script =
-                                vm.script_name().unwrap_or("").to_ascii_lowercase();
-                        }
-                        let key = format!("{}:{index}", self.message_script);
-                        self.read_before = !self.system.read.insert(key);
-                        self.system_changed |= !self.read_before;
-                        self.pause = Some(Pause::Text { index });
-                        vm.push(0);
                         self.handled += 1;
-                        return Ok(Flow::Yield);
+                        // 景の海のアペイリア: the window first comes back
+                        // if it was taken away.
+                        if title == Title::Apeiria {
+                            if let Some(r) = self.apeiria_window_in(Some((&text, index))) {
+                                return r;
+                            }
+                        }
+                        return Ok(self.show_message(vm, text, index));
                     }
                 }
                 // MesWnd.2(0) takes the message window away (before scene
@@ -1502,6 +1577,16 @@ impl Host for Runtime {
                         // over 12 frames and the script waits.
                         if *on == 0 && title == Title::Nanairo {
                             if let Some(r) = self.nanairo_window_out() {
+                                return r;
+                            }
+                        }
+                        if *on == 0 && title == Title::Apeiria {
+                            if let Some(r) = self.apeiria_window_out() {
+                                return r;
+                            }
+                        }
+                        if *on == 1 && title == Title::Apeiria {
+                            if let Some(r) = self.apeiria_window_in(None) {
                                 return r;
                             }
                         }
@@ -1643,6 +1728,15 @@ impl Host for Runtime {
                         return Ok(Flow::Continue);
                     }
                 }
+                if class == SAVE && title == Title::Nanairo {
+                    if let Some(r) = self.nanairo_save(vm, sub, &args) {
+                        if let Some(v) = r {
+                            vm.push(v);
+                        }
+                        self.handled += 1;
+                        return Ok(Flow::Continue);
+                    }
+                }
                 if class == SAVE
                     && (matches!(
                         title,
@@ -1761,15 +1855,6 @@ impl Host for Runtime {
     }
 }
 
-/// Turns a 0 or 1 configuration value over (a missing one is 0); any other
-/// value stays.
-pub(crate) fn flip_config(values: &mut HashMap<String, i32>, path: &str) {
-    let v = values.get(path).copied().unwrap_or(0);
-    if matches!(v, 0 | 1) {
-        values.insert(path.to_string(), 1 - v);
-    }
-}
-
 /// きまぐれテンプテーション's screen fades do nothing with scene skip on,
 /// for a fade out of a screen that is covered already, or for a fade in of
 /// one that is not.
@@ -1791,18 +1876,6 @@ fn scene_skip_set(values: &HashMap<String, i32>) -> bool {
 #[cfg(test)]
 mod scene_skip_tests {
     use super::*;
-
-    #[test]
-    fn a_flag_flips_between_zero_and_one_only() {
-        let mut values = HashMap::new();
-        flip_config(&mut values, "/Config/OneMes");
-        assert_eq!(values["/Config/OneMes"], 1);
-        flip_config(&mut values, "/Config/OneMes");
-        assert_eq!(values["/Config/OneMes"], 0);
-        values.insert("/Config/OneMes".to_string(), 7);
-        flip_config(&mut values, "/Config/OneMes");
-        assert_eq!(values["/Config/OneMes"], 7);
-    }
 
     #[test]
     fn screen_fades_do_nothing_when_skipped_or_pointless() {

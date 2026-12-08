@@ -293,6 +293,10 @@ pub struct Scene {
     /// told to overlap in, and the motions waiting for the next commit.
     #[serde(default)]
     pub figures: crate::games::nanairo::figures::Figures,
+    /// なないろリンカネーション: what the scripts recorded in the `Save`
+    /// class, which a load puts the running effects up again from.
+    #[serde(default)]
+    pub records: crate::games::nanairo::records::Records,
     /// Snow falls (ふゆから、くるる。, command 115).
     #[serde(default)]
     pub snow: bool,
@@ -330,4 +334,8 @@ pub struct Scene {
     /// (景の海のアペイリア, command 993).
     #[serde(default)]
     pub quake_steps: Option<Vec<(i32, i32)>>,
+    /// 景の海のアペイリア: the pictures of a voice line coming in over the
+    /// old ones (command 1007). Not saved.
+    #[serde(skip)]
+    pub vo_fade: Option<crate::games::apeiria::vo::Fade>,
 }

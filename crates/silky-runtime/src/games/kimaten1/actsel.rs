@@ -247,6 +247,7 @@ impl ActSelect {
             Popup::None => {}
         }
         if let Some(c) = chrome::bar_click(id) {
+            self.sound = chrome::bar_sound(chrome::BarKind::Action, id);
             return c;
         }
         if let Some(&kind) = usize::try_from(id).ok().and_then(|k| self.kinds.get(k)) {

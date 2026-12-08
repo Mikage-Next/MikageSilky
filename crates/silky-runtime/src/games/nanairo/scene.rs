@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use silky_format::akb::Image;
 
-use super::mode::{self, Frame, Mode, Phase, BACK, FRAME_MS, QUIT, SLIDE_OUT_FRAMES};
+use super::mode::{self, Frame, Mode, Phase, BACK, FRAME_MS, QUIT};
 use crate::assets::Assets;
 use crate::games::kimaten1::{Click, Look};
 use crate::render::Canvas;
@@ -261,7 +261,7 @@ impl SceneMode {
     /// frame sliding in or out, or a filmstrip of several pictures playing.
     pub fn animating(&self, ms: u64) -> bool {
         self.leave != Leave::No
-            || ms < mode::SLIDE_IN_FRAMES * FRAME_MS
+            || ms < mode::TIMELINE_FRAMES * FRAME_MS
             || self.hover.get().is_some_and(|(id, _)| {
                 self.scene_of(id as usize)
                     .is_some_and(|i| FRAMES[i] > 1 && self.open[i])
@@ -277,7 +277,7 @@ impl SceneMode {
                 None
             }
             Leave::At(t0, a) => {
-                (ms >= t0 + SLIDE_OUT_FRAMES * FRAME_MS).then_some(Click::Result(a))
+                (ms >= t0 + mode::TIMELINE_FRAMES * FRAME_MS).then_some(Click::Result(a))
             }
         }
     }
@@ -519,8 +519,8 @@ mod tests {
         assert_eq!(m.take_sound().as_deref(), Some(mode::OK_SOUND));
         // The answer waits for the slide out.
         assert_eq!(m.tick(1000), None);
-        assert_eq!(m.tick(1000 + 11 * 16), None);
-        assert_eq!(m.tick(1000 + 12 * 16), Some(Click::Result(37)));
+        assert_eq!(m.tick(1000 + 16 * 16), None);
+        assert_eq!(m.tick(1000 + 17 * 16), Some(Click::Result(37)));
         // Nothing else is taken while it leaves.
         m.click(0);
         assert_eq!(m.settle(), Some(Click::Result(37)));
@@ -621,8 +621,8 @@ mod tests {
     fn slide_in_runs_on_the_clock() {
         let m = all();
         assert!(m.animating(0));
-        assert!(m.animating(13 * 16));
-        assert!(!m.animating(14 * 16));
+        assert!(m.animating(16 * 16));
+        assert!(!m.animating(17 * 16));
         // A filmstrip of several pictures keeps the screen running.
         m.hover.set(Some((0, 0)));
         assert!(m.animating(5000));

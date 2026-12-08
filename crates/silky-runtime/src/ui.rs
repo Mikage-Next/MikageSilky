@@ -143,6 +143,14 @@ pub mod bar {
     pub const MAP: i32 = 24;
     /// きまぐれテンプテーション only: the notebook button of the bar.
     pub const K1_NOTEBOOK: i32 = 25;
+    /// なないろリンカネーション only: skip on to unread text, the next
+    /// selection or the next day.
+    pub const SCENE_SKIP: i32 = 26;
+    /// きまぐれテンプテーション only: the settings and sound buttons of the
+    /// screens' bars, which open the settings on their system or sound
+    /// page.
+    pub const K1_SYSTEM: i32 = 28;
+    pub const K1_SOUND: i32 = 29;
 }
 
 /// Interface state kept by the frontend.
@@ -170,6 +178,8 @@ pub struct Ui {
     /// The voice of the message plays again each time it ends
     /// (きまぐれテンプテーション2's voice loop button).
     pub loop_voice: bool,
+    /// なないろリンカネーション: the state its button bar is drawn from.
+    pub nanairo: crate::games::nanairo::toolbar::BarState,
     /// A message waits for a click: the indicator animates.
     pub waiting: bool,
     /// きまぐれテンプテーション2: the jump to the next unread text or
@@ -226,6 +236,9 @@ pub struct Ui {
     pub plate_keep: bool,
     /// 景の海のアペイリア: the button ring is folded away.
     pub ring_closed: bool,
+    /// 景の海のアペイリア: the button ring folds or unfolds on its own
+    /// while the window fades; the window's drawing leaves it out.
+    pub ring_turn: Option<crate::games::apeiria::ui::RingTurn>,
     /// Buttons of きまぐれテンプテーション2's action menu, while it is up.
     pub actions: Vec<crate::ActionButton>,
     /// きまぐれテンプテーション2's map, while it is up.
@@ -252,9 +265,15 @@ pub struct Ui {
     /// きまぐれテンプテーション: the quick save slot holds nothing (the
     /// quick load buttons are grey).
     pub k1_no_quick: bool,
-    /// きまぐれテンプテーション: variable H 77, a second lock on saving and
+    /// きまぐれテンプテーション: variable H 70, a second lock on saving and
     /// loading.
     pub k1_locked: bool,
+    /// きまぐれテンプテーション: the state of each button of the window's
+    /// bar by `mes_o.area` id (see `games::kimaten1::window::cells`).
+    pub k1_bar: Option<[u8; 14]>,
+    /// きまぐれテンプテーション: read skip is on but waits at unread
+    /// text; it goes on by itself at the next line read before.
+    pub k1_read_wait: bool,
     /// きまぐれテンプテーション: the bar's buttons slide down (folding) or
     /// back up (unfolding): which way and the clock when it started.
     pub k1_fold: Option<(bool, u64)>,
@@ -358,6 +377,10 @@ impl Ui {
     pub fn enabled(&self, b: Button) -> bool {
         match b {
             Button::Title(t) if self.locked_titles.contains(&t) => false,
+            Button::Bar(a) if self.k1_bar.is_some() => self
+                .k1_bar
+                .as_ref()
+                .map_or(true, |c| crate::games::kimaten1::window::enabled(c, a)),
             Button::Title(title::CONTINUE | title::LOAD) => self.has_saves,
             // 同級生 Remake's menu: the flag list from the unlocked story
             // on, the map jump only where byte 7089 names a page (see
@@ -932,17 +955,17 @@ pub struct Layout {
 /// `mes_o.area` holds the ring buttons as ids 1..=11 (bar id + 1) and
 /// the ball as id 0 in screen pixels; the hide button (256) and the
 /// window (512) are relative to the window top.
-struct Ring {
+pub(crate) struct Ring {
     /// (bar id, click area, sheet column).
-    buttons: Vec<(i32, Area, u32)>,
+    pub(crate) buttons: Vec<(i32, Area, u32)>,
 }
 
 impl Ring {
-    const POS: (i32, i32) = (957, 464);
-    const BALL: u32 = 302;
-    const BACKDROP_ROW: u32 = 6;
-    const CELL: u32 = 40;
-    const SHEET_TOP: u32 = 424;
+    pub(crate) const POS: (i32, i32) = (957, 464);
+    pub(crate) const BALL: u32 = 302;
+    pub(crate) const BACKDROP_ROW: u32 = 6;
+    pub(crate) const CELL: u32 = 40;
+    pub(crate) const SHEET_TOP: u32 = 424;
     const HIDE_COLUMN: u32 = 11;
     const WINDOW_TOP: i32 = 508;
     /// Click-wait hourglass: ten 76 x 80 frames down `message_p.akb` from
@@ -984,22 +1007,32 @@ impl Ring {
             .map(|&(id, _, _)| Button::Bar(id))
     }
 
+    /// The sheet row of a button in its state.
+    pub(crate) fn row(ui: &Ui, id: i32) -> u32 {
+        let b = Button::Bar(id);
+        let active = match id {
+            bar::AUTO => ui.auto,
+            bar::SKIP => ui.skip,
+            _ => false,
+        };
+        ui.state(b, ui.enabled(b), active) as u32
+    }
+
     fn draw(&self, canvas: &mut Canvas, assets: &mut Assets, ui: &Ui) -> Result<()> {
         let balls = assets.image("menu_p00.akb")?;
         let (x, y) = Self::POS;
         let n = Self::BALL;
-        if !ui.ring_closed {
+        // A turning ring is drawn over the fading window, on its own.
+        let turning = ui.ring_turn.is_some();
+        if !ui.ring_closed && !turning {
             canvas.draw_part(&balls, (0, n * Self::BACKDROP_ROW, n, n), x, y, false, 255);
         }
         let sheet = assets.image("message_p.akb")?;
         for &(id, a, column) in self.shown(ui) {
-            let b = Button::Bar(id);
-            let active = match id {
-                bar::AUTO => ui.auto,
-                bar::SKIP => ui.skip,
-                _ => false,
-            };
-            let state = ui.state(b, ui.enabled(b), active) as u32;
+            if turning && id != bar::HIDE {
+                continue;
+            }
+            let state = Self::row(ui, id);
             if id == bar::RING {
                 let row = state.min(2);
                 canvas.draw_part(&balls, (0, n * row, n, n), x, y, false, 255);
@@ -1848,6 +1881,11 @@ impl Layout {
         self.k1.is_some()
     }
 
+    /// なないろリンカネーション's window buttons.
+    pub(crate) fn nanairo_bar(&self) -> Option<&crate::games::nanairo::window::Bar> {
+        self.nanairo.as_ref()
+    }
+
     /// Whether some byte variables are kept across games (see
     /// [`Layout::global_bytes`]).
     pub fn keeps_global_bytes(&self) -> bool {
@@ -2116,6 +2154,20 @@ impl Layout {
             .map(|a| Button::Bar(a.id))
     }
 
+    /// 景の海のアペイリア: draws the button ring while it folds or unfolds
+    /// ([`Ui::ring_turn`]).
+    pub(crate) fn draw_ring_turn(
+        &self,
+        canvas: &mut Canvas,
+        assets: &mut Assets,
+        ui: &Ui,
+    ) -> Result<()> {
+        match (&self.ring, ui.ring_turn) {
+            (Some(r), Some(t)) if !ui.window_hidden => r.draw_turning(canvas, assets, ui, t),
+            _ => Ok(()),
+        }
+    }
+
     /// Draws the title buttons, or the message window buttons and the
     /// click-wait indicator when text is shown.
     pub fn draw(
@@ -2126,11 +2178,16 @@ impl Layout {
         text_shown: bool,
         text: Option<&TextRenderer>,
     ) -> Result<()> {
-        // 先輩が私の妄想にドージンする and きまぐれテンプテーション2: the jump
-        // to the next unread text or selection covers the whole screen
-        // with one picture (`skip.akb`); plain skipping does not.
-        // The latter keeps it up between messages too, for the whole jump.
-        let jump_picture = (self.doujin.is_some() && text_shown) || self.kimaten2.is_some();
+        // 先輩が私の妄想にドージンする and both きまぐれテンプテーション: the
+        // jump to the next unread text or selection covers the whole
+        // screen with one picture (`skip.akb`); plain skipping does not.
+        // The latter two keep it up between messages too, for the whole
+        // jump.
+        let jump_picture =
+            (self.doujin.is_some() && text_shown) || self.kimaten2.is_some() || self.k1.is_some();
+        if let (Some(n), true, None) = (&self.nanairo, ui.nanairo.scene_skip, ui.title) {
+            return n.draw_skip(canvas, assets);
+        }
         if let (true, true, None) = (jump_picture, ui.skip && ui.jumping, ui.title) {
             let skip = assets.image(crate::games::doujin::window::SKIP_PICTURE)?;
             canvas.draw(&skip, 0, 0, false);
@@ -2237,7 +2294,12 @@ impl Layout {
         if let (Some(m), Some(k)) = (&ui.map, &self.kimaten2) {
             return k.draw_map(canvas, assets, ui, m);
         }
-        if let Some(s) = ui.k1_menu.as_ref().or(ui.k1.as_ref()) {
+        if let Some(s) = ui
+            .k1_menu
+            .as_ref()
+            .or(ui.k1.as_ref())
+            .filter(|s| !s.over_window())
+        {
             let id = |b: Option<Button>| match b {
                 Some(Button::Kimaten1(id)) => Some(id),
                 _ => None,
@@ -2347,7 +2409,7 @@ impl Layout {
             return Ok(());
         }
         if let Some(n) = &self.nanairo {
-            return n.draw(canvas, assets, ui);
+            return n.draw(canvas, assets, ui, text);
         }
         if let Some(d) = &self.doujin {
             let help = text.filter(|_| ui.tooltips).map(|t| (t, self.language));

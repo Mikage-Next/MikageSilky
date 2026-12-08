@@ -25,10 +25,11 @@ pub const FX: u32 = 1001;
 /// Owner of the sprites of `Game.1002`.
 pub const FLASH: u32 = 1002;
 
-/// Effects at this depth or below come between the standing models (the
-/// models lie at depths 0 to 3, the one in the middle on top); the rest
-/// are drawn over all of them.
-pub const LOW: i32 = 3;
+/// Depth of the companion model beside the window. The standing models
+/// lie at depths 0 to 3 (slot 0 on top), so an effect below the companion
+/// comes between the standing models (depth 3 or less) or over them and
+/// under the companion; the rest are drawn over everything.
+pub const COMPANION_DEPTH: i32 = 37;
 
 /// Owner of the red room of type 5. It is the displayed screen in the
 /// original, so the stop of the effect leaves it and only a copy into the
@@ -47,7 +48,7 @@ fn frozen(bg: Option<&str>) -> Look {
 
 /// Whether an effect sprite is drawn among the models.
 pub fn is_low(s: &Sprite) -> bool {
-    (s.owner == FX || s.owner == FLASH || s.owner == ROOM) && s.z <= LOW
+    (s.owner == FX || s.owner == FLASH || s.owner == ROOM) && s.z < COMPANION_DEPTH
 }
 
 /// MT19937 as the effects' generator.
@@ -905,16 +906,18 @@ pub fn flash(st: &mut Stage, sub: i32, arg: i32, bg: Option<&str>) {
         .collect();
     let mut p = Play::new(st, FLASH);
     match sub {
-        // A black screen and the text strip laid piece by piece. The black
-        // covers everything on the stage, the text strips (`Game.1000`)
-        // that are still up included, as the original's screen goes dark
-        // while they stand.
+        // A black screen and the text strip laid piece by piece. The
+        // standing text strips (`Game.1000`) are part of the background
+        // picture once their wipe is over, so the black (depth 0, among
+        // the standing models) darkens them with the rest. The pieces
+        // are not in the depth list; they go on the background itself,
+        // under the black and the models.
         1 => {
-            let back = p.add(black(), STRIP_DEPTH, 0.0, 0.0);
+            let back = p.add(black(), BLACK_DEPTH, 0.0, 0.0);
             let ids: Vec<u32> = (0..255)
                 .map(|_| {
                     let id = p.st.id();
-                    let mut s = Sprite::new(id, FLASH, Look::picture("st00.akb"), STRIP_DEPTH + 1);
+                    let mut s = Sprite::new(id, FLASH, Look::picture("st00.akb"), PIECE_DEPTH);
                     s.scale_at = (STRIP.0 / 2.0, STRIP.1 / 2.0);
                     s.turn_at = s.scale_at;
                     p.steps.push(Step::Add(s));
@@ -1012,7 +1015,7 @@ pub fn flash(st: &mut Stage, sub: i32, arg: i32, bg: Option<&str>) {
         6 => {
             let first = p.add_lit(Look::picture("HG011400_01.akb"), 0, 0.0, 0.0);
             let second = p.add_lit(Look::picture("HG011400_02.akb"), 1, 0.0, 0.0);
-            let back = p.add(frozen(bg), 2, 0.0, 0.0);
+            let back = p.add(frozen(bg), BACK_COPY_DEPTH, 0.0, 0.0);
             let g = p.start(vec![
                 (first, vec![Key::new(128).show(true).fade(0, 255)]),
                 (second, vec![Key::new(12).wait(160).wiping(45, true)]),
@@ -1028,8 +1031,19 @@ pub fn flash(st: &mut Stage, sub: i32, arg: i32, bg: Option<&str>) {
     p.done();
 }
 
-/// Depth of the black of sub 1: over every standing picture and text strip.
-const STRIP_DEPTH: i32 = 500;
+/// Depth of the layer sub 6 fades the background copy in on: the script
+/// keeps that layer at 12 whenever it is not busy with something else.
+const BACK_COPY_DEPTH: i32 = 12;
+
+/// Depth of the black of sub 1. The original's sprite sits at depth 0, the
+/// depth of the last standing model slot: over the background and the
+/// strips baked into it, under the models of the slots in front.
+const BLACK_DEPTH: i32 = 0;
+
+/// Depth of the pieces of sub 1. The original gives them the default depth
+/// (-1, no place in the depth list), so they are drawn on the background
+/// layer, below everything that has a depth.
+const PIECE_DEPTH: i32 = -1;
 
 /// Frames the text strip of sub 1 takes.
 pub const PIECE_FRAMES: i32 = 255;
@@ -1172,12 +1186,21 @@ mod tests {
             .iter()
             .find(|s| matches!(s.look, Look::Fill { .. }) && s.owner == FLASH)
             .unwrap();
-        assert!(back.z > LOW);
-        assert!(st
+        // The black is among the standing models at depth 0 and the pieces
+        // lie below it, on the background.
+        assert!(is_low(back) && back.z == 0);
+        let pieces: Vec<_> = st
             .sprites
             .iter()
-            .filter(|s| s.owner == 1000)
-            .all(|s| s.z < back.z));
+            .filter(|s| s.owner == FLASH && matches!(s.look, Look::Picture { .. }))
+            .collect();
+        assert_eq!(pieces.len(), 255);
+        assert!(pieces.iter().all(|s| is_low(s) && s.z < back.z));
+        // The standing strips are not effect sprites: they are drawn
+        // before every effect, so the black darkens them.
+        let strips: Vec<_> = st.sprites.iter().filter(|s| s.owner == 1000).collect();
+        assert!(!strips.is_empty());
+        assert!(strips.iter().all(|s| !is_low(s)));
     }
 
     #[test]
@@ -1332,7 +1355,22 @@ mod tests {
         let mut st = Stage::default();
         flash(&mut st, 6, 0, None);
         assert!(st.sprites.iter().all(|s| s.look != Look::Screen));
-        assert!(st.sprites.iter().any(|s| s.z == 2 && !s.add));
+        assert!(st.sprites.iter().any(|s| s.z == BACK_COPY_DEPTH && !s.add));
+    }
+
+    #[test]
+    fn effects_under_the_companion_are_drawn_before_it() {
+        let low = |z: i32| {
+            let mut s = Sprite::new(1, FLASH, Look::Nothing, z);
+            s.owner = FLASH;
+            is_low(&s)
+        };
+        // Between the standing models, over them but under the companion,
+        // and over the companion.
+        assert!(low(0) && low(3) && low(12) && low(COMPANION_DEPTH - 1));
+        assert!(!low(COMPANION_DEPTH) && !low(500));
+        // The copy of sub 6 and the flashes lie in the middle group.
+        assert!(BACK_COPY_DEPTH > 3 && BACK_COPY_DEPTH < COMPANION_DEPTH);
     }
 
     #[test]
@@ -1343,7 +1381,7 @@ mod tests {
             .sprites
             .iter()
             .find(|s| matches!(s.look, Look::Fill { .. }));
-        assert_eq!(back.map(|s| s.z), Some(STRIP_DEPTH));
+        assert_eq!(back.map(|s| s.z), Some(BLACK_DEPTH));
         run(&mut st, 120);
         assert_eq!(
             st.sprites

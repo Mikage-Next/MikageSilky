@@ -1,5 +1,7 @@
 //! きまぐれテンプテーション: the session's parts that only this game uses.
 
+use crate::games::apeiria::REPLAY_VAR;
+use crate::games::kimaten1::replay::{self, ReplayConfirm};
 use crate::session::{Session, State};
 
 use crate::ui::{bar, Button};
@@ -8,8 +10,7 @@ use crate::Result;
 impl Session {
     /// A right click on a screen that goes by the right-click setting:
     /// buttons put away come back first; during a replay nothing else
-    /// happens (the original asks whether to return to the scene list,
-    /// which is not ported); then the setting decides.
+    /// happens; then the setting decides.
     pub(crate) fn k1_right_click(&mut self) -> Result<()> {
         use crate::games::kimaten1::Click;
         let mode = self.rt.k1_system_mode();
@@ -21,6 +22,8 @@ impl Session {
             let click = s.cancel();
             return self.k1_answer(click);
         }
+        // The screens of a replay ignore it; the message asks (see
+        // `k1_replay_ask`).
         if self.ui.k1_replay {
             return Ok(());
         }
@@ -32,13 +35,86 @@ impl Session {
                 self.rt.xml_set("/Config/AutoRead", on);
             }
             2 => self.k1_answer(bar_click(bar::CONFIG))?,
-            3 => self.rt.k1_flip_config("/Config/OneMes"),
+            3 => self.k1_read_skip_flip(),
             4 if self.ui.has_saves => self.k1_answer(bar_click(bar::LOAD))?,
             4 => self.k1_answer(bar_click(bar::CONFIG))?,
             5 => self.k1_answer(bar_click(bar::SAVE))?,
             _ => {}
         }
         Ok(())
+    }
+
+    /// A right click or Escape at the message of a scene replay asks
+    /// whether to return to the scene list (a hook for the message wait's
+    /// right click). Returns whether it was taken. With the question
+    /// turned off by its tick box, the replay ends at once.
+    pub(crate) fn k1_replay_ask(&mut self) -> Result<bool> {
+        if !self.layout.is_kimaten1()
+            || self.state != State::Text
+            || self.dialog.is_some()
+            || self.screen.is_some()
+            || self.ui.k1_menu.is_some()
+            || self.vm.var_h(REPLAY_VAR).int() != 1
+        {
+            return Ok(false);
+        }
+        let asked = self.rt.k1_dialog_asked(replay::DIALOG);
+        if !asked {
+            self.leave_replay()?;
+            return Ok(true);
+        }
+        let areas = self
+            .rt
+            .assets
+            .data("DIALOG.AREA")
+            .ok()
+            .and_then(|d| silky_format::area::parse(&d).ok())
+            .unwrap_or_default();
+        self.ui.k1_menu = Some(crate::games::kimaten1::Screen::ReplayConfirm(
+            ReplayConfirm::new(areas, asked),
+        ));
+        self.ui.k1_under_since = self.ui.k1_since;
+        self.ui.k1_since = self.ui.clock;
+        self.ui.hover = None;
+        self.frame = None;
+        Ok(true)
+    }
+
+    /// Whether one of the selection screens (action, area, extra, item,
+    /// map) is up with no system screen over it.
+    pub(crate) fn k1_selection_up(&self) -> bool {
+        use crate::games::kimaten1::Screen as K1;
+        self.ui.k1_menu.is_none()
+            && matches!(
+                self.ui.k1,
+                Some(K1::Action(_) | K1::Area(_) | K1::Ex(_) | K1::Item(_) | K1::Map(_))
+            )
+    }
+
+    /// Whether the replay question is up.
+    pub(crate) fn k1_replay_up(&self) -> bool {
+        matches!(
+            self.ui.k1_menu,
+            Some(crate::games::kimaten1::Screen::ReplayConfirm(_))
+        )
+    }
+
+    /// Draws the replay question over the finished frame, if it is up.
+    pub(crate) fn k1_draw_over(&mut self, frame: &mut crate::render::Canvas) -> Result<()> {
+        let Some(s @ crate::games::kimaten1::Screen::ReplayConfirm(_)) = &self.ui.k1_menu else {
+            return Ok(());
+        };
+        let id = |b: Option<Button>| match b {
+            Some(Button::Kimaten1(id)) => Some(id),
+            _ => None,
+        };
+        let look = crate::games::kimaten1::Look {
+            hover: id(self.ui.hover),
+            pressed: id(self.ui.pressed),
+            ms: self.ui.clock.saturating_sub(self.ui.k1_since),
+            text: self.renderer.text(),
+        };
+        s.draw(frame, &mut self.rt.assets, &look)
     }
 
     /// Opens the notebook as a system screen over what is up (the message,
@@ -108,6 +184,12 @@ impl Session {
         // closes with is never an answer to the script.
         if let Some(s) = &mut self.ui.k1_menu {
             let is_book = matches!(s, crate::games::kimaten1::Screen::Notebook(_));
+            // The replay question keeps its tick box in the settings as
+            // soon as it is pressed.
+            let replay_asked = match s {
+                crate::games::kimaten1::Screen::ReplayConfirm(d) => Some(d.asked()),
+                _ => None,
+            };
             let sound = s.take_sound();
             let voice = s.take_voice();
             for (i, v) in s.take_bytes() {
@@ -118,6 +200,16 @@ impl Session {
             }
             self.k1_voice(voice);
             self.frame = None;
+            if let Some(asked) = replay_asked {
+                self.rt.k1_set_dialog_asked(replay::DIALOG, asked);
+                if click == Click::Result(replay::ANSWER_YES) {
+                    self.ui.k1_menu = None;
+                    self.ui.k1_since = self.ui.k1_under_since;
+                    self.ui.hover = None;
+                    self.base = None;
+                    return self.leave_replay();
+                }
+            }
             match click {
                 Click::Close | Click::Result(_) => {
                     self.ui.k1_menu = None;
@@ -273,6 +365,23 @@ impl Session {
         if self.dialog.is_some() || self.screen.is_some() || self.veil.is_some() {
             return None;
         }
+        // The title's own keys put the pointer on its buttons.
+        if let (true, Some(extras), None, None) = (
+            self.layout.is_kimaten1(),
+            self.ui.title,
+            &self.ui.k1_menu,
+            &self.ui.k1,
+        ) {
+            let at = match self.ui.hover {
+                Some(Button::Title(e)) => Some(e),
+                _ => None,
+            };
+            let to = crate::games::kimaten1::title::arrow(extras, at, key);
+            if let Some((x, y)) = to {
+                self.pointer_move(x, y);
+            }
+            return Some(to);
+        }
         let screen = self.ui.k1_menu.as_ref().or(self.ui.k1.as_ref())?;
         // The game's own CG, scene and music screens move the pointer too.
         if screen.is_nanairo_mode() {
@@ -300,5 +409,335 @@ impl Session {
             self.pointer_move(x, y);
         }
         Some(to)
+    }
+
+    /// The read skip button: turns read skip on (unfolding the bar) or
+    /// off. Read skip is a mode: at unread text it waits, lit, and goes
+    /// on at the next line read before.
+    pub(crate) fn k1_read_skip_press(&mut self) {
+        let on = self.ui.k1_read_wait || (self.ui.skip && !self.ui.skip_all);
+        self.ui.k1_read_wait = false;
+        self.ui.skip_all = false;
+        self.skip_to_choice = false;
+        self.ui.auto = false;
+        self.ui.skip = !on;
+        if !on && self.ui.ring_closed {
+            self.ui.ring_closed = false;
+            self.ui.k1_fold = Some((true, self.ui.clock));
+        }
+    }
+
+    /// Read skip reached unread text: it stops there but stays on.
+    pub(crate) fn k1_read_skip_waits(&mut self) {
+        self.ui.k1_read_wait =
+            self.layout.is_kimaten1() && !self.ui.skip_all && !self.skip_to_choice;
+    }
+
+    /// Read skip that waits goes on at a line read before. A selection
+    /// ends it unless skipping is kept after choices.
+    fn k1_read_skip_goes_on(&mut self) {
+        if !self.ui.k1_read_wait {
+            return;
+        }
+        let at_choice = !self.ui.choices.is_empty() || self.ui.k1.is_some();
+        if self.state == State::Title {
+            // The title and its extras leave the mode as it is.
+        } else if at_choice && !self.rt.system.settings.keep_skip_after_choices {
+            self.ui.k1_read_wait = false;
+        } else if self.state == State::Text && self.rt.read_before && !self.ui.skip {
+            self.ui.k1_read_wait = false;
+            self.ui.skip = true;
+        }
+    }
+
+    /// A right click at a message first turns off read skip, auto read or
+    /// skipping, if one is on, and does nothing else.
+    pub(crate) fn k1_modes_off(&mut self) -> bool {
+        if !self.layout.is_kimaten1() || !(self.ui.skip || self.ui.auto || self.ui.k1_read_wait) {
+            return false;
+        }
+        self.ui.k1_read_wait = false;
+        self.ui.skip = false;
+        self.ui.skip_all = false;
+        self.skip_to_choice = false;
+        self.ui.auto = false;
+        true
+    }
+
+    /// F1 (a key of the game's menu bar) turns auto read on or off, with
+    /// no sound.
+    pub(crate) fn k1_f1(&mut self) {
+        if !self.layout.is_kimaten1() || self.ui.title.is_some() {
+            return;
+        }
+        self.ui.auto = !self.ui.auto;
+        self.ui.skip = false;
+        self.ui.k1_read_wait = false;
+        self.shown_ms = 0;
+        self.frame = None;
+    }
+
+    /// The sound of a press on the message window's bar or on the title,
+    /// before the press is carried out. The screens of the game play
+    /// their own.
+    pub(crate) fn k1_press_sound(&mut self, b: Button) {
+        if !self.layout.is_kimaten1() {
+            return;
+        }
+        let file = match b {
+            // A running jump takes no press on skip all (the jump goes on).
+            Button::Bar(crate::ui::bar::SKIP_ALL) if self.ui.skip && self.skip_to_choice => return,
+            Button::Bar(action) => crate::games::kimaten1::window::press_sound(action),
+            Button::Title(_) => crate::games::kimaten1::chrome::OK_SOUND,
+            _ => return,
+        };
+        let _ = self.rt.play_sound(file);
+    }
+
+    /// The settings just opened: they show the page they were last left
+    /// on, or `page` (true: the sound page) when given.
+    pub(crate) fn k1_settings_opened(&mut self, page: Option<bool>) {
+        if !self.layout.is_kimaten1() {
+            return;
+        }
+        let sound = page.unwrap_or_else(|| self.rt.k1_top_page_sound());
+        if let Some(crate::screens::Screen::Settings(s)) = &mut self.screen {
+            s.page = if sound {
+                crate::menus::Page::Sound
+            } else {
+                crate::menus::Page::System
+            };
+        }
+        self.rt.k1_set_top_page(sound);
+    }
+
+    /// The settings or sound button of a screen's bar: the settings open
+    /// on that page.
+    pub(crate) fn k1_open_settings(&mut self, sound: bool) {
+        self.open_system(crate::games::doukyuusei::room::Sys::Settings);
+        self.k1_settings_opened(Some(sound));
+    }
+
+    /// The settings turned to another page; it is the one they open on
+    /// next time.
+    pub(crate) fn k1_keep_settings_page(&mut self, sound: bool) {
+        if self.layout.is_kimaten1() {
+            self.rt.k1_set_top_page(sound);
+        }
+    }
+
+    /// Works out the state of the window bar's buttons from what the
+    /// engine knows now; true when one changed.
+    pub(crate) fn k1_refresh_bar(&mut self) -> bool {
+        use crate::games::kimaten1::window::{cells, Facts};
+        self.k1_read_skip_goes_on();
+        self.k1_keep_read_skip();
+        let jumping = self.skip_to_choice;
+        let f = Facts {
+            skipping: self.ui.skip && (self.ui.skip_all || jumping),
+            read_skip: (self.ui.skip && !self.ui.skip_all && !jumping) || self.ui.k1_read_wait,
+            read: self.rt.read_before,
+            choice: !self.ui.choices.is_empty(),
+            replay: self.ui.k1_replay,
+            no_jump: self.vm.var_h(68).int() != 0,
+            log: !self.log.is_empty(),
+            saves: self.ui.has_saves,
+            quick: self.ui.has_quick,
+            notebook: self.ui.notebook,
+            auto: self.ui.auto,
+            loop_voice: self.ui.loop_voice,
+        };
+        let c = Some(cells(&f));
+        std::mem::replace(&mut self.ui.k1_bar, c) != c
+    }
+
+    /// Read skip turned on or off by the right-click setting: as its
+    /// button, but the bar stays as it is (folded or not).
+    pub(crate) fn k1_read_skip_flip(&mut self) {
+        let (closed, fold) = (self.ui.ring_closed, self.ui.k1_fold);
+        self.k1_read_skip_press();
+        self.ui.ring_closed = closed;
+        self.ui.k1_fold = fold;
+    }
+
+    /// The fold button was pressed: the bar's state is kept
+    /// (`/Config/MesWnd/WndOpen`). Unfolding by turning read skip or skip
+    /// all on is not kept.
+    pub(crate) fn k1_bar_folded(&mut self) {
+        if self.layout.is_kimaten1() {
+            self.k1_keep_bar_open(!self.ui.ring_closed);
+        }
+    }
+
+    fn k1_keep_bar_open(&mut self, open: bool) {
+        self.rt.xml_set("/Config/MesWnd/WndOpen", open as i32);
+        let st = &mut self.rt.system.settings;
+        if st.bar_open != open {
+            st.bar_open = open;
+            self.rt.system_changed = true;
+        }
+    }
+
+    /// Read skip is `/Config/OneMes`. The value is kept in the file, but
+    /// neither a new start nor a load takes it up. The title leaves it as
+    /// it is.
+    fn k1_keep_read_skip(&mut self) {
+        if self.state == State::Title {
+            return;
+        }
+        let on =
+            (self.ui.skip && !self.ui.skip_all && !self.skip_to_choice) || self.ui.k1_read_wait;
+        self.rt.xml_set("/Config/OneMes", on as i32);
+    }
+
+    /// The window opens with the bar folded or not, as kept.
+    pub(crate) fn k1_take_kept(&mut self) {
+        if !self.layout.is_kimaten1() {
+            return;
+        }
+        self.ui.ring_closed = !self.rt.system.settings.bar_open;
+        self.k1_sync_continue();
+    }
+
+    /// The save folder was set and the settings read.
+    pub(crate) fn k1_saves_set(&mut self) {
+        self.k1_take_kept();
+        self.k1_display_start();
+    }
+
+    /// A save was made in `slot`: a manual or quick save becomes the
+    /// latest one, which the title's continue loads.
+    pub(crate) fn k1_saved(&mut self, slot: &str) {
+        use crate::save::Kind;
+        if !self.layout.is_kimaten1() || matches!(Kind::of(slot), Some((Kind::Auto, _)) | None) {
+            return;
+        }
+        self.rt.system.latest_save = Some(slot.to_string());
+        self.rt.system_changed = true;
+        self.k1_sync_continue();
+    }
+
+    /// A save was deleted (`None`: all of them). Deleting the latest one
+    /// leaves continue with nothing to load.
+    pub(crate) fn k1_save_deleted(&mut self, slot: Option<&str>) {
+        if !self.layout.is_kimaten1() {
+            return;
+        }
+        let latest = &mut self.rt.system.latest_save;
+        if latest.is_some() && (slot.is_none() || latest.as_deref() == slot) {
+            *latest = None;
+            self.rt.system_changed = true;
+        }
+        self.k1_sync_continue();
+    }
+
+    /// The slot the title's continue loads, if there is a latest save.
+    pub(crate) fn k1_latest_slot(&self) -> Option<String> {
+        if !self.layout.is_kimaten1() {
+            return None;
+        }
+        self.rt.system.latest_save.clone()
+    }
+
+    /// Continue is lit by the record of the latest save, not by any save.
+    pub(crate) fn k1_sync_continue(&mut self) {
+        if !self.layout.is_kimaten1() {
+            return;
+        }
+        let id = crate::ui::title::CONTINUE;
+        let locked = &mut self.ui.locked_titles;
+        locked.retain(|&t| t != id);
+        if self.rt.system.latest_save.is_none() {
+            locked.push(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::display::{Display, Request};
+    use crate::session::Session;
+    use crate::ui::title::CONTINUE;
+
+    /// A session of the game, or `None` without the game folder
+    /// (`SILKY_KIMATEN1`).
+    fn session() -> Option<Session> {
+        let folder = std::env::var("SILKY_KIMATEN1").ok()?;
+        let game = silky_format::game::Game::open(&folder).unwrap();
+        let config = crate::host::Config {
+            language: crate::assets::Language::Japanese,
+            ..Default::default()
+        };
+        Some(Session::new(game, config, None, "start.mes").unwrap())
+    }
+
+    #[test]
+    fn continue_follows_the_latest_save_record() {
+        let Some(mut s) = session() else { return };
+        s.rt.system.latest_save = None;
+        s.k1_sync_continue();
+        assert!(s.ui.locked_titles.contains(&CONTINUE));
+        s.k1_saved("save003");
+        assert!(!s.ui.locked_titles.contains(&CONTINUE));
+        assert_eq!(s.k1_latest_slot().as_deref(), Some("save003"));
+        // The auto save does not count; the quick save does.
+        s.k1_saved("auto01");
+        assert_eq!(s.k1_latest_slot().as_deref(), Some("save003"));
+        s.k1_saved("quick");
+        assert_eq!(s.k1_latest_slot().as_deref(), Some("quick"));
+        // Deleting another slot leaves it; deleting that one clears it.
+        s.k1_save_deleted(Some("save003"));
+        assert!(!s.ui.locked_titles.contains(&CONTINUE));
+        s.k1_save_deleted(Some("quick"));
+        assert!(s.ui.locked_titles.contains(&CONTINUE));
+        assert_eq!(s.k1_latest_slot(), None);
+        s.k1_saved("save001");
+        s.k1_save_deleted(None);
+        assert_eq!(s.k1_latest_slot(), None);
+    }
+
+    #[test]
+    fn the_fold_is_kept_and_read_skip_is_not_taken_up() {
+        let Some(mut s) = session() else { return };
+        s.rt.system.settings.bar_open = false;
+        s.k1_take_kept();
+        assert!(s.ui.ring_closed && !s.ui.k1_read_wait && !s.ui.skip);
+        // The fold button keeps the bar's state.
+        s.ui.ring_closed = false;
+        s.k1_bar_folded();
+        assert!(s.rt.system.settings.bar_open);
+        // The right-click setting's read skip leaves the bar folded.
+        s.ui.ring_closed = true;
+        s.rt.system.settings.bar_open = false;
+        s.k1_read_skip_flip();
+        assert!(s.ui.skip && s.ui.ring_closed && !s.rt.system.settings.bar_open);
+        s.k1_read_skip_flip();
+        assert!(!s.ui.skip && s.ui.ring_closed);
+    }
+
+    #[test]
+    fn skip_all_leaves_a_running_jump_alone() {
+        let Some(mut s) = session() else { return };
+        s.ui.skip = true;
+        s.skip_to_choice = true;
+        s.press(crate::ui::Button::Bar(crate::ui::bar::SKIP_ALL))
+            .unwrap();
+        assert!(s.ui.skip && s.skip_to_choice && !s.ui.skip_all);
+    }
+
+    #[test]
+    fn full_screen_is_kept_from_one_run_to_the_next() {
+        let Some(mut s) = session() else { return };
+        s.rt.system.settings.full_screen = true;
+        s.k1_display_start();
+        assert_eq!(
+            s.take_window_requests(),
+            vec![Request::Display(Display::FullScreen)]
+        );
+        assert_eq!(s.display().0, Display::FullScreen);
+        s.display_changed(Display::Windowed);
+        assert!(!s.rt.system.settings.full_screen);
+        s.k1_display_start();
+        assert!(s.take_window_requests().is_empty());
     }
 }

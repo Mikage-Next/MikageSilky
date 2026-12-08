@@ -150,7 +150,7 @@ impl Runtime {
             PICTURE => self.apeiria_picture(vm, c),
             LONG_VOICE => self.long_voice(c),
             // (file): a picture changes a set time into the voice line
-            // (see [`super::vo`]); 1 ends the change at once.
+            // (see [`super::vo`]); 1 cancels it: nothing is applied.
             VOICE_PICTURE if c.sub == 0 => {
                 let steps = c
                     .str(0)
@@ -161,9 +161,8 @@ impl Runtime {
                 self.done()
             }
             VOICE_PICTURE if c.sub == 1 => {
-                for (_, step) in std::mem::take(&mut self.vo_steps) {
-                    step.apply(&mut self.scene);
-                }
+                self.vo_steps.clear();
+                self.vo_cancel = true;
                 self.done()
             }
             // (a, b, file) returns a timer, 1 stops one, 10 restarts one,
@@ -237,13 +236,26 @@ impl Runtime {
             // Set up calls of the library script (1003), and Casablanca's
             // 991, which has no slides to show.
             991 | 1003 => self.done(),
-            // (file) / (): a movie of a character changing clothes over
-            // the scene (`chNN_chg.vsd`), played when movies are on; 1
-            // closes it. Not played: the scene stays as with movies off,
-            // and `Movie.3` answers 1 as if it had played.
-            CHANGE_MOVIE if matches!(c.sub, 0 | 1) => {
-                self.movie_unplayed = c.sub == 0;
+            // (file): a movie of a character changing clothes over the
+            // scene (`chNN_chg.vsd`), played when movies are on and the
+            // scene skip is off. It runs by itself; `Movie.3` waits for
+            // its end.
+            CHANGE_MOVIE if c.sub == 0 => {
+                if !self.scene_skip() {
+                    self.movie = Some(c.str(0)?);
+                    self.movie_layer = true;
+                }
                 self.done()
+            }
+            // (): the movie's layer fades out over 32 frames while the
+            // script waits (a click does not cut it), then the movie is
+            // stopped.
+            CHANGE_MOVIE if c.sub == 1 => {
+                self.movie = None;
+                self.movie_layer = false;
+                let ms = self.scene.panels.cover_out();
+                self.k1_hold = ms > 0;
+                self.live_wait(ms)
             }
             // (): the list of conclusions drawn into the background
             // layer (see [`super::panels::CONCLUSIONS_SHEET`]).
@@ -662,18 +674,20 @@ impl Runtime {
                 }
                 0
             }
-            // (frames, rule, file) and (frames, file): the picture fades
-            // in while the script waits (the rule is not used).
+            // (frames, rule, file) and (frames, file): the script waits
+            // `frames` frames (the rule is not used). Sub 4 fades the
+            // picture into the layer; sub 3 shows nothing and copies it in
+            // at the end.
             (3, 3) | (4, 2) => {
                 let file = c.str(c.args.len() - 1)?;
                 let frames = c.int(0);
-                let on_screen = c.sub == 3;
+                let unseen = c.sub == 3;
                 let height = self.picture_height(&file);
                 self.scene
                     .panels
                     .slides
                     .as_mut()
-                    .map_or(0, |s| s.fade(file, height, frames, on_screen))
+                    .map_or(0, |s| s.fade(file, height, frames, unseen))
             }
             // (file): a picture over the slides blinks until sub 6.
             (5, 1) => {
@@ -683,9 +697,10 @@ impl Runtime {
                 }
                 0
             }
+            // (): the running scroll or blink goes to its end.
             (6, 0) => {
                 if let Some(s) = &mut self.scene.panels.slides {
-                    s.stop();
+                    s.flush();
                 }
                 0
             }
@@ -701,7 +716,7 @@ impl Runtime {
             (8, 1) => {
                 let panels = &mut self.scene.panels;
                 if let Some(s) = &mut panels.slides {
-                    s.stop();
+                    s.flush();
                     panels.slides_kept = Some(s.shot());
                 }
                 0
@@ -737,7 +752,80 @@ impl Runtime {
             }
             _ => return None,
         };
+        // The fades (3, 4, 7) and the waited scroll (10) take no click: it
+        // neither cuts them nor is kept for later.
+        self.k1_hold = wait > 0;
         self.live_wait(wait)
+    }
+
+    /// `MesWnd.2(0)`: the message window with its text, name plate and
+    /// portrait fades away over 12 frames while the script waits (a click
+    /// does not cut it), the ring of buttons folding into the ball; then
+    /// it is gone. With no window up, or with the scene skip on, it goes at
+    /// once (`None`: the common handling).
+    pub(crate) fn apeiria_window_out(&mut self) -> Option<silky_vm::Result<Flow>> {
+        self.scene.panels.window_away = true;
+        if self.scene.text.is_none() || self.scene_skip() {
+            return None;
+        }
+        let t = Tween::once(super::panels::WINDOW_FADE_FRAMES, 255, 0);
+        let ms = t.length_ms();
+        self.scene.panels.window_fade = Some(t);
+        self.scene.panels.window_coming = false;
+        self.then = Some(FollowUp::ApeiriaWindowGone);
+        self.k1_hold = true;
+        self.live_wait(ms)
+    }
+
+    /// The window's fade-out is over: the window and its text go.
+    pub(crate) fn apeiria_window_gone(&mut self) {
+        self.scene.panels.window_fade = None;
+        self.scene.text = None;
+        self.scene.speaker = None;
+        self.scene.speaker_name = None;
+        self.scene.speaker_hero = false;
+    }
+
+    /// The window comes back after `MesWnd.2(0)`: with a message (`text`
+    /// and its index) or by `MesWnd.2(1)` (`None`). It fades in over 12
+    /// frames, empty, with its name plate and portrait, the ring of
+    /// buttons unfolding from the ball, while the script waits (a click
+    /// does not cut it); then the text starts. With the scene skip on it
+    /// is there at once. `None` when the window was not away.
+    pub(crate) fn apeiria_window_in(
+        &mut self,
+        message: Option<(&str, usize)>,
+    ) -> Option<silky_vm::Result<Flow>> {
+        if !std::mem::take(&mut self.scene.panels.window_away) {
+            return None;
+        }
+        let message = message.map(|(t, i)| (t.to_string(), i));
+        if self.scene_skip() {
+            return match message {
+                Some(_) => None,
+                None => {
+                    self.scene.text = Some(String::new());
+                    self.done()
+                }
+            };
+        }
+        let t = Tween::once(super::panels::WINDOW_FADE_FRAMES, 0, 255);
+        let ms = t.length_ms();
+        self.scene.panels.window_fade = Some(t);
+        self.scene.panels.window_coming = true;
+        self.scene.text = Some(String::new());
+        self.scene.panels.window_message = message;
+        self.then = Some(FollowUp::ApeiriaWindowIn);
+        self.k1_hold = true;
+        self.live_wait(ms)
+    }
+
+    /// The window's fade-in is over: the message it came back for, if
+    /// any (text and index).
+    pub(crate) fn apeiria_window_back(&mut self) -> Option<(String, usize)> {
+        self.scene.panels.window_fade = None;
+        self.scene.panels.window_coming = false;
+        self.scene.panels.window_message.take()
     }
 
     /// `Game.10`, the message window portrait, as far as it differs from

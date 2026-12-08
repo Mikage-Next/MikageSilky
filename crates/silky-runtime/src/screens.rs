@@ -544,6 +544,9 @@ pub enum Action {
     /// 景の海のアペイリア: leave the scene being replayed for the scene
     /// list.
     ReplayReturn,
+    /// なないろリンカネーション: the cancel in a replay marked 2 in
+    /// variable H 69, asked with the question of the load.
+    ReplayEnd,
     /// 先輩が私の妄想にドージンする: leave the replay from the doujinshi
     /// screen, asked as the return to the title.
     ComicReturn,
@@ -556,7 +559,7 @@ impl Action {
         match self {
             Action::Save(None) => question::SAVE,
             Action::Save(Some(_)) => question::OVERWRITE,
-            Action::Load(_) => question::LOAD,
+            Action::Load(_) | Action::ReplayEnd => question::LOAD,
             Action::Delete(_) => question::DELETE,
             Action::DeleteAll => question::DELETE_ALL,
             Action::Jump(_) => question::JUMP,

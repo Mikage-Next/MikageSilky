@@ -10,6 +10,7 @@ use super::itemsel::ItemSelect;
 use super::map::Map;
 use super::notebook::{Notebook, Voice};
 use super::omake::{Music, Omake};
+use super::replay::ReplayConfirm;
 use super::staff::Staff;
 use super::viewer::Viewer;
 use crate::assets::Assets;
@@ -70,6 +71,8 @@ pub enum Screen {
     Viewer(Box<Viewer>),
     /// The staff roll (`Game.990`).
     Staff(Staff),
+    /// "Return to the scene list?" over the message window of a replay.
+    ReplayConfirm(ReplayConfirm),
 }
 
 impl Screen {
@@ -114,6 +117,7 @@ impl Screen {
             Screen::NanairoScene(o) => o.hit(x, y),
             Screen::Viewer(v) => v.hit(x, y),
             Screen::Staff(s) => s.hit(x, y),
+            Screen::ReplayConfirm(d) => d.hit(x, y),
         }
     }
 
@@ -132,7 +136,7 @@ impl Screen {
             Screen::NanairoCg(o) => o.enabled(id),
             Screen::NanairoScene(o) => o.enabled(id),
             Screen::Viewer(v) => v.enabled(id),
-            Screen::Staff(_) => true,
+            Screen::Staff(_) | Screen::ReplayConfirm(_) => true,
         }
     }
 
@@ -164,6 +168,7 @@ impl Screen {
             Screen::NanairoScene(o) => o.click(id),
             Screen::Viewer(v) => v.click(id),
             Screen::Staff(s) => s.click(id),
+            Screen::ReplayConfirm(d) => d.click(id),
         }
     }
 
@@ -192,6 +197,7 @@ impl Screen {
             Screen::NanairoCg(o) => o.cancel(),
             Screen::NanairoScene(o) => o.cancel(),
             Screen::Viewer(v) => v.cancel(),
+            Screen::ReplayConfirm(d) => d.cancel(),
             _ => Click::None,
         }
     }
@@ -210,6 +216,12 @@ impl Screen {
         }
     }
 
+    /// Whether the screen is drawn over the message window and its bar
+    /// (the rest take the window away).
+    pub fn over_window(&self) -> bool {
+        matches!(self, Screen::ReplayConfirm(_))
+    }
+
     /// Whether the buttons are put away by a right click.
     pub fn hidden(&self) -> bool {
         match self {
@@ -225,7 +237,6 @@ impl Screen {
     pub fn take_bytes(&mut self) -> Vec<(usize, u8)> {
         match self {
             Screen::Action(s) => s.take_bytes(),
-            Screen::Map(m) => m.take_bytes(),
             Screen::Notebook(n) => n.take_bytes(),
             Screen::Omake(o) => o.take_bytes(),
             Screen::Doujin(o) => o.take_bytes(),
@@ -250,6 +261,7 @@ impl Screen {
             Screen::NanairoScene(o) => o.take_sound(),
             Screen::Viewer(v) => v.take_sound(),
             Screen::Staff(_) => None,
+            Screen::ReplayConfirm(d) => d.take_sound(),
         }
     }
 
@@ -269,6 +281,7 @@ impl Screen {
             Screen::NanairoScene(o) => o.draw(canvas, assets, look),
             Screen::Viewer(v) => v.draw(canvas, assets, look),
             Screen::Staff(s) => s.draw(canvas, assets, look),
+            Screen::ReplayConfirm(d) => d.draw(canvas, assets, look),
         }
     }
 
@@ -289,6 +302,7 @@ impl Screen {
             Screen::NanairoScene(o) => (o.auto_pick(), "nscene"),
             Screen::Viewer(v) => (v.auto_pick(), "viewer"),
             Screen::Staff(_) => (Some(super::staff::END_NOW), "staff"),
+            Screen::ReplayConfirm(_) => (Some(super::replay::YES), "replay"),
         }
     }
 
@@ -296,7 +310,6 @@ impl Screen {
     /// mode).
     pub fn press_at(&mut self, id: i32, x: i32, y: i32) {
         match self {
-            Screen::Map(m) => m.press_at(id, x, y),
             Screen::Notebook(n) => n.press_at(id, x, y),
             Screen::Omake(o) => o.press_at(id, x, y),
             Screen::Doujin(o) => o.press_at(id, x, y),
@@ -306,11 +319,10 @@ impl Screen {
         }
     }
 
-    /// The notebook this screen is, or the one the map has open.
+    /// The notebook this screen is.
     pub fn notebook(&self) -> Option<&Notebook> {
         match self {
             Screen::Notebook(n) => Some(n),
-            Screen::Map(m) => m.book(),
             _ => None,
         }
     }
@@ -344,7 +356,6 @@ impl Screen {
     /// has something to scroll.
     pub fn wheel(&mut self, up: bool) -> bool {
         match self {
-            Screen::Map(m) => m.wheel(up),
             Screen::Notebook(n) => n.wheel(up),
             Screen::Viewer(v) => v.wheel(up),
             _ => false,
@@ -469,6 +480,7 @@ impl Screen {
             Screen::NanairoMusic(o) => o.animating(ms),
             Screen::NanairoCg(o) => o.animating(ms),
             Screen::NanairoScene(o) => o.animating(ms),
+            Screen::ReplayConfirm(d) => d.animating(ms),
             _ => false,
         }
     }
@@ -485,6 +497,7 @@ impl Screen {
                 | Screen::Item(_)
                 | Screen::Map(_)
                 | Screen::Notebook(_)
+                | Screen::ReplayConfirm(_)
         ) && self.animating(ms)
     }
 
@@ -529,7 +542,6 @@ impl Screen {
     /// What the screen asks of the voice channel (taken once).
     pub fn take_voice(&mut self) -> Option<Voice> {
         match self {
-            Screen::Map(m) => m.take_voice(),
             Screen::Notebook(n) => n.take_voice(),
             _ => None,
         }
@@ -538,7 +550,6 @@ impl Screen {
     /// Whether the screen waits for the voice line it started to end.
     pub fn voice_wait(&self) -> bool {
         match self {
-            Screen::Map(m) => m.voice_wait(),
             Screen::Notebook(n) => n.voice_wait(),
             _ => false,
         }
@@ -548,7 +559,6 @@ impl Screen {
     /// the next line with [`Self::take_voice`]).
     pub fn voice_ended(&mut self) -> bool {
         match self {
-            Screen::Map(m) => m.voice_ended(),
             Screen::Notebook(n) => n.voice_ended(),
             _ => false,
         }

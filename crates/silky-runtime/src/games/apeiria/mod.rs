@@ -17,7 +17,7 @@ mod render;
 pub(crate) mod session;
 pub mod slides;
 pub mod staff;
-mod ui;
+pub mod ui;
 pub mod vo;
 
 /// Variable H 69: 1 while the scene list replays a scene.

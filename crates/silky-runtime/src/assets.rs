@@ -168,6 +168,12 @@ impl Assets {
         Ok(img)
     }
 
+    /// Keeps a picture made while playing (one not in the archives) under
+    /// `name`, so that sprites can show it by name.
+    pub(crate) fn keep_image(&mut self, name: &str, img: Arc<Image>) {
+        self.images.insert(with_ext(name).to_ascii_lowercase(), img);
+    }
+
     /// Drops cached images, e.g. between scenes.
     pub fn clear_cache(&mut self) {
         self.images.clear();

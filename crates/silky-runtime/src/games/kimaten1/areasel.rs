@@ -101,6 +101,7 @@ impl AreaSelect {
 
     pub fn click(&mut self, id: i32) -> Click {
         if let Some(c) = chrome::bar_click(id) {
+            self.sound = chrome::bar_sound(chrome::BarKind::Action, id);
             return c;
         }
         if id == BACK {

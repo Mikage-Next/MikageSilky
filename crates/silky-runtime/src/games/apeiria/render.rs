@@ -18,7 +18,6 @@ impl Renderer {
         assets: &mut Assets,
     ) -> Result<()> {
         use crate::games::apeiria::panels::*;
-        self.draw_slides(canvas, p, assets)?;
         if let Some(s) = &p.swarm {
             let spots = spots(s.shown.len());
             let f = s.factor();
@@ -176,13 +175,32 @@ impl Renderer {
         Ok(())
     }
 
-    /// The explanation slides (`Game.991`): their background, the layer's
-    /// picture at its place, and the picture over it.
+    /// The layer of a clothes-change movie (`Game.999`): the movie's last
+    /// picture over the whole scene, fading out when the script says.
+    pub(crate) fn draw_movie_cover(
+        &mut self,
+        canvas: &mut Canvas,
+        p: &crate::games::apeiria::panels::Panels,
+    ) {
+        if let Some(c) = &p.movie_cover {
+            let a = c.out.as_ref().map_or(255, |t| t.value());
+            let part = (0, 0, c.image.width, c.image.height);
+            canvas.draw_part(&c.image, part, 0, 0, false, a);
+        }
+    }
+
+    /// The explanation slides (`Game.991`). The slides' sprites lie under
+    /// the standing characters, the background picture lowest, then the
+    /// layer, then the blinking picture. With `kept` what a dropped slide
+    /// left in the background is drawn (right over the background); without
+    /// it the live slides are: their background, the layer's picture at its
+    /// place, and the picture over it.
     pub(crate) fn draw_slides(
         &mut self,
         canvas: &mut Canvas,
         p: &crate::games::apeiria::panels::Panels,
         assets: &mut Assets,
+        kept: bool,
     ) -> Result<()> {
         use crate::games::apeiria::slides::{Slides, BACKGROUNDS};
         // Draws lines `rows` of a picture whose top sits at `at`, as far
@@ -208,25 +226,40 @@ impl Renderer {
             fading: Option<(&str, u32, (i32, i32), u8)>,
         ) -> Result<()> {
             let cover = fading.map_or(0, |f| f.1);
+            // The layer's lines under the new picture, as the layer holds
+            // them: what no picture copied is nothing.
+            let mut old = Image {
+                width: 1280,
+                height: cover,
+                rgba: vec![0; 1280 * cover as usize * 4],
+            };
             for (i, (name, h)) in pictures.iter().enumerate() {
                 let lo = pictures.get(i + 1).map_or(0, |p| p.1);
                 let img = assets.image(name)?;
                 if fading.is_some() && lo < cover {
-                    // Where the new picture comes, this one goes.
-                    let a = fading.map_or(255, |f| 255 - f.3);
-                    put(canvas, &img, at, (lo, cover.min(*h)), a);
+                    // Where the new picture comes, this one is taken into
+                    // the cross-fade; below it, it stays as it is.
+                    let w = img.width.min(1280) as usize;
+                    for y in lo..cover.min(*h).min(img.height) {
+                        let (s, d) = (y as usize * img.width as usize * 4, y as usize * 1280 * 4);
+                        old.rgba[d..d + w * 4].copy_from_slice(&img.rgba[s..s + w * 4]);
+                    }
                     put(canvas, &img, at, (cover.max(lo), *h), 255);
                 } else {
                     put(canvas, &img, at, (lo, *h), 255);
                 }
             }
             if let Some((name, h, at, a)) = fading {
-                put(canvas, &assets.image(name)?, at, (0, h), a);
+                // Each channel, alpha too, goes linearly from the old line
+                // to the new one.
+                let new = assets.image(name)?;
+                let mixed = Arc::new(cross_fade(&old, &new, a));
+                put(canvas, &mixed, at, (0, h), 255);
             }
             Ok(())
         }
         // What an earlier slide left in the scene.
-        if let Some(k) = &p.slides_kept {
+        if let Some(k) = p.slides_kept.as_ref().filter(|_| kept) {
             canvas.draw(
                 &assets.image(BACKGROUNDS[k.kind.clamp(0, 1) as usize])?,
                 0,
@@ -246,21 +279,14 @@ impl Renderer {
                 None,
             )?;
         }
-        let Some(s) = p.slides.as_ref() else {
+        let Some(s) = p.slides.as_ref().filter(|_| !kept) else {
             return Ok(());
         };
         let layer = |canvas: &mut Canvas, s: &Slides, assets: &mut Assets| -> Result<()> {
             let at = s.position();
-            match &s.fade_in {
-                // A picture fading in on the screen's corner (sub 3) goes
-                // over the layer; one fading in the layer (sub 4) takes
-                // its place.
-                Some(f) if f.on_screen => {
-                    stack(canvas, assets, &s.pictures, at, None)?;
-                    let img = assets.image(&f.picture)?;
-                    put(canvas, &img, (0, 0), (0, f.height), f.alpha());
-                    Ok(())
-                }
+            // A picture fading in the layer (sub 4) takes its place; one
+            // of sub 3 is not drawn until it is copied in.
+            match s.visible_fade() {
                 Some(f) => {
                     let new = (f.picture.as_str(), f.height, at, f.alpha());
                     stack(canvas, assets, &s.pictures, at, Some(new))
@@ -401,6 +427,7 @@ impl Renderer {
         &mut self,
         canvas: &mut Canvas,
         holo: &crate::games::apeiria::holo::Holo,
+        fade: Option<&crate::games::apeiria::vo::Fade>,
         assets: &mut Assets,
     ) -> Result<()> {
         use crate::games::apeiria::holo::{cut, PANEL_SIZE};
@@ -416,7 +443,28 @@ impl Renderer {
             lights: None,
             ..holo.clone()
         };
+        let old = fade.and_then(|f| Some((f.holo.as_ref()?, f.level())));
         let img = match &self.holo {
+            // A voice line's new picture crossing over the old one.
+            _ if old.is_some() => {
+                let (old, level) = old.expect("checked");
+                let picture = |body: &str, faces: &[String], assets: &mut Assets| {
+                    let body = assets.image(body)?;
+                    let mut c = Canvas::from_rgba(body.width, body.height, body.rgba.clone());
+                    for f in faces {
+                        let face = assets.image(f)?;
+                        overlay_rgba(&mut c, &face);
+                    }
+                    Ok::<_, crate::Error>(Image {
+                        width: c.width,
+                        height: c.height,
+                        rgba: c.rgba,
+                    })
+                };
+                let from = picture(&old.body, &old.faces, assets)?;
+                let to = picture(&holo.body, &holo.faces, assets)?;
+                cut(&cross_fade(&from, &to, level), holo.window(), holo.alpha())
+            }
             Some((k, img)) if *k == key => img.clone(),
             _ => {
                 let body = assets.image(&holo.body)?;
@@ -517,5 +565,68 @@ impl Renderer {
             let (x, y) = (pos.0 + CAP as i32, pos.1 + 17);
             tr.draw_line(canvas, name, x as f32, y as f32 + 21.0, NAME_SIZE, [255; 4]);
         }
+    }
+}
+
+/// A picture of a layer turning into another: per channel, alpha included,
+/// the old one's `255 - a` and the new one's `a` parts added up, the parts
+/// being `x * y / 255` rounded down. Where the old picture is smaller it
+/// counts as nothing.
+pub(crate) fn cross_fade(old: &Image, new: &Image, a: u8) -> Image {
+    let part = |x: u8, y: u32| (x as u32 * y / 255) as u8;
+    let (keep, add) = (255 - a as u32, a as u32);
+    let mut rgba = Vec::with_capacity(new.rgba.len());
+    for y in 0..new.height {
+        for x in 0..new.width {
+            let n = (y * new.width + x) as usize * 4;
+            let o = (y < old.height && x < old.width).then(|| (y * old.width + x) as usize * 4);
+            for k in 0..4 {
+                let from = o.map_or(0, |o| old.rgba[o + k]);
+                rgba.push(part(from, keep).wrapping_add(part(new.rgba[n + k], add)));
+            }
+        }
+    }
+    Image {
+        width: new.width,
+        height: new.height,
+        rgba,
+    }
+}
+
+impl Renderer {
+    /// A voice line's new event picture (with its difference pictures)
+    /// coming in over the old one, above the characters.
+    pub(crate) fn apeiria_vo_picture(
+        &mut self,
+        canvas: &mut Canvas,
+        scene: &crate::scene::Scene,
+        assets: &mut Assets,
+    ) -> Result<()> {
+        let Some(fade) = scene.vo_fade.as_ref().filter(|f| f.picture.is_some()) else {
+            return Ok(());
+        };
+        let (w, h) = self.size();
+        let mut layer = Canvas::from_rgba(w, h, vec![0; w as usize * h as usize * 4]);
+        if let Some(bg) = &scene.background {
+            let img = assets.image(bg)?;
+            let x = (w as i32 - img.width as i32) / 2 + scene.background_offset.0;
+            let y = (h as i32 - img.height as i32) / 2 + scene.background_offset.1;
+            match scene.background_zoom {
+                0 | 100 => layer.draw(&img, x, y, false),
+                z if z > 100 => layer.draw_zoomed(&img, x as f32, y as f32, z as f32 / 100.0),
+                z => layer.draw_scaled(&img, x as f32, y as f32, z as f32 / 100.0),
+            }
+        }
+        for name in scene.overlays.values() {
+            let img = assets.image(name)?;
+            layer.draw(&img, 0, 0, true);
+        }
+        let img = Arc::new(Image {
+            width: w,
+            height: h,
+            rgba: layer.rgba,
+        });
+        canvas.draw_part(&img, (0, 0, w, h), 0, 0, false, fade.picture_alpha());
+        Ok(())
     }
 }

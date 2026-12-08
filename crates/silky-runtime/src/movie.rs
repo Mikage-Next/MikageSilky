@@ -197,3 +197,27 @@ impl Movie {
         changed
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The picture rate comes from the sequence header (code 5, 30 a
+    /// second), not from what FFmpeg reports (60, counted in field
+    /// ticks): one new picture every 1/30 s.
+    #[test]
+    fn pictures_follow_the_rate_of_the_sequence_header() {
+        let bytes = include_bytes!("../testdata/green32.mpg").to_vec();
+        let mut m = Movie::open(Arc::new(bytes)).unwrap();
+        assert!((m.frame_ms - 1000.0 / 30.0).abs() < 1e-9);
+        assert_eq!(m.shown_ms, 0.0);
+        assert!(!m.seek_forward(33.0));
+        assert!(m.seek_forward(34.0));
+        assert!((m.shown_ms - 1000.0 / 30.0).abs() < 1e-6);
+        // Six pictures: the last at 5/30 s, the end after 6/30 s.
+        m.seek_forward(199.0);
+        assert!(!m.ended);
+        m.seek_forward(201.0);
+        assert!(m.ended);
+    }
+}

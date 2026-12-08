@@ -41,6 +41,9 @@ pub mod flag {
     pub const USER: u32 = 0x200_0000;
     /// Go on with an earlier keyframe.
     pub const JUMP: u32 = 0x1000_0000;
+    /// A place in the list that takes no time: the list goes on past it,
+    /// a jump can land on it, and a flush stops at it.
+    pub const MARKER: u32 = 0x2000_0000;
 }
 
 /// One keyframe.
@@ -80,6 +83,14 @@ impl Key {
             flags: flag::JUMP,
             frames: 1,
             jump: to,
+            ..Self::default()
+        }
+    }
+
+    /// A marker: no change, no time.
+    pub fn marker() -> Self {
+        Self {
+            flags: flag::MARKER,
             ..Self::default()
         }
     }
@@ -173,6 +184,9 @@ pub enum Look {
         to: Box<Look>,
         mix: u8,
     },
+    /// `source` scrolled up by `rows` pixel rows, the rows leaving at the
+    /// top coming back in at the bottom.
+    Roll { source: Box<Look>, rows: i32 },
     /// `source` in blocks of `block` pixels, each the average of its
     /// pixels, from the top left.
     Mosaic { source: Box<Look>, block: u32 },
@@ -313,6 +327,9 @@ pub enum Step {
     Add(Sprite),
     /// Gives a sprite new keyframes (dropping those it had).
     Keys(u32, Vec<Key>),
+    /// Adds keyframes after those a sprite has, and goes on from the first
+    /// keyframe of the whole list (a list that was used up is gone).
+    Append(u32, Vec<Key>),
     /// Starts a timeline of these sprites.
     Start(u32, Vec<u32>),
     /// Waits until the timeline stops (the script waits with it).
@@ -351,6 +368,10 @@ pub struct Stage {
     /// Milliseconds the stage ran while a movie sprite was on it: the
     /// clock the movies play by.
     pub video_ms: u64,
+    /// The position in ms of movies that keep their own time (the
+    /// position of their sound), by sprite; a movie with no entry follows
+    /// [`Stage::video_ms`]. Empty unless a game fills it.
+    pub movie_clock: BTreeMap<u32, f64>,
     /// Sprites that are drawn into the background once their keyframes
     /// end, with what is drawn.
     pub to_background: Vec<(u32, super::panels::Paint)>,
@@ -361,6 +382,10 @@ pub struct Stage {
     pub rng: u32,
     /// Casablanca's effects: they wipe in where Apeiria's fade.
     pub casablanca: bool,
+    /// The end of a keyframe leaves the scale and the turn where its last
+    /// step put them (the original's end routine sets only the place, the
+    /// showing and the opacity), instead of at the keyframe's end values.
+    pub last_step_ends: bool,
     /// The effect speed setting (0 normal, 1 fast, 2 off) for the
     /// timelines the script waits on (きまぐれテンプテーション: see
     /// [`speed_frames`]). Other titles leave it at 0.
@@ -561,6 +586,16 @@ impl Stage {
                         s.active = 0;
                     }
                 }
+                Step::Append(id, keys) => {
+                    if let Some(s) = self.sprite(id) {
+                        if s.active == 0 && s.next >= s.keys.len() {
+                            s.keys.clear();
+                        }
+                        s.keys.extend(keys);
+                        s.next = 0;
+                        s.active = 0;
+                    }
+                }
                 Step::Start(g, ids) => {
                     self.blocking.retain(|&b| b != g);
                     for i in 0..self.sprites.len() {
@@ -614,6 +649,53 @@ impl Stage {
             stepped = true;
         }
         stepped || video
+    }
+
+    /// Plays the keyframes the sprite has under way on to the next marker
+    /// at once (following jumps), sets the values they end on and clears
+    /// its list. Returns the frames that took, as they would have run.
+    pub fn run_to_marker(&mut self, id: u32) -> i32 {
+        let Some(i) = self.sprites.iter().position(|s| s.id == id) else {
+            return 0;
+        };
+        self.version += 1;
+        let mut spent = 0;
+        for _ in 0..256 {
+            let s = &self.sprites[i];
+            if s.active != 0 {
+                if s.active & flag::WAIT != 0 {
+                    spent += s.wait.max(0);
+                }
+                spent += (s.frames - s.frame + 1).max(0);
+                self.end_key(i);
+            }
+            // Where the list goes on: past jumps, up to a marker.
+            let s = &self.sprites[i];
+            let mut at = s.next;
+            let mut hops = 0;
+            let runs = loop {
+                match s.keys.get(at) {
+                    Some(k) if k.flags & flag::JUMP != 0 && hops < 64 => {
+                        at = k.jump;
+                        hops += 1;
+                    }
+                    Some(k) => break k.flags & (flag::MARKER | flag::JUMP) == 0,
+                    None => break false,
+                }
+            };
+            if !runs {
+                break;
+            }
+            self.load_next(i, false);
+            if self.sprites[i].active == 0 {
+                break;
+            }
+        }
+        let s = &mut self.sprites[i];
+        s.keys.clear();
+        s.next = 0;
+        s.active = 0;
+        spent
     }
 
     /// Plays a timeline to the end of every sprite's keyframes, without
@@ -721,6 +803,7 @@ impl Stage {
 
     /// Sets the end values of the keyframe under way.
     fn end_key(&mut self, i: usize) {
+        let stay = self.last_step_ends;
         let s = &mut self.sprites[i];
         let k = s.key.clone();
         if s.active & flag::WAIT != 0 {
@@ -736,10 +819,10 @@ impl Stage {
         if s.active & flag::FADE != 0 {
             s.alpha = k.alpha.1;
         }
-        if s.active & flag::TURN != 0 {
+        if s.active & flag::TURN != 0 && !stay {
             s.turn = k.turn.1 as f32;
         }
-        if s.active & flag::SCALE != 0 {
+        if s.active & flag::SCALE != 0 && !stay {
             s.scale = k.scale.1;
         }
         if s.active & flag::WIPE != 0 {
@@ -765,16 +848,31 @@ impl Stage {
         let Some(mut k) = s.keys.get(s.next).cloned() else {
             return;
         };
-        if k.flags & flag::JUMP != 0 {
-            if no_jump {
-                s.next = s.keys.len();
-                return;
+        // Jumps are followed and markers passed at once; a list of nothing
+        // but these (a jump to a marker that jumps) is given up.
+        for _ in 0..64 {
+            if k.flags & flag::JUMP != 0 {
+                if no_jump {
+                    s.next = s.keys.len();
+                    return;
+                }
+                s.next = k.jump;
+            } else if k.flags & flag::MARKER != 0 {
+                s.next += 1;
+            } else {
+                break;
             }
-            s.next = k.jump;
             match s.keys.get(s.next) {
                 Some(j) => k = j.clone(),
-                None => return,
+                None => {
+                    s.active = 0;
+                    return;
+                }
             }
+        }
+        if k.flags & (flag::JUMP | flag::MARKER) != 0 {
+            s.active = 0;
+            return;
         }
         s.next += 1;
         let f = k.flags & !flag::JUMP;
@@ -938,6 +1036,28 @@ mod tests {
         // Three frames of waiting; the wait's last frame is the first of
         // the keyframe's two.
         assert_eq!(shown[..5], [true, true, true, false, false]);
+    }
+
+    #[test]
+    fn a_key_end_can_leave_scale_and_turn_at_the_last_step() {
+        let keys = || {
+            vec![Key::new(8)
+                .show(true)
+                .scaling((0.0, 0.0), (1.0, 1.0), (0.0, 0.0))
+                .turning(0, 80, (0.0, 0.0))
+                .moving((0, 0), (0, 80))]
+        };
+        let mut st = stage(keys());
+        st.advance(20 * TICK_MS);
+        let s = &st.sprites[0];
+        assert_eq!((s.scale.0, s.turn, s.y), (1.0, 80.0, 80.0));
+        // Place, showing and opacity still take their end values; scale and
+        // turn stay at the seventh step of eight.
+        let mut st = stage(keys());
+        st.last_step_ends = true;
+        st.advance(20 * TICK_MS);
+        let s = &st.sprites[0];
+        assert_eq!((s.scale.0, s.turn, s.y), (0.875, 70.0, 80.0));
     }
 
     #[test]

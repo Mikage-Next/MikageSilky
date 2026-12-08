@@ -22,6 +22,8 @@ ffmpeg = []
 eluna = { package = "eluna_rs", path = "../../vendor/eluna/crates/eluna", optional = true }
 bytemuck = { workspace = true, optional = true }
 chrono.workspace = true
+codepage = "0.1"
+encoding_rs.workspace = true
 silky-format.workspace = true
 silky-vm.workspace = true
 fontdue.workspace = true

@@ -70,6 +70,7 @@ impl ItemSelect {
 
     pub fn click(&mut self, id: i32) -> Click {
         if let Some(c) = chrome::bar_click(id) {
+            self.sound = chrome::bar_sound(chrome::BarKind::Action, id);
             return c;
         }
         match usize::try_from(id).ok().and_then(|k| self.items.get(k)) {

@@ -27,3 +27,7 @@ softbuffer = "0.4"
 wgpu.workspace = true
 winit = "0.30"
 arboard = { version = "3.7.0", default-features = false }
+
+# The window menu (see src/menu.rs); elsewhere it would need GTK.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+muda = { version = "0.19", default-features = false }

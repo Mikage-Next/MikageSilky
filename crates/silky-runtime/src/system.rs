@@ -77,8 +77,13 @@ pub struct Settings {
     /// Message window tint and opacity, 0..1.
     pub window_color: [f32; 3],
     pub window_opacity: f32,
-    /// Kept for the settings screen; the window never moves here.
+    /// The message window stays in place. なないろリンカネーション's window
+    /// can be dragged when it is off (`/Config/MesWnd/IsMove`); for the
+    /// other games it is kept for the settings screen.
     pub fixed_window: bool,
+    /// なないろリンカネーション: the message window's top once it was
+    /// dragged (`/Config/MesWnd/Pos`).
+    pub window_top: Option<i32>,
     /// きまぐれテンプテーション2's bar pin (`/Config/MenuLock/Enable`): the
     /// buttons stay up; else they slide away while the pointer is above
     /// them.
@@ -116,6 +121,15 @@ pub struct Settings {
     pub map_speed: u8,
     /// 同級生 Remake: ask before jumping to an event of the flag list.
     pub confirm_event: bool,
+    /// なないろリンカネーション: the voice of a message plays again each
+    /// time it ends (`/Config/Voice/Loop`, the window's voice loop button).
+    pub voice_loop: bool,
+    /// きまぐれテンプテーション: the window bar is unfolded
+    /// (`/Config/MesWnd/WndOpen`); the window takes it up when it opens.
+    pub bar_open: bool,
+    /// きまぐれテンプテーション: the window was full screen when it last
+    /// changed (`/Screen/Status` 2); the game starts so.
+    pub full_screen: bool,
 }
 
 impl Default for Settings {
@@ -134,6 +148,7 @@ impl Default for Settings {
             window_color: [0.0, 0.0, 0.0],
             window_opacity: 0.5,
             fixed_window: false,
+            window_top: None,
             menu_lock: true,
             effect_speed: 0,
             confirm: [true; 9],
@@ -154,6 +169,9 @@ impl Default for Settings {
             classic_mode: false,
             map_speed: 1,
             confirm_event: true,
+            voice_loop: false,
+            bar_open: true,
+            full_screen: false,
         }
     }
 }
@@ -198,6 +216,17 @@ impl Settings {
             s.music = 200.0 / 267.0;
             // The effect volume starts at the bar's end (267 of 267).
             s.effects = 1.0;
+            // Skip and auto stay on through a selection unless switched
+            // off (`/Config/SkipContinue/Enable` and
+            // `/Config/AutoContinue/Enable` read 1 when not set).
+            s.keep_skip_after_choices = true;
+            s.keep_auto_after_choices = true;
+            // The message window is fixed (`/Config/MesWnd/IsMove` is 0 in
+            // a new install's configuration) and the balloons of the
+            // window buttons are on (`/Config/MesHelp/Enable` reads 1 when
+            // not set).
+            s.fixed_window = true;
+            s.tooltips = true;
         } else {
             s.window_opacity = 0.6;
         }
@@ -297,6 +326,10 @@ pub struct SystemData {
     pub global_bytes: Vec<u8>,
     /// Flag files by number (ふゆから、くるる。, see [`crate::flag`]).
     pub flags: BTreeMap<i32, FlagFile>,
+    /// きまぐれテンプテーション: the slot of the latest save, made by the
+    /// player or the quick save (not the auto save); the title's continue
+    /// loads it. Deleting that slot clears it.
+    pub latest_save: Option<String>,
 }
 
 /// First byte variable kept outside a game (きまぐれテンプテーション2).

@@ -129,6 +129,13 @@ impl ModelFrame {
     /// Drawn in software at game size: the image and the game position of
     /// its top left corner.
     pub fn rasterize(&self) -> Option<(Image, f32, f32)> {
+        self.rasterize_tinted(1.0)
+    }
+
+    /// Like [`ModelFrame::rasterize`], with every sprite's colour
+    /// multiplied by `factor` (clamped to 1) before it blends, as the
+    /// game's colour byte does per mesh.
+    pub fn rasterize_tinted(&self, factor: f32) -> Option<(Image, f32, f32)> {
         let [x0, y0, x1, y1] = self.bounds;
         let s = self.scale;
         let (left, top) = ((x0 * s).floor(), (y0 * s).floor());
@@ -141,7 +148,13 @@ impl ModelFrame {
             picture: self.picture,
         };
         let mut target = Target::new(width, height);
-        target.draw_all(&self.draws, &self.textures, at);
+        if factor == 1.0 {
+            target.draw_all(&self.draws, &self.textures, at);
+        } else {
+            let mut draws = self.draws.clone();
+            draws::tint(&mut draws, factor);
+            target.draw_all(&draws, &self.textures, at);
+        }
         let image = Image {
             width,
             height,
@@ -366,9 +379,13 @@ impl Model {
         scale: f32,
         picture: (f32, f32),
         gpu: Option<&mut Gpu>,
+        tint: f32,
     ) -> Option<(Image, f32, f32)> {
         let scene = self.player.scene();
-        let draws = draws::plan(scene, |i| self.textures.contains_key(&i));
+        let mut draws = draws::plan(scene, |i| self.textures.contains_key(&i));
+        if tint != 1.0 {
+            draws::tint(&mut draws, tint);
+        }
         let [x0, y0, x1, y1] = draws_bounds(&draws)?;
         let (left, top) = ((x0 * scale).floor(), (y0 * scale).floor());
         let width = ((x1 * scale).ceil() - left).clamp(1.0, 8192.0) as u32;
@@ -622,8 +639,11 @@ impl Character {
         scale: f32,
         picture: (f32, f32),
         gpu: Option<&mut Gpu>,
+        tint: f32,
     ) -> Option<(Image, f32, f32)> {
-        self.models.get(self.active)?.render(scale, picture, gpu)
+        self.models
+            .get(self.active)?
+            .render(scale, picture, gpu, tint)
     }
 
     pub fn frame(&self, scale: f32, origin: (f32, f32), picture: (f32, f32)) -> Option<ModelFrame> {
@@ -950,9 +970,25 @@ impl Stage {
             let (x, y) = place.origin();
             let (img, left, top) =
                 self.character
-                    .render(place.scale as f32 / 100.0, place.picture(), gpu)?;
+                    .render(place.scale as f32 / 100.0, place.picture(), gpu, 1.0)?;
             self.image = Some((std::sync::Arc::new(img), x + left, y + top));
         }
         self.image.clone()
+    }
+
+    /// Like [`Stage::image`], with every sprite's colour multiplied by
+    /// `factor` before it blends (not kept: the factor changes by the
+    /// frame while a model flashes).
+    pub fn image_tinted(
+        &mut self,
+        gpu: Option<&mut Gpu>,
+        factor: f32,
+    ) -> Option<(std::sync::Arc<Image>, f32, f32)> {
+        let place = self.applied.place.unwrap_or(crate::scene::Place::COMPANION);
+        let (x, y) = place.origin();
+        let (img, left, top) =
+            self.character
+                .render(place.scale as f32 / 100.0, place.picture(), gpu, factor)?;
+        Some((std::sync::Arc::new(img), x + left, y + top))
     }
 }

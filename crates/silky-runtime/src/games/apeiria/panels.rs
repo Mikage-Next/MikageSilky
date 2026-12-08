@@ -61,6 +61,57 @@ pub struct Panels {
     /// What the attack and spell effects drew into this background
     /// (998 kind 14, 1002 subs 0, 1, 4 and 6), in the order drawn.
     pub painted: Vec<Paint>,
+    /// The last picture of a clothes-change movie, laid over the scene
+    /// until the script fades it out (999). Not kept in saves.
+    #[serde(skip)]
+    pub movie_cover: Option<MovieCover>,
+    /// The message window's opacity while it fades away (`MesWnd.2(0)`)
+    /// or back in. Not kept in saves.
+    #[serde(skip)]
+    pub window_fade: Option<Tween>,
+    /// The fade brings the window back in.
+    #[serde(skip)]
+    pub window_coming: bool,
+    /// `MesWnd.2(0)` took the window away and nothing has brought it
+    /// back yet.
+    #[serde(skip)]
+    pub window_away: bool,
+    /// The message (text and index) the window is fading in for.
+    #[serde(skip)]
+    pub window_message: Option<(String, usize)>,
+}
+
+/// The layer a clothes-change movie played on (the screen's size, over
+/// everything of the scene): it keeps the movie's last picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovieCover {
+    pub image: Arc<Image>,
+    /// Its opacity while it fades out.
+    pub out: Option<Tween>,
+}
+
+/// Frames of the movie layer's fade-out.
+pub const MOVIE_OUT_FRAMES: i32 = 32;
+/// Frames of the message window's fade-out and fade-in.
+pub const WINDOW_FADE_FRAMES: i32 = 12;
+
+impl Panels {
+    /// A clothes-change movie ended: its last picture stays.
+    pub fn cover_with(&mut self, image: Arc<Image>) {
+        self.movie_cover = Some(MovieCover { image, out: None });
+    }
+
+    /// Starts the layer's fade-out and says how long it takes (ms); 0
+    /// with no layer.
+    pub fn cover_out(&mut self) -> u64 {
+        let Some(c) = &mut self.movie_cover else {
+            return 0;
+        };
+        let t = Tween::once(MOVIE_OUT_FRAMES, 255, 0);
+        let ms = t.length_ms();
+        c.out = Some(t);
+        ms
+    }
 }
 
 /// Something drawn into the background over its whole screen.
@@ -81,6 +132,12 @@ impl Panels {
         }
         if let Some(s) = &mut self.slides {
             moved |= s.advance(ms);
+        }
+        if let Some(t) = self.movie_cover.as_mut().and_then(|c| c.out.as_mut()) {
+            moved |= t.advance(ms);
+        }
+        if let Some(t) = &mut self.window_fade {
+            moved |= t.advance(ms);
         }
         if let Some(t) = &mut self.explain_fade {
             moved |= t.advance(ms);
@@ -165,6 +222,13 @@ impl Panels {
                 self.board = None;
             }
             self.board_anim = None;
+        }
+        if self
+            .movie_cover
+            .as_ref()
+            .is_some_and(|c| c.out.as_ref().is_some_and(Tween::done))
+        {
+            self.movie_cover = None;
         }
         if self.explain_fade.as_ref().is_some_and(|t| t.done()) {
             self.explain = None;
@@ -282,6 +346,11 @@ impl Tween {
     /// Stops where it is.
     pub fn stop(&mut self) {
         self.stopped = Some(self.value());
+    }
+
+    /// Runs every key to its end: it stays at the last key's value.
+    pub fn flush(&mut self) {
+        self.stopped = Some(self.keys.last().map_or(255, |k| k.3));
     }
 }
 
@@ -1340,5 +1409,45 @@ mod paint_tests {
         assert_eq!(back.painted, p.painted);
         p.background_changed();
         assert!(p.painted.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod movie_cover_tests {
+    use super::*;
+
+    fn picture() -> Arc<Image> {
+        Arc::new(Image {
+            width: 2,
+            height: 1,
+            rgba: vec![9; 8],
+        })
+    }
+
+    #[test]
+    fn the_last_picture_stays_until_the_fade_out_has_run_32_frames() {
+        let mut p = Panels::default();
+        // Nothing to fade: the script does not wait.
+        assert_eq!(p.cover_out(), 0);
+        p.cover_with(picture());
+        p.advance(10 * TICK_MS);
+        assert!(p.movie_cover.is_some());
+        assert_eq!(p.cover_out(), 32 * TICK_MS);
+        p.advance(16 * TICK_MS);
+        let t = p.movie_cover.as_ref().and_then(|c| c.out.as_ref()).unwrap();
+        assert_eq!(t.value(), 128);
+        // A click ends the waits of the other panels, not this one.
+        p.finish();
+        assert!(p.movie_cover.is_some());
+        p.advance(16 * TICK_MS);
+        assert!(p.movie_cover.is_none());
+    }
+
+    #[test]
+    fn the_layer_is_not_kept_in_saves() {
+        let mut p = Panels::default();
+        p.cover_with(picture());
+        let back: Panels = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert!(back.movie_cover.is_none());
     }
 }

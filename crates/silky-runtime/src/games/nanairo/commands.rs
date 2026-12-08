@@ -6,7 +6,7 @@ use super::cg::ROWS;
 use super::cgmode::CgMode;
 use super::mode::{self, Mode};
 use super::music::{self, MusicMode};
-use super::{figures, stage};
+use super::{figures, stage, toolbar};
 use crate::audio::Bus;
 use crate::games::kimaten1::Screen;
 use crate::games::Call;
@@ -52,6 +52,29 @@ const SCRIPT_CG: usize = 16;
 const SCRIPT_PAGE: usize = 17;
 const SCRIPT_RESULT: usize = 18;
 const SCRIPT_SCREEN: usize = 19;
+
+/// What the mode loop leaves behind when it acts on the answer of screen
+/// `from`: a tab press clears the page variable and the script's screen
+/// number follows the screen; a scene picked is replayed by the script,
+/// which opens the screen again on the same page. Each time the music
+/// screen hands over to another screen the loop adds a -1 to the call's
+/// results, under the answer the call ends with (the script keeps only
+/// the top one).
+fn mode_left(vm: &mut Vm, from: Mode, page: usize, next: mode::Next) {
+    match next {
+        mode::Next::Go(to) => {
+            if from == Mode::Music {
+                vm.push(mode::LEAVE);
+            }
+            vm.set_g(SCRIPT_PAGE, 0);
+            vm.set_g(SCRIPT_SCREEN, script_screen(to));
+        }
+        mode::Next::Leave(v) if from == Mode::Scene && v >= 0 => {
+            vm.set_g(SCRIPT_PAGE, page as i32);
+        }
+        mode::Next::Leave(_) => {}
+    }
+}
 
 /// The script's number of a screen.
 fn script_screen(mode: Mode) -> i32 {
@@ -140,11 +163,8 @@ impl Runtime {
         }
     }
 
-    /// What the scene mode leaves in the script's variables when the mode
-    /// loop acts on its answer: a tab press clears the page variable and
-    /// the script's screen number follows the screen; a scene picked is
-    /// replayed by the script, which opens the screen again on the same
-    /// page.
+    /// What the mode loop leaves in the script's variables and on its stack
+    /// when it acts on a screen's answer, see [`mode_left`].
     pub(crate) fn nanairo_mode_left(
         &mut self,
         vm: &mut Vm,
@@ -152,20 +172,14 @@ impl Runtime {
         page: usize,
         next: mode::Next,
     ) {
-        match next {
-            mode::Next::Go(to) => {
-                vm.set_g(SCRIPT_PAGE, 0);
-                vm.set_g(SCRIPT_SCREEN, script_screen(to));
-            }
-            mode::Next::Leave(v) if from == Mode::Scene && v >= 0 => {
-                vm.set_g(SCRIPT_PAGE, page as i32);
-            }
-            mode::Next::Leave(_) => {}
-        }
+        mode_left(vm, from, page, next);
     }
 
     /// This game's own commands. `None` for the others.
     pub(crate) fn nanairo_game(&mut self, vm: &mut Vm, c: &Call) -> Option<silky_vm::Result<Flow>> {
+        // The game's sprites keep their scale and turn where the last step
+        // of a keyframe left them.
+        self.scene.effects.last_step_ends = true;
         // Event pictures, effect pictures and scene movies.
         if matches!(c.command, 22 | 23 | 1001..=1003 | 1005 | 1006)
             && !(c.command == 22 && c.sub == 0)
@@ -205,24 +219,37 @@ impl Runtime {
                 self.done()
             }
             CAPTURE => match c.sub {
-                // The screen is copied for the save picture, and the
-                // picture shown is registered.
+                // The white flash plays and the picture shown is
+                // registered.
                 0 => {
                     self.scene.cg.register(vm);
-                    self.done()
+                    self.nanairo_effects(c)
                 }
                 _ => None,
             },
             CHAPTER_END => {
                 // Ends the message window before the next script; the
-                // effect pictures do not go on into it.
-                crate::games::nanairo::effects::clear_all(&mut self.scene.effects);
+                // effect pictures do not go on into it. The screen keeps
+                // what a staff roll left on it (the endings call this
+                // right after the roll, and the screen then fades from it).
+                crate::games::nanairo::effects::clear_effects(&mut self.scene.effects);
                 self.scene.text = None;
                 self.scene.speaker_name = None;
+                // A running scene skip ends here (at the end of a day):
+                // the game starts again from this point, as after a load.
+                if self.config_value(toolbar::SCENE_SKIP_PATH, 0) == 1 {
+                    self.xml_set(toolbar::SCENE_SKIP_PATH, 0);
+                    self.nanairo_skip_end = Some(toolbar::SkipEnd::Restart);
+                    return Some(Ok(self.nanairo_restart_here(vm)));
+                }
                 self.done()
             }
             INIT => {
                 self.scene.speaker_name = None;
+                // The scene skip and the skip of all text end, and the
+                // skip picture goes.
+                self.xml_set(toolbar::SCENE_SKIP_PATH, 0);
+                self.nanairo_skip_end = Some(toolbar::SkipEnd::Stop);
                 self.done()
             }
             CG_MODE => {
@@ -244,13 +271,24 @@ impl Runtime {
             34 => self.nanairo_staff(vm, c),
             // The calendar of a date change.
             39 => self.nanairo_calendar(vm, c),
-            // Takes every standing character away at once (with the scenes
-            // skipped it does nothing). The scripts never call it.
+            // Takes every standing character away: the screen as it was
+            // wipes into the one without them through the same rule as the
+            // event animator's, over the given number of frames (at least
+            // one, at the effect speed), and the script waits. The scripts
+            // never call it. With the scenes skipped it does nothing.
             1004 => {
-                if !self.scene_skip() {
-                    self.scene.characters.clear();
+                if self.scene_skip() {
+                    return self.done();
                 }
-                self.done()
+                self.scene.characters.clear();
+                let frames = super::effects::scaled(
+                    c.args.first().map_or(1, |_| c.int(0)).max(1),
+                    self.system.settings.effect_scale(),
+                );
+                Some(Ok(self.pause_for(
+                    crate::host::frames_ms(frames),
+                    Some(super::animator::RULE),
+                )))
             }
             // Housekeeping with no picture: 1007 empties a cache of loaded
             // objects, 1008 and 1009 (called once for each of 132 slots at
@@ -270,6 +308,8 @@ impl Runtime {
             .movie_playable(super::figures::PETALS_MOVIE)
             .then_some(super::figures::PETALS_MOVIE);
         let scene = &mut self.scene;
+        // Whether the call leaves the script waiting for the stage.
+        let mut wait = false;
         match c.sub {
             // (time, size, name, slot)
             0 if c.args.len() == 4 => {
@@ -402,10 +442,13 @@ impl Runtime {
                 let size = scene.characters.get(&slot).map(|ch| ch.scale);
                 match (release, size) {
                     (0, Some(size)) => {
-                        figures::attach(&mut scene.effects, &[(kind, slot, size)], factor);
-                        if let Some(movie) = petals {
-                            figures::petals_movie(&mut scene.effects, movie);
-                        }
+                        wait = figures::attach(
+                            &mut scene.effects,
+                            &[(kind, slot, size)],
+                            false,
+                            factor,
+                            petals,
+                        );
                     }
                     (1, _) if fade != 0 => figures::release(&mut scene.effects, factor),
                     (1, _) => figures::detach(&mut scene.effects),
@@ -415,29 +458,31 @@ impl Runtime {
             // The glow is taken away at once.
             14 if c.args.is_empty() => figures::detach(&mut scene.effects),
             // (_, fade, slot, slot): the glow of two figures: a green glow
-            // behind 葵, petals for the others.
+            // behind a figure of kind 5, petals for kind 1, nothing for
+            // the other kinds.
             15 if c.args.len() == 4 && c.int(1) == 0 => {
+                // The screen darkens whenever both figures stand, even if
+                // neither of their kinds has a glow.
+                let both = [c.int(3), c.int(2)]
+                    .into_iter()
+                    .all(|slot| scene.characters.contains_key(&slot));
                 let parts: Vec<(i32, i32, i32)> = [c.int(3), c.int(2)]
                     .into_iter()
                     .filter_map(|slot| {
                         let ch = scene.characters.get(&slot)?;
-                        let kind = if ch.body.to_ascii_lowercase().starts_with("tao") {
-                            0
-                        } else {
-                            1
-                        };
+                        let kind = figures::glow_kind(&ch.body)?;
                         Some((kind, slot, ch.scale))
                     })
                     .collect();
-                if !parts.is_empty() {
-                    figures::attach(&mut scene.effects, &parts, factor);
-                    if let Some(movie) = petals {
-                        figures::petals_movie(&mut scene.effects, movie);
-                    }
+                if both {
+                    wait = figures::attach(&mut scene.effects, &parts, true, factor, petals);
                 }
             }
             15 => {}
             _ => return None,
+        }
+        if wait {
+            return self.nanairo_effect_wait();
         }
         self.done()
     }
@@ -502,4 +547,24 @@ pub(crate) fn nothing_to_do(class: i32, sub: i32) -> bool {
         (class, sub),
         (2, 1) | (10, 0 | 1) | (24, 0 | 2) | (26, 2..=4) | (1, 0) | (22, 0..=2)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_music_screen_leaves_a_minus_one_when_it_hands_over() {
+        let mut vm = Vm::new(silky_format::mes::Profile::default());
+        mode_left(&mut vm, Mode::Music, 0, mode::Next::Go(Mode::Cg));
+        assert_eq!(vm.stack().len(), 1);
+        assert_eq!(vm.pop_int().unwrap(), -1);
+        assert_eq!(vm.var_g(SCRIPT_SCREEN).int(), 0);
+        // The other screens hand over without one, and leaving adds none.
+        mode_left(&mut vm, Mode::Cg, 0, mode::Next::Go(Mode::Music));
+        mode_left(&mut vm, Mode::Scene, 3, mode::Next::Leave(5));
+        mode_left(&mut vm, Mode::Music, 0, mode::Next::Leave(-1));
+        assert!(vm.stack().is_empty());
+        assert_eq!(vm.var_g(SCRIPT_PAGE).int(), 3);
+    }
 }

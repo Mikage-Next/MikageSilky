@@ -30,8 +30,6 @@ const CELL: i32 = 20;
 const PADDING: i32 = 68;
 const TEXT_LEFT: i32 = 44;
 const TEXT_TOP: i32 = 14;
-const GLYPH: f32 = 16.0;
-const BASELINE: f32 = 15.0;
 /// How long a strip stays after it starts, in ms.
 const STAY_MS: u64 = 4000;
 /// The strips move once per frame.
@@ -269,17 +267,15 @@ impl Notices {
                 // Shorter strings sit toward the right edge of the strip.
                 let left = t.x + TEXT_LEFT + (t.cells - t.own) * CELL;
                 let top = t.y + TEXT_TOP;
-                tr.with_fixed_cells(CELL as f32 / GLYPH, |tr| {
-                    tr.draw_outlined(
-                        canvas,
-                        &t.text,
-                        left as f32,
-                        top as f32 + BASELINE,
-                        GLYPH,
-                        [255, 255, 255, 255],
-                        [0, 0, 0, 255],
-                    )
-                });
+                super::glyph::draw(
+                    tr,
+                    canvas,
+                    &t.text,
+                    CELL as f32,
+                    (left as f32, top as f32),
+                    [255, 255, 255, 255],
+                    [0, 0, 0, 255],
+                );
             }
         }
         Ok(())

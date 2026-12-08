@@ -17,6 +17,9 @@ use crate::{Error, Result};
 
 pub struct TextRenderer {
     fonts: Vec<Font>,
+    /// The Windows line metrics of each face, as a GDI font of a given
+    /// cell height uses them.
+    win: Vec<Option<WinMetrics>>,
     /// Pen advance of CJK characters (and the punctuation used with them),
     /// as a multiple of the text size. `None` uses the font's own advance;
     /// set it for Chinese text only. A screen with its own spacing changes
@@ -46,8 +49,10 @@ impl TextRenderer {
         if fonts.is_empty() {
             return Err(Error::Font("no font given".into()));
         }
+        let win = files.iter().map(|d| WinMetrics::read(d)).collect();
         Ok(Self {
             fonts,
+            win,
             wide_advance: Default::default(),
             half_cells: std::cell::Cell::new(false),
             glyphs: Default::default(),
@@ -57,6 +62,12 @@ impl TextRenderer {
     /// The faces, in fallback order.
     pub fn faces(&self) -> &[Font] {
         &self.fonts
+    }
+
+    /// The Windows line metrics of the first face, if its tables have
+    /// them.
+    pub fn win_metrics(&self) -> Option<WinMetrics> {
+        self.win.first().copied().flatten()
     }
 
     pub fn set_wide_advance(&mut self, k: Option<f32>) {
@@ -83,6 +94,18 @@ impl TextRenderer {
         let (old, half) = (self.wide_advance.get(), self.half_cells.get());
         self.wide_advance.set(Some(k));
         self.half_cells.set(true);
+        let r = f(self);
+        self.wide_advance.set(old);
+        self.half_cells.set(half);
+        r
+    }
+
+    /// Runs `f` with every character at the font's own advance, whatever
+    /// the renderer's own spacing: for text that is not set in cells.
+    pub fn with_own_advance<R>(&self, f: impl FnOnce(&Self) -> R) -> R {
+        let (old, half) = (self.wide_advance.get(), self.half_cells.get());
+        self.wide_advance.set(None);
+        self.half_cells.set(false);
         let r = f(self);
         self.wide_advance.set(old);
         self.half_cells.set(half);
@@ -307,7 +330,7 @@ impl TextRenderer {
         line.chars().map(|c| self.advance(c, size)).sum()
     }
 
-    fn draw_layers(
+    pub(crate) fn draw_layers(
         &self,
         canvas: &mut Canvas,
         line: &str,
@@ -336,6 +359,46 @@ impl TextRenderer {
                 pen += self.advance(ch, size);
             }
         }
+    }
+}
+
+/// A face's em and its Windows ascent and descent (`usWinAscent` and
+/// `usWinDescent` of the OS/2 table), in font units. GDI makes a font
+/// asked for by cell height (a positive `lfHeight`) so that these two
+/// together fill the cell, which for most fonts puts the em under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WinMetrics {
+    pub em: u16,
+    pub ascent: u16,
+    pub descent: u16,
+}
+
+impl WinMetrics {
+    /// Reads the `head` and `OS/2` tables of a font file (the first face of
+    /// a collection).
+    pub fn read(data: &[u8]) -> Option<Self> {
+        let u16_at = |o: usize| Some(u16::from_be_bytes(data.get(o..o + 2)?.try_into().ok()?));
+        let u32_at = |o: usize| Some(u32::from_be_bytes(data.get(o..o + 4)?.try_into().ok()?));
+        let mut dir = 0;
+        if data.get(0..4)? == b"ttcf" {
+            dir = u32_at(12)? as usize;
+        }
+        let tables = u16_at(dir + 4)? as usize;
+        let find = |tag: &[u8]| {
+            (0..tables)
+                .map(|i| dir + 12 + 16 * i)
+                .find(|&r| data.get(r..r + 4) == Some(tag))
+                .and_then(|r| u32_at(r + 8))
+                .map(|o| o as usize)
+        };
+        let head = find(b"head")?;
+        let os2 = find(b"OS/2")?;
+        let m = Self {
+            em: u16_at(head + 18)?,
+            ascent: u16_at(os2 + 74)?,
+            descent: u16_at(os2 + 76)?,
+        };
+        (m.em > 0 && m.ascent as u32 + m.descent as u32 > 0).then_some(m)
     }
 }
 

@@ -198,6 +198,9 @@ pub struct Renderer {
     tinted: HashMap<((u32, u32, u32, u32), [u8; 3]), Arc<Image>>,
     /// Message window colour (RGB, 0..1) and opacity (settings).
     pub window: ([f32; 3], f32),
+    /// なないろリンカネーション: how far its message window was dragged
+    /// from its place.
+    pub(crate) nanairo_shift: i32,
     /// Output pixels per game pixel, for text (see [`Canvas::present`]).
     pub scale: f32,
     /// Frames are recorded for a GPU compositor instead of drawn.
@@ -246,6 +249,7 @@ impl Renderer {
             characters: HashMap::new(),
             tinted: HashMap::new(),
             window: ([0.0; 3], WINDOW_OPACITY as f32 / 255.0),
+            nanairo_shift: 0,
             scale: 1.0,
             record: false,
             title: Title::Fuyukuru,
@@ -300,7 +304,7 @@ impl Renderer {
 
     /// Body with its expression and a second picture over that drawn on,
     /// cached.
-    fn character_with(
+    pub(crate) fn character_with(
         &mut self,
         assets: &mut Assets,
         body: &str,
@@ -468,7 +472,9 @@ impl Renderer {
             for (key, img, x, y) in self.emote_images(scene, assets) {
                 self.k1_low(canvas, scene, assets, lo, k1_depth(key));
                 let dx = emote_shift(scene, key) as f32;
-                draw_faded(canvas, &img, x + dx, y, emote_fx(scene, key));
+                // The colour byte is already in the picture, per mesh.
+                let fx = emote_fx(scene, key).map(|(alpha, _)| (alpha, 0x80));
+                draw_faded(canvas, &img, x + dx, y, fx);
             }
             return;
         }
@@ -488,9 +494,11 @@ impl Renderer {
                     match emote_fx(scene, key) {
                         None => canvas.draw_model(&frame),
                         Some(fx) => {
-                            if let Some((img, x, y)) = frame.rasterize() {
+                            // The colour byte works per mesh; the opacity on
+                            // the picture.
+                            if let Some((img, x, y)) = frame.rasterize_tinted(model_tint(fx.1)) {
                                 let dx = emote_shift(scene, key) as f32;
-                                draw_faded(canvas, &Arc::new(img), x + dx, y, Some(fx));
+                                draw_faded(canvas, &Arc::new(img), x + dx, y, Some((fx.0, 0x80)));
                             }
                         }
                     }
@@ -536,11 +544,13 @@ impl Renderer {
             };
             stage.apply(emote);
             if emote.visible {
-                out.extend(
-                    stage
-                        .image(self.emote_gpu.as_mut())
-                        .map(|(img, x, y)| (key, img, x, y)),
-                );
+                let image = match emote_fx(scene, key) {
+                    Some((_, byte)) if byte != 0x80 => {
+                        stage.image_tinted(self.emote_gpu.as_mut(), model_tint(byte))
+                    }
+                    _ => stage.image(self.emote_gpu.as_mut()),
+                };
+                out.extend(image.map(|(img, x, y)| (key, img, x, y)));
             }
         }
         out
@@ -638,7 +648,10 @@ impl Renderer {
         if let (None, Some(town)) = (&scene.background, &scene.town) {
             town.draw(&mut canvas, assets, self.language)?;
         }
-        if let Some(bg) = &scene.background {
+        // 景の海のアペイリア: a voice line's new event picture comes in over
+        // the old one, drawn below.
+        let (shown_bg, shown_overlays) = crate::games::apeiria::vo::picture_under(scene);
+        if let Some(bg) = shown_bg {
             let img = assets.image(bg)?;
             let (w, h) = self.size();
             let x = (w as i32 - img.width as i32) / 2 + scene.background_offset.0;
@@ -660,7 +673,7 @@ impl Renderer {
                 Paint::Picture(name) => canvas.draw(&assets.image(name)?, 0, 0, false),
             }
         }
-        for name in scene.overlays.values() {
+        for name in shown_overlays.values() {
             let img = assets.image(name)?;
             canvas.draw(&img, 0, 0, true);
         }
@@ -786,6 +799,10 @@ impl Renderer {
                 }
             }
         }
+        // 景の海のアペイリア: what a dropped slide left in the background.
+        if self.title.is_apeiria() {
+            self.draw_slides(&mut canvas, &scene.panels, assets, true)?;
+        }
         // 景の海のアペイリア: the DNA PC's monitor and the hologram panel
         // lie under the characters.
         if scene.panels.monitor {
@@ -793,7 +810,12 @@ impl Renderer {
             canvas.draw(&img, 0, 0, false);
         }
         if let Some(holo) = scene.holo.as_ref().filter(|h| h.shown) {
-            self.draw_holo(&mut canvas, holo, assets)?;
+            self.draw_holo(&mut canvas, holo, scene.vo_fade.as_ref(), assets)?;
+        }
+        // 景の海のアペイリア: the slides (priorities 0 to 2) lie under the
+        // standing characters (5 to 8).
+        if self.title.is_apeiria() {
+            self.draw_slides(&mut canvas, &scene.panels, assets, false)?;
         }
         // Characters: canvas scaled by size percent, centred on the slot's
         // position; the top edge follows the engine's formula
@@ -851,7 +873,9 @@ impl Renderer {
             canvas.draw_scaled(&img, x, y, s);
         }
         if self.title.is_apeiria() {
+            self.apeiria_vo_picture(&mut canvas, scene, assets)?;
             self.draw_panels(&mut canvas, &scene.panels, assets)?;
+            self.draw_movie_cover(&mut canvas, &scene.panels);
         }
         Ok(canvas)
     }
@@ -963,7 +987,13 @@ impl Renderer {
         let mut lo = i32::MIN;
         #[cfg(feature = "emote")]
         self.draw_emotes(&mut canvas, scene, assets, &mut lo);
-        self.k1_low(&mut canvas, scene, assets, &mut lo, kimaten1::fx::LOW + 1);
+        self.k1_low(
+            &mut canvas,
+            scene,
+            assets,
+            &mut lo,
+            kimaten1::fx::COMPANION_DEPTH,
+        );
 
         for (id, name) in &scene.layers {
             if self.layer_under_characters(*id) {
@@ -1069,10 +1099,13 @@ impl Renderer {
             let band = self.tinted(&parts, window::BAND, rgb);
             let alpha = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
             let part = (0, 0, band.width, band.height);
-            canvas.draw_part(&band, part, 0, window::TOP, false, alpha);
-            crate::games::nanairo::stage::draw(&mut canvas, assets, scene, self.text())?;
+            let dy = self.nanairo_shift;
+            canvas.draw_part(&band, part, 0, window::TOP + dy, false, alpha);
+            let fade = crate::games::nanairo::effects::window_fading(&scene.effects)
+                .map_or(1.0, |a| a as f32 / 255.0);
+            crate::games::nanairo::stage::draw(&mut canvas, assets, scene, self.text(), fade, dy)?;
             if text {
-                self.draw_text_at(&mut canvas, scene, None, (0, 0));
+                self.draw_text_at(&mut canvas, scene, None, (0, dy));
             }
         } else if scene.text.is_some() && window && self.title == Title::Kimaten2 {
             self.kimaten2_window(&mut canvas, scene, assets)?;
@@ -1229,11 +1262,11 @@ pub(crate) fn overlay_rgba(canvas: &mut Canvas, top: &Image) {
 }
 
 /// Depth of the model under a key in きまぐれテンプテーション: slot 0 is at
-/// 3, the slots behind it lower, the companion above them.
+/// 3, the slots behind it lower, the companion far above them.
 #[cfg(feature = "emote")]
 fn k1_depth(key: i32) -> i32 {
     if key == COMPANION {
-        kimaten1::fx::LOW + 1
+        kimaten1::fx::COMPANION_DEPTH
     } else {
         3 - key.clamp(0, 3)
     }
@@ -1326,6 +1359,17 @@ fn draw_faded(canvas: &mut Canvas, img: &Arc<Image>, x: f32, y: f32, fx: Option<
         Arc::new(t)
     };
     canvas.draw_part(&img, (0, 0, img.width, img.height), x, y, false, alpha);
+}
+
+/// The factor the model's colour byte multiplies each colour channel by:
+/// twice the byte over 255, with 0x80 as it is.
+#[cfg(feature = "emote")]
+fn model_tint(byte: u8) -> f32 {
+    if byte == 0x80 {
+        1.0
+    } else {
+        byte as f32 * 2.0 / 255.0
+    }
 }
 
 /// One colour channel of a model picture under the model's colour byte.

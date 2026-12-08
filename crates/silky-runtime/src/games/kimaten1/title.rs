@@ -359,6 +359,29 @@ pub fn hit(extras: bool, x: i32, y: i32) -> Option<Button> {
         .map(|c| Button::Title(c.entry))
 }
 
+/// Where an arrow key puts the pointer on a page, from the button `at`
+/// (an entry) it is on: with none, every key goes to the first button;
+/// left and right step along the row and stop at its ends; up and down
+/// do nothing from a button. Grey buttons are stepped onto too.
+pub fn arrow(
+    extras: bool,
+    at: Option<usize>,
+    key: crate::games::apeiria::keys::Arrow,
+) -> Option<(i32, i32)> {
+    use crate::games::apeiria::keys::Arrow;
+    let cells = page(extras);
+    let i = match at.and_then(|e| cells.iter().position(|c| c.entry == e)) {
+        None => 0,
+        Some(i) => match key {
+            Arrow::Left if i > 0 => i - 1,
+            Arrow::Right if i + 1 < cells.len() => i + 1,
+            _ => return None,
+        },
+    };
+    let c = &cells[i];
+    Some((c.x + c.w as i32 / 2, TOP + ROW as i32 / 2))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,5 +430,26 @@ mod tests {
         assert_eq!(hit(false, 200, 680), Some(Button::Title(title::NEW_GAME)));
         assert_eq!(hit(true, 1060, 680), Some(Button::Title(title::BACK)));
         assert_eq!(hit(false, 200, 600), None);
+    }
+
+    #[test]
+    fn arrows_step_along_the_row_as_in_the_exe() {
+        use crate::games::apeiria::keys::Arrow;
+        // Down from nothing: the first button.
+        assert_eq!(arrow(false, None, Arrow::Down), Some((245, 683)));
+        let mut at = title::NEW_GAME;
+        let mut xs = vec![245];
+        for _ in 0..6 {
+            if let Some((x, y)) = arrow(false, Some(at), Arrow::Right) {
+                xs.push(x);
+                at = match hit(false, x, y) {
+                    Some(Button::Title(e)) => e,
+                    _ => unreachable!(),
+                };
+            }
+        }
+        assert_eq!(xs, [245, 415, 578, 711, 834, 998]);
+        assert_eq!(arrow(false, Some(at), Arrow::Up), None);
+        assert_eq!(arrow(false, Some(title::NEW_GAME), Arrow::Left), None);
     }
 }

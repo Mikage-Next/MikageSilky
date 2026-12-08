@@ -16,6 +16,9 @@
 
 pub use crate::games::apeiria::keys::Arrow;
 
+/// Bit of global 55 that keeps held Ctrl from hurrying the text on.
+pub const NO_CTRL: i32 = 0x4000;
+
 const PREV: i32 = 0x100;
 const NEXT: i32 = 0x101;
 const OUTSIDE: i32 = 0x200;
