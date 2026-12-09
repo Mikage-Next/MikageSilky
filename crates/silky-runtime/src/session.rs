@@ -14,9 +14,6 @@ use silky_vm::{Stop, Vm};
 
 use crate::audio::Bus;
 use crate::games::apeiria::REPLAY_VAR;
-/// きまぐれテンプテーション: the variable of a second lock on saving and
-/// loading (H 70). No script writes it, so it stays 0.
-const K1_LOCK_VAR: usize = 70;
 use crate::games::doukyuusei::room;
 use crate::games::doukyuusei::town::CANCEL_VAR;
 use crate::games::doukyuusei::Panel as DoukPanel;
@@ -1720,7 +1717,7 @@ impl Session {
         }
         if self.state == State::Movie {
             // 景の海のアペイリア's movies take no click.
-            if self.rt.movie_layer || self.apeiria_movie_cancel(false)? {
+            if self.rt.movie_layer || self.apeiria_movie_up() {
                 return Ok(());
             }
             return self.end_movie(true);
@@ -4173,7 +4170,11 @@ impl Session {
                 self.ui.k1_replay = replay;
                 self.frame = None;
             }
-            self.ui.k1_locked = self.vm.var_h(K1_LOCK_VAR).int() != 0;
+            self.ui.k1_locked = self
+                .vm
+                .var_h(crate::games::kimaten1::session::LOCK_VAR)
+                .int()
+                != 0;
             self.ui.k1_no_quick = !self.ui.has_quick;
             if self.k1_grey_bars() | self.k1_refresh_bar() {
                 self.frame = None;
@@ -4959,13 +4960,6 @@ fn under_dialog(
 #[cfg(test)]
 mod k1_wait_tests {
     use super::*;
-
-    /// The second save lock is the variable +0x8c4 of the var table
-    /// (32-byte entries, value at +4): H 70.
-    #[test]
-    fn k1_lock_variable_is_h70() {
-        assert_eq!(K1_LOCK_VAR * 32 + 4, 0x8c4);
-    }
 
     fn busy(hold: bool, key_wait: bool) -> Busy {
         Busy {
