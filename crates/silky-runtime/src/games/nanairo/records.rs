@@ -367,9 +367,15 @@ impl Runtime {
     }
 }
 
+/// The `H` index `base + i`, if it is one (not below 0).
+fn h_index(base: i32, i: i32) -> Option<usize> {
+    usize::try_from(base.checked_add(i)?).ok()
+}
+
 impl Runtime {
     /// The `Save` class: the records the scripts write and the routine
-    /// reads. `args` are the values before the sub command, oldest first.
+    /// reads. `args` are the values before the sub command, the last pushed
+    /// first.
     /// `None` for what is not a record call.
     ///
     /// - `4(count, kind, slot)` on `H` from a base: records `count`
@@ -389,7 +395,7 @@ impl Runtime {
             (4, 4) => {
                 let (slot, kind, count, base) = (n(0), n(1), n(2), n(3));
                 let run = (0..count.max(0))
-                    .map(|i| vm.var_h((base + i) as usize))
+                    .map(|i| h_index(base, i).map_or_else(Value::default, |at| vm.var_h(at)))
                     .collect();
                 self.scene.records.put(kind, slot, run);
                 Some(None)
@@ -401,7 +407,9 @@ impl Runtime {
                     return Some(Some(0));
                 };
                 for (i, v) in run.iter().enumerate() {
-                    vm.set_h((base + i as i32) as usize, v.clone());
+                    if let Some(at) = h_index(base, i as i32) {
+                        vm.set_h(at, v.clone());
+                    }
                 }
                 Some(Some(1))
             }
@@ -484,6 +492,14 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_never_reaches_below_h_0() {
+        assert_eq!(h_index(10, 2), Some(12));
+        assert_eq!(h_index(-1, 0), None);
+        assert_eq!(h_index(-2, 3), Some(1));
+        assert_eq!(h_index(i32::MAX, 1), None);
+    }
 
     fn h(vals: &[Value]) -> Vec<Value> {
         vals.to_vec()

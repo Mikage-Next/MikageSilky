@@ -40,7 +40,7 @@ impl Kind {
             return Some((Kind::Quick, 1));
         }
         if let Some(n) = slot.strip_prefix(QUICK) {
-            let n: u32 = n.parse().ok()?;
+            let n = number(n)?;
             return (2..=QUICK_SLOTS).contains(&n).then_some((Kind::Quick, n));
         }
         let (kind, n) = if let Some(n) = slot.strip_prefix("save") {
@@ -48,8 +48,16 @@ impl Kind {
         } else {
             (Kind::Auto, slot.strip_prefix("auto")?)
         };
-        Some((kind, n.parse().ok()?))
+        Some((kind, number(n)?))
     }
+}
+
+/// A slot number: digits only (`u32::parse` would also take a sign).
+fn number(s: &str) -> Option<u32> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -368,6 +376,8 @@ mod tests {
         assert_eq!(Kind::of("quick07"), Some((Kind::Quick, 7)));
         assert_eq!(Kind::of("quick11"), None);
         assert_eq!(Kind::of("quickx"), None);
+        assert_eq!(Kind::of("quick+3"), None);
+        assert_eq!(Kind::of("save+1"), None);
         let dir = folder("quick");
         let saves = Saves::new(&dir);
         for i in 0..12u64 {

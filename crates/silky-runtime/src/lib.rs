@@ -14,9 +14,9 @@ pub mod anime;
 pub mod assets;
 pub mod audio;
 pub mod canvas;
-pub mod display;
 #[cfg(feature = "gpu")]
 pub mod compose;
+pub mod display;
 #[cfg(feature = "emote")]
 pub mod emote;
 pub mod flag;

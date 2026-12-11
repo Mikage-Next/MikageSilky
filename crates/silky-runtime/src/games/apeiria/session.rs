@@ -23,15 +23,20 @@ impl Session {
         true
     }
 
+    /// 景の海のアペイリア: whether a movie plays (`Movie.3`). The primary
+    /// click does nothing then.
+    pub(crate) fn apeiria_movie_up(&self) -> bool {
+        self.state == State::Movie
+            && self.rt.assets.game().title == silky_format::game::Title::Apeiria
+    }
+
     /// 景の海のアペイリア: a cancel (Escape, Delete, the secondary click; or
     /// Ctrl held, `ctrl`) while a movie plays (`Movie.3`). It cuts the
     /// movie short when global 55 allows it (see [`movie_cut_by`]); the
     /// primary click and every other input do nothing. Returns whether a
     /// movie was playing.
     pub(crate) fn apeiria_movie_cancel(&mut self, ctrl: bool) -> crate::Result<bool> {
-        if self.state != State::Movie
-            || self.rt.assets.game().title != silky_format::game::Title::Apeiria
-        {
+        if !self.apeiria_movie_up() {
             return Ok(false);
         }
         if movie_cut_by(self.vm.var_g(55).int(), ctrl) {

@@ -7,6 +7,10 @@ use crate::session::{Session, State};
 use crate::ui::{bar, Button};
 use crate::Result;
 
+/// The variable of a second lock on saving and loading (H 70). No script
+/// writes it, so it stays 0.
+pub(crate) const LOCK_VAR: usize = 70;
+
 impl Session {
     /// A right click on a screen that goes by the right-click setting:
     /// buttons put away come back first; during a replay nothing else
@@ -46,8 +50,10 @@ impl Session {
 
     /// A right click or Escape at the message of a scene replay asks
     /// whether to return to the scene list (a hook for the message wait's
-    /// right click). Returns whether it was taken. With the question
-    /// turned off by its tick box, the replay ends at once.
+    /// right click). Read skip, auto read, skipping or a hidden window is
+    /// dealt with first, and asks nothing. Returns whether it was taken.
+    /// With the question turned off by its tick box, the replay ends at
+    /// once.
     pub(crate) fn k1_replay_ask(&mut self) -> Result<bool> {
         if !self.layout.is_kimaten1()
             || self.state != State::Text
@@ -57,6 +63,18 @@ impl Session {
             || self.vm.var_h(REPLAY_VAR).int() != 1
         {
             return Ok(false);
+        }
+        // Read skip, auto read or skipping goes off first, or a hidden
+        // window comes back, and nothing is asked then.
+        if self.k1_modes_off() {
+            self.frame = None;
+            return Ok(true);
+        }
+        if self.ui.window_hidden {
+            self.ui.window_hidden = false;
+            self.frame = None;
+            self.base = None;
+            return Ok(true);
         }
         let asked = self.rt.k1_dialog_asked(replay::DIALOG);
         if !asked {
@@ -632,11 +650,15 @@ impl Session {
     }
 
     /// The slot the title's continue loads, if there is a latest save.
+    /// A record whose file is gone (removed outside the game) is passed
+    /// over, so continue takes the newest save left.
     pub(crate) fn k1_latest_slot(&self) -> Option<String> {
         if !self.layout.is_kimaten1() {
             return None;
         }
-        self.rt.system.latest_save.clone()
+        let slot = self.rt.system.latest_save.clone()?;
+        let saves = self.saves.as_ref()?;
+        saves.list().contains(&slot).then_some(slot)
     }
 
     /// Continue is lit by the record of the latest save, not by any save.
