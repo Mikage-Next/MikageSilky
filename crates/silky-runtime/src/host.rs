@@ -679,6 +679,10 @@ impl Runtime {
             self.answer_search_select(vm);
             return;
         }
+        if self.fill_blank_up() {
+            self.answer_fill_blank(vm);
+            return;
+        }
         // The mail forward screen answers with the mail picked.
         if let Some(ms) = self.scene.mail_select.as_mut().filter(|m| m.shown) {
             let result = ms.answer(index);

@@ -1,0 +1,1376 @@
+//! The fill-in-the-blank puzzle of バタフライシーカー (`Game.21`): a
+//! sentence with blanks and clouds that hold the keywords. The player
+//! drags keywords into the blanks. The answer goes back to the script as 1
+//! (right), 0 (wrong) or 2 (skip). The content comes from the game's
+//! table, kept in [`super::fillblank_data`]. See
+//! `docs/games/butterflyseeker.md`.
+
+use std::sync::Arc;
+
+use silky_format::akb::Image;
+
+use crate::assets::Assets;
+use crate::canvas::Canvas;
+use crate::text::TextRenderer;
+
+pub use super::fillblank_data::PUZZLES;
+
+/// Sheet with the holes, the bar and the buttons.
+pub const SHEET: &str = "reasona_p.akb";
+/// Sheet with the clouds.
+pub const CLOUDS: &str = "cloud_p.akb";
+/// Sheet with the six system buttons.
+pub const SYSTEM_SHEET: &str = "system_button.akb";
+/// Effect channel of the screen's sounds.
+pub const SOUND_CHANNEL: i32 = 4;
+pub const SOUND_RIGHT: &str = "ses_007.wav";
+pub const SOUND_WRONG: &str = "ses_008.wav";
+
+/// Largest blank count the screen holds.
+const SLOTS: usize = 6;
+/// Byte variables the screen reads and writes.
+const PROGRESS: usize = 10;
+const KEY_PLACED: usize = 0x28;
+const TRIED: usize = 0x1e;
+const SOLVED: usize = 0x3c;
+const HIDDEN: usize = 0x46;
+const HIDDEN_COUNT: usize = 10;
+
+/// Rectangle (x, y, w, h).
+type Rect = (i32, i32, i32, i32);
+
+const OK_RECT: Rect = (1110, 647, 150, 62);
+const OK_SRC: (u32, u32) = (558, 624);
+const SOLVE_RECT: Rect = (942, 679, 72, 30);
+const SOLVE_SRC: (u32, u32) = (708, 624);
+const SKIP_RECT: Rect = (1026, 679, 72, 30);
+const SKIP_SRC: (u32, u32) = (780, 624);
+const SYSTEM_Y: i32 = 661;
+const SYSTEM_SIZE: (u32, u32) = (55, 48);
+const SYSTEM_COUNT: usize = 6;
+
+/// Text box of the sentence.
+const TEXT_LEFT: i32 = 300;
+const TEXT_RIGHT: i32 = 980;
+const TEXT_TOP: i32 = 110;
+const TEXT_BOTTOM: i32 = 630;
+const HOLE_W: i32 = 102;
+const LETTER_W: i32 = 42;
+const CAP_W: i32 = 34;
+const CAP_H: i32 = 57;
+const HOLE_SRC_Y: u32 = 693;
+/// The bar over the screen: caps 71 wide, a column in between, 100 high.
+const BAR_H: u32 = 100;
+const BAR_CAP: u32 = 71;
+const PROMPT_SIZE: f32 = 32.0;
+const CLOUD_TEXT_SIZE: f32 = 20.0;
+/// Sizes of the three cloud classes: (source x, width, height, text top,
+/// characters per line, held scale).
+const CLASSES: [(u32, i32, i32, i32, usize, f32); 3] = [
+    (0, 225, 203, 91, 6, 0.5),
+    (225, 366, 268, 114, 12, 0.3),
+    (591, 527, 339, 139, 18, 0.2),
+];
+/// Margin between a cloud and its hit rectangle.
+const CLOUD_MARGIN: i32 = 40;
+/// Places for the clouds. The game picks them at random without repeat;
+/// here they are taken in order.
+const PLACES: [(i32, i32); 20] = [
+    (18, 86),
+    (13, 150),
+    (9, 339),
+    (192, 454),
+    (434, 428),
+    (729, 401),
+    (1040, 428),
+    (1057, 530),
+    (975, 238),
+    (1041, 12),
+    (26, 60),
+    (600, 72),
+    (84, 252),
+    (694, 233),
+    (0, 431),
+    (581, 431),
+    (121, 60),
+    (707, 112),
+    (67, 229),
+    (662, 363),
+];
+const TIP_POS: (i32, i32) = (501, 687);
+const TIP_SIZE: f32 = 16.0;
+
+/// One puzzle of the table.
+#[derive(Debug)]
+pub struct Puzzle {
+    /// The sentence: `*` a blank, a digit or a capital letter that blank
+    /// by number, `#text#` a blank that starts out holding the text, `\`
+    /// a line break.
+    pub template: &'static str,
+    /// Text size, line pitch, and pitch of a line that holds a blank.
+    pub text: (u32, u32, u32),
+    /// Blanks the screen walks.
+    pub count: usize,
+    pub blanks: &'static [Blank],
+}
+
+/// What one blank offers: the prompt and the keywords (text, right).
+#[derive(Debug)]
+pub struct Blank {
+    pub prompt: &'static str,
+    pub keywords: &'static [(&'static str, bool)],
+}
+
+/// How the screen works, by the first argument of `Game.21.0`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Mode {
+    /// 0 and 3: one blank after the other, each keyword drop is judged at
+    /// once.
+    #[default]
+    Sequential,
+    /// 1: all blanks, then 確定 judges them against the key in bytes 0 to 5.
+    Confirm,
+    /// 2: the conditions sit in the sentence; the one dragged out is
+    /// judged against the bytes 10+n.
+    Remove,
+}
+
+impl Mode {
+    pub fn from_arg(a: i32) -> Self {
+        match a {
+            1 => Mode::Confirm,
+            2 => Mode::Remove,
+            _ => Mode::Sequential,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoleStyle {
+    Star,
+    Letter(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    Char(char),
+    Break,
+    Hole {
+        blank: usize,
+        style: HoleStyle,
+        initial: Option<String>,
+    },
+}
+
+/// Splits a sentence into characters, breaks and blanks.
+pub fn parse_template(t: &str) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut stars = 0;
+    let mut it = t.chars();
+    while let Some(c) = it.next() {
+        match c {
+            '*' => {
+                out.push(Piece::Hole {
+                    blank: stars,
+                    style: HoleStyle::Star,
+                    initial: None,
+                });
+                stars += 1;
+            }
+            '#' => {
+                let text: String = it.by_ref().take_while(|&c| c != '#').collect();
+                out.push(Piece::Hole {
+                    blank: stars,
+                    style: HoleStyle::Star,
+                    initial: Some(text),
+                });
+                stars += 1;
+            }
+            '0'..='9' => out.push(Piece::Hole {
+                blank: c as usize - '0' as usize,
+                style: HoleStyle::Star,
+                initial: None,
+            }),
+            'A'..='F' => out.push(Piece::Hole {
+                blank: c as usize - 'A' as usize,
+                style: HoleStyle::Letter(c as usize - 'A' as usize),
+                initial: None,
+            }),
+            '\\' => out.push(Piece::Break),
+            c => out.push(Piece::Char(c)),
+        }
+    }
+    out
+}
+
+/// Advance of a character at `size`: full width, half for ASCII.
+fn advance(c: char, size: i32) -> i32 {
+    if c.is_ascii() {
+        size / 2
+    } else {
+        size
+    }
+}
+
+/// Draws text one character per cell, as the game lays it out.
+fn draw_cells(
+    canvas: &mut Canvas,
+    t: &TextRenderer,
+    text: &str,
+    x: f32,
+    base: f32,
+    size: f32,
+    color: [u8; 4],
+) {
+    let mut at = x;
+    for c in text.chars() {
+        let mut buf = [0u8; 4];
+        t.draw_plain(canvas, c.encode_utf8(&mut buf), at, base, size, color);
+        at += advance(c, size as i32) as f32;
+    }
+}
+
+/// One thing the sentence is made of, placed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Item {
+    /// A run of text: left, baseline, text.
+    Text(i32, i32, String),
+    Hole(HoleRect),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoleRect {
+    pub blank: usize,
+    pub style: HoleStyle,
+    pub rect: Rect,
+    /// The keyword text in it (or the text it starts out with), if any.
+    pub content: Option<String>,
+    /// A keyword of the player's is in it.
+    pub filled: bool,
+}
+
+/// What a click or release did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outcome {
+    /// Byte variables to write: (index, value).
+    pub writes: Vec<(usize, u8)>,
+    pub sound: Option<&'static str>,
+    /// Set when the screen ends: 1 right, 0 wrong, 2 skip.
+    pub result: Option<i32>,
+}
+
+impl Outcome {
+    fn merge(&mut self, other: Outcome) {
+        self.writes.extend(other.writes);
+        self.sound = other.sound.or(self.sound);
+        self.result = other.result;
+    }
+}
+
+/// What lies under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Cloud(usize),
+    Hole(usize),
+    Placed(usize),
+    Ok,
+    Solve,
+    Skip,
+    System(usize),
+}
+
+/// A keyword held by the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drag {
+    pub keyword: usize,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct FillBlank {
+    pub puzzle: usize,
+    /// The first argument of `Game.21.0`.
+    pub arg: i32,
+    pub mode: Mode,
+    /// Byte variables as the screen sees them (0 to 0x7f).
+    pub bytes: Vec<u8>,
+    /// The keyword in each blank.
+    pub fills: [Option<usize>; SLOTS],
+    /// The blank being filled (and the count of filled blanks in the
+    /// other modes).
+    pub current: usize,
+    /// The puzzle was solved before: the clouds stay away.
+    pub solved: bool,
+    /// Whether skip works. The flag that gates it is not known, so the
+    /// screen never sets it (not checked in the original).
+    pub skip_enabled: bool,
+    pub shown: bool,
+    #[serde(skip)]
+    pub drag: Option<Drag>,
+    #[serde(skip)]
+    pub hover: Option<Target>,
+}
+
+impl FillBlank {
+    /// Sets the screen up from the call's arguments and the byte
+    /// variables. `None` for a puzzle the table does not hold.
+    pub fn open(puzzle: usize, arg: i32, bytes: impl Fn(usize) -> u8) -> Option<Self> {
+        let data = PUZZLES.get(puzzle)?;
+        let mode = Mode::from_arg(arg);
+        let bytes: Vec<u8> = (0..0x80).map(&bytes).collect();
+        let count = data.count.min(SLOTS);
+        let mut fills = [None; SLOTS];
+        for (i, f) in fills.iter_mut().enumerate() {
+            let at = if mode == Mode::Remove {
+                i
+            } else {
+                PROGRESS + i
+            };
+            *f = (bytes[at] as usize).checked_sub(1);
+        }
+        let list = |blank: usize| {
+            let b = if mode == Mode::Sequential { blank } else { 0 };
+            data.blanks.get(b).map_or(0, |b| b.keywords.len())
+        };
+        for (i, f) in fills.iter_mut().enumerate() {
+            if f.is_some_and(|k| k >= list(i)) {
+                *f = None;
+            }
+        }
+        let filled = fills[..count].iter().filter(|f| f.is_some()).count();
+        let current = match mode {
+            Mode::Remove => 0,
+            Mode::Confirm => filled,
+            Mode::Sequential if filled == count => filled.saturating_sub(1),
+            Mode::Sequential => filled,
+        };
+        Some(Self {
+            puzzle,
+            arg,
+            mode,
+            solved: bytes[SOLVED] == 1,
+            bytes,
+            fills,
+            current,
+            skip_enabled: false,
+            shown: false,
+            drag: None,
+            hover: None,
+        })
+    }
+
+    pub fn data(&self) -> &'static Puzzle {
+        &PUZZLES[self.puzzle.min(PUZZLES.len() - 1)]
+    }
+
+    pub fn count(&self) -> usize {
+        self.data().count.min(SLOTS)
+    }
+
+    fn byte(&self, i: usize) -> u8 {
+        self.bytes.get(i).copied().unwrap_or(0)
+    }
+
+    fn write(&mut self, out: &mut Outcome, i: usize, v: u8) {
+        if i >= self.bytes.len() {
+            self.bytes.resize(i + 1, 0);
+        }
+        self.bytes[i] = v;
+        out.writes.push((i, v));
+    }
+
+    /// The table block the screen shows: the current blank's, or the
+    /// first.
+    fn block(&self, blank: usize) -> Option<&'static Blank> {
+        let b = if self.mode == Mode::Sequential {
+            blank
+        } else {
+            0
+        };
+        let blanks = self.data().blanks;
+        blanks.get(b).or(blanks.last())
+    }
+
+    pub fn prompt(&self) -> &'static str {
+        self.block(self.current).map_or("", |b| b.prompt)
+    }
+
+    pub fn keywords(&self) -> &'static [(&'static str, bool)] {
+        self.block(self.current).map_or(&[], |b| b.keywords)
+    }
+
+    fn keyword_text(&self, blank: usize, kw: usize) -> &'static str {
+        self.block(blank)
+            .and_then(|b| b.keywords.get(kw))
+            .map_or("", |k| k.0)
+    }
+
+    pub fn all_filled(&self) -> bool {
+        self.fills[..self.count()].iter().all(|f| f.is_some())
+    }
+
+    /// 確定 works with every blank filled.
+    pub fn ok_enabled(&self) -> bool {
+        self.mode == Mode::Confirm && self.all_filled()
+    }
+
+    fn is_placed(&self, kw: usize) -> bool {
+        self.mode != Mode::Sequential && self.fills[..self.count()].contains(&Some(kw))
+    }
+
+    /// The keywords whose clouds are up, in order.
+    pub fn clouds(&self) -> Vec<usize> {
+        if self.solved {
+            return Vec::new();
+        }
+        (0..self.keywords().len())
+            .filter(|&k| {
+                self.drag.is_none_or(|d| d.keyword != k)
+                    && !self.is_placed(k)
+                    && !(self.mode == Mode::Sequential && self.fills[self.current] == Some(k))
+                    && match self.mode {
+                        Mode::Sequential => self.byte(HIDDEN + k) != 0 || k >= HIDDEN_COUNT,
+                        Mode::Confirm => self.byte(TRIED + k) != 1,
+                        Mode::Remove => true,
+                    }
+            })
+            .collect()
+    }
+
+    /// Size class of a keyword's cloud by its length.
+    fn class_of(&self, kw: usize) -> usize {
+        match self.keywords()[kw].0.chars().count() {
+            0..=6 => 0,
+            7..=23 => 1,
+            _ => 2,
+        }
+    }
+
+    /// Where a cloud sits: (x, y, class).
+    fn cloud_place(&self, kw: usize) -> (i32, i32, usize) {
+        let class = self.class_of(kw);
+        let (x, y) = PLACES[kw % PLACES.len()];
+        let (dx, dy) = [(0, 0), (70, 32), (151, 68)][class];
+        (x - dx, y - dy, class)
+    }
+
+    fn cloud_hit_rect(&self, kw: usize) -> Rect {
+        let (x, y, class) = self.cloud_place(kw);
+        let (_, w, h, ..) = CLASSES[class];
+        (
+            x + CLOUD_MARGIN,
+            y + CLOUD_MARGIN,
+            w - 2 * CLOUD_MARGIN,
+            h - 2 * CLOUD_MARGIN,
+        )
+    }
+
+    /// The sentence laid out: text runs and blanks.
+    pub fn layout(&self) -> Vec<Item> {
+        let (size, line_pitch, hole_pitch) = {
+            let t = self.data().text;
+            (t.0 as i32, t.1 as i32, t.2 as i32)
+        };
+        struct Line {
+            parts: Vec<(i32, Piece)>,
+            width: i32,
+            holes: bool,
+        }
+        let mut lines = vec![Line {
+            parts: Vec::new(),
+            width: 0,
+            holes: false,
+        }];
+        let max = TEXT_RIGHT - TEXT_LEFT;
+        for piece in parse_template(self.data().template) {
+            if piece == Piece::Break {
+                lines.push(Line {
+                    parts: Vec::new(),
+                    width: 0,
+                    holes: false,
+                });
+                continue;
+            }
+            let (w, hole) = match &piece {
+                Piece::Char(c) => (advance(*c, size), false),
+                Piece::Hole {
+                    blank,
+                    style,
+                    initial,
+                } => (
+                    self.hole_width(*blank, *style, initial.as_deref(), size),
+                    true,
+                ),
+                Piece::Break => unreachable!(),
+            };
+            if lines
+                .last()
+                .is_some_and(|l| l.width + w > max && l.width > 0)
+            {
+                lines.push(Line {
+                    parts: Vec::new(),
+                    width: 0,
+                    holes: false,
+                });
+            }
+            let line = lines.last_mut().expect("a line");
+            line.parts.push((line.width, piece));
+            line.width += w;
+            line.holes |= hole;
+        }
+        let total: i32 = lines
+            .iter()
+            .map(|l| if l.holes { hole_pitch } else { line_pitch })
+            .sum();
+        let mut y = (TEXT_TOP + (TEXT_BOTTOM - TEXT_TOP - total) / 2).max(TEXT_TOP);
+        let mut items = Vec::new();
+        for line in &lines {
+            let pitch = if line.holes { hole_pitch } else { line_pitch };
+            let base = y + (pitch + size) / 2 - size / 8;
+            let mut run: Option<(i32, String)> = None;
+            let flush = |run: &mut Option<(i32, String)>, items: &mut Vec<Item>| {
+                if let Some((x, s)) = run.take() {
+                    items.push(Item::Text(x, base, s));
+                }
+            };
+            for (dx, piece) in &line.parts {
+                let x = TEXT_LEFT + dx;
+                match piece {
+                    Piece::Char(c) => match &mut run {
+                        Some((_, s)) => s.push(*c),
+                        None => run = Some((x, c.to_string())),
+                    },
+                    Piece::Hole {
+                        blank,
+                        style,
+                        initial,
+                    } => {
+                        flush(&mut run, &mut items);
+                        let w = self.hole_width(*blank, *style, initial.as_deref(), size);
+                        let (content, filled) = self.hole_state(*blank, initial.as_deref());
+                        items.push(Item::Hole(HoleRect {
+                            blank: *blank,
+                            style: *style,
+                            rect: (x, y + (pitch - CAP_H) / 2, w, CAP_H),
+                            content,
+                            filled,
+                        }));
+                    }
+                    Piece::Break => {}
+                }
+            }
+            flush(&mut run, &mut items);
+            y += pitch;
+        }
+        items
+    }
+
+    /// (text shown, filled by the player) of a blank.
+    fn hole_state(&self, blank: usize, initial: Option<&str>) -> (Option<String>, bool) {
+        match self.fills.get(blank).copied().flatten() {
+            Some(kw) if blank < self.count() => {
+                (Some(self.keyword_text(blank, kw).to_string()), true)
+            }
+            _ => (initial.map(str::to_string), false),
+        }
+    }
+
+    fn hole_width(&self, blank: usize, style: HoleStyle, initial: Option<&str>, size: i32) -> i32 {
+        match self.hole_state(blank, initial).0 {
+            Some(text) => 2 * CAP_W + text.chars().map(|c| advance(c, size)).sum::<i32>(),
+            None => match style {
+                HoleStyle::Star => HOLE_W,
+                HoleStyle::Letter(_) => LETTER_W,
+            },
+        }
+    }
+
+    fn holes(&self) -> Vec<HoleRect> {
+        self.layout()
+            .into_iter()
+            .filter_map(|i| match i {
+                Item::Hole(h) => Some(h),
+                Item::Text(..) => None,
+            })
+            .collect()
+    }
+
+    /// Hit areas by what lies on top: buttons, clouds, then the sentence.
+    pub fn target_at(&self, x: i32, y: i32) -> Option<Target> {
+        let inside = |r: Rect| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+        for (t, r) in [
+            (Target::Ok, OK_RECT),
+            (Target::Solve, SOLVE_RECT),
+            (Target::Skip, SKIP_RECT),
+        ] {
+            if inside(r) {
+                return Some(t);
+            }
+        }
+        for i in 0..SYSTEM_COUNT {
+            if inside(system_rect(i)) {
+                return Some(Target::System(i));
+            }
+        }
+        if self.drag.is_none() {
+            if let Some(&k) = self
+                .clouds()
+                .iter()
+                .rev()
+                .find(|&&k| inside(self.cloud_hit_rect(k)))
+            {
+                return Some(Target::Cloud(k));
+            }
+        }
+        for h in self.holes() {
+            if inside(h.rect) {
+                return Some(if h.filled {
+                    Target::Placed(h.blank)
+                } else {
+                    Target::Hole(h.blank)
+                });
+            }
+        }
+        None
+    }
+
+    /// Rectangle of the held cloud, centred on the pointer.
+    fn drag_rect(&self, d: &Drag) -> Rect {
+        let (_, w, h, _, _, scale) = CLASSES[self.class_of(d.keyword)];
+        let (w, h) = ((w as f32 * scale) as i32, (h as f32 * scale) as i32);
+        (d.x - w / 2, d.y - h / 2, w, h)
+    }
+
+    /// The free blank under the held cloud.
+    fn hole_under(&self, d: &Drag) -> Option<usize> {
+        let a = self.drag_rect(d);
+        self.holes().iter().find_map(|h| {
+            let b = h.rect;
+            let hit = a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3;
+            (hit && !h.filled).then_some(h.blank)
+        })
+    }
+
+    /// Moves the pointer: whether the look changed.
+    pub fn hover_at(&mut self, x: i32, y: i32) -> bool {
+        if let Some(d) = &mut self.drag {
+            (d.x, d.y) = (x, y);
+            return true;
+        }
+        let t = self.target_at(x, y);
+        std::mem::replace(&mut self.hover, t) != t
+    }
+
+    /// Left button down at (`x`, `y`): picks a keyword up or presses a
+    /// button.
+    pub fn press_at(&mut self, x: i32, y: i32) -> Option<Outcome> {
+        if self.drag.is_some() {
+            return None;
+        }
+        match self.target_at(x, y)? {
+            Target::Cloud(k) => {
+                self.drag = Some(Drag { keyword: k, x, y });
+                None
+            }
+            Target::Placed(blank) if self.arg != 0 => {
+                let kw = self.fills[blank].take()?;
+                self.current = self.current.saturating_sub(1);
+                self.drag = Some(Drag { keyword: kw, x, y });
+                None
+            }
+            t => self.click(t),
+        }
+    }
+
+    /// Left button up: drops the held keyword.
+    pub fn release_at(&mut self, x: i32, y: i32) -> Option<Outcome> {
+        let mut d = self.drag.take()?;
+        (d.x, d.y) = (x, y);
+        let hole = self.hole_under(&d);
+        self.drop_keyword(d.keyword, hole)
+    }
+
+    /// Enter: clicks the area under the pointer.
+    pub fn click_hover(&mut self) -> Option<Outcome> {
+        let t = self.hover?;
+        self.click(t)
+    }
+
+    /// Clicks a button.
+    pub fn click(&mut self, t: Target) -> Option<Outcome> {
+        match t {
+            Target::Ok if self.ok_enabled() => Some(self.confirm()),
+            Target::Solve => Some(Outcome {
+                sound: Some(SOUND_RIGHT),
+                result: Some(1),
+                ..Outcome::default()
+            }),
+            Target::Skip if self.skip_enabled => Some(Outcome {
+                sound: Some(SOUND_RIGHT),
+                result: Some(2),
+                ..Outcome::default()
+            }),
+            _ => None,
+        }
+    }
+
+    /// A keyword let go over a free blank (or over none).
+    pub fn drop_keyword(&mut self, kw: usize, hole: Option<usize>) -> Option<Outcome> {
+        match (self.mode, hole) {
+            (Mode::Sequential, Some(_)) => Some(self.judge_next(kw)),
+            (Mode::Confirm | Mode::Remove, Some(blank)) if blank < self.count() => {
+                let mut out = Outcome::default();
+                self.place(blank, kw);
+                if self.mode == Mode::Confirm {
+                    self.write(&mut out, PROGRESS + blank, kw as u8 + 1);
+                }
+                Some(out)
+            }
+            (Mode::Remove, None) => Some(self.judge_removed(kw)),
+            _ => None,
+        }
+    }
+
+    fn place(&mut self, blank: usize, kw: usize) {
+        self.fills[blank] = Some(kw);
+        self.current += 1;
+    }
+
+    /// Sequential: the keyword for the current blank.
+    fn judge_next(&mut self, kw: usize) -> Outcome {
+        let mut out = Outcome::default();
+        let right = self.keywords().get(kw).is_some_and(|k| k.1);
+        if right {
+            let blank = self.current;
+            self.write(&mut out, PROGRESS + blank, kw as u8 + 1);
+            for i in 0..HIDDEN_COUNT {
+                self.write(&mut out, HIDDEN + i, 1);
+            }
+            self.fills[blank] = Some(kw);
+            self.current += 1;
+            out.sound = Some(SOUND_RIGHT);
+            if self.current == self.count() {
+                self.write(&mut out, SOLVED, 1);
+                out.result = Some(1);
+            }
+        } else {
+            self.write(&mut out, HIDDEN + kw, 0);
+            out.sound = Some(SOUND_WRONG);
+            out.result = Some(0);
+        }
+        out
+    }
+
+    /// Confirm: each blank against the key in bytes 0 to 5.
+    fn confirm(&mut self) -> Outcome {
+        let mut out = Outcome::default();
+        let mut all = true;
+        for i in 0..self.count() {
+            let Some(kw) = self.fills[i] else { continue };
+            if kw == self.byte(i) as usize {
+                let key = self.byte(i);
+                self.write(&mut out, KEY_PLACED + i, key);
+            } else {
+                all = false;
+                self.fills[i] = None;
+                self.write(&mut out, PROGRESS + i, 0);
+                let flagged = self.keywords().get(kw).is_some_and(|k| k.1);
+                if !flagged {
+                    self.write(&mut out, TRIED + kw, 1);
+                }
+            }
+        }
+        if all {
+            self.write(&mut out, SOLVED, 1);
+            out.sound = Some(SOUND_RIGHT);
+            out.result = Some(1);
+        } else {
+            out.sound = Some(SOUND_WRONG);
+            out.result = Some(0);
+            self.current = 0;
+        }
+        out
+    }
+
+    /// Remove: the condition dragged out of the sentence.
+    fn judge_removed(&mut self, kw: usize) -> Outcome {
+        let mut out = Outcome::default();
+        if self.byte(PROGRESS + kw) == 1 {
+            self.write(&mut out, kw, 0);
+            self.write(&mut out, SOLVED, 1);
+            out.sound = Some(SOUND_RIGHT);
+            out.result = Some(1);
+        } else {
+            out.sound = Some(SOUND_WRONG);
+            out.result = Some(0);
+        }
+        out
+    }
+
+    /// A player who knows the answer: drops the right keywords and
+    /// presses 確定. A puzzle the keywords cannot answer ends with 解決,
+    /// which returns 1 too.
+    pub fn answer_known(&mut self) -> Outcome {
+        let solve = |s: &mut Self| s.click(Target::Solve).expect("solve always finishes");
+        let mut total = Outcome::default();
+        match self.mode {
+            Mode::Sequential => {
+                while total.result.is_none() {
+                    let Some(kw) = self.keywords().iter().position(|k| k.1) else {
+                        total.merge(solve(self));
+                        break;
+                    };
+                    total.merge(self.judge_next(kw));
+                }
+            }
+            Mode::Confirm => {
+                for i in 0..self.count() {
+                    let key = self.byte(i) as usize;
+                    if self.fills[i].is_none() && key < self.keywords().len() {
+                        self.place(i, key);
+                    }
+                }
+                match self.click(Target::Ok) {
+                    Some(o) if o.result == Some(1) => total.merge(o),
+                    _ => total.merge(solve(self)),
+                }
+            }
+            Mode::Remove => {
+                match (0..self.keywords().len()).find(|&k| self.byte(PROGRESS + k) == 1) {
+                    Some(kw) => total.merge(self.judge_removed(kw)),
+                    None => total.merge(solve(self)),
+                }
+            }
+        }
+        total
+    }
+
+    /// Fills the blanks with the answer without judging it, for a picture
+    /// of the screen as the player leaves it.
+    pub fn show_answer(&mut self) {
+        match self.mode {
+            Mode::Sequential => {
+                for blank in 0..self.count() {
+                    let block = self.block(blank);
+                    self.fills[blank] = block.and_then(|b| b.keywords.iter().position(|k| k.1));
+                }
+                self.current = self.count().saturating_sub(1);
+            }
+            Mode::Confirm => {
+                for i in 0..self.count() {
+                    let key = self.byte(i) as usize;
+                    self.fills[i] = (key < self.keywords().len()).then_some(key);
+                }
+                self.current = self.fills.iter().filter(|f| f.is_some()).count();
+            }
+            Mode::Remove => {
+                let out = (0..self.keywords().len()).find(|&k| self.byte(PROGRESS + k) == 1);
+                if let Some(at) = self.fills.iter().position(|f| *f == out && out.is_some()) {
+                    self.fills[at] = None;
+                }
+            }
+        }
+    }
+
+    /// Text for the line at the bottom under the pointer.
+    fn tip(&self) -> Option<&'static str> {
+        Some(match self.hover? {
+            Target::Hole(_) => "ムシクイ箇所までドラッグしてください",
+            Target::Placed(_) => "キーワードをドラッグすると文章から外す事が出来ます",
+            Target::Ok => "解答を確定し、正否を判定します",
+            Target::Solve => "この推理を解決します",
+            Target::Skip => "今回の推理パートをクリア済みの場合スキップします",
+            Target::System(i) => [
+                "環境設定を開きます",
+                "サウンド設定を開きます",
+                "履歴画面を開きます",
+                "セーブ画面を開きます",
+                "ロード画面を開きます",
+                "捜査手帳を開きます",
+            ][i],
+            Target::Cloud(_) => return None,
+        })
+    }
+
+    pub fn draw(
+        &self,
+        canvas: &mut Canvas,
+        assets: &mut Assets,
+        text: Option<&TextRenderer>,
+    ) -> crate::Result<()> {
+        if !self.shown {
+            return Ok(());
+        }
+        let sheet = assets.image(SHEET)?;
+        canvas.fill(0, 0, 1280, 720, [0, 0, 0, 127]);
+        canvas.fill(0, 0, 1280, BAR_H, [0, 0, 0, 127]);
+        // The prompt in its bar.
+        let prompt = self.prompt();
+        let n = prompt.chars().count() as i32;
+        let left = (1138 - n * 32) / 2;
+        let cap = BAR_CAP as i32;
+        canvas.draw_part(
+            &sheet,
+            (103, HOLE_SRC_Y, BAR_CAP, BAR_H),
+            left,
+            0,
+            false,
+            255,
+        );
+        for dx in 0..n * 32 {
+            canvas.draw_part(
+                &sheet,
+                (174, HOLE_SRC_Y, 1, BAR_H),
+                left + cap + dx,
+                0,
+                false,
+                255,
+            );
+        }
+        canvas.draw_part(
+            &sheet,
+            (195, HOLE_SRC_Y, BAR_CAP, BAR_H),
+            left + cap + n * 32,
+            0,
+            false,
+            255,
+        );
+        let white = [255, 255, 255, 255];
+        if let Some(t) = text {
+            draw_cells(
+                canvas,
+                t,
+                prompt,
+                (left + cap) as f32,
+                62.0,
+                PROMPT_SIZE,
+                white,
+            );
+        }
+        // The sentence.
+        let size = self.data().text.0 as f32;
+        let hover_hole = match (self.hover, self.drag) {
+            (_, Some(d)) => self.hole_under(&d),
+            (Some(Target::Hole(b)), _) | (Some(Target::Placed(b)), _) => Some(b),
+            _ => None,
+        };
+        for item in self.layout() {
+            match item {
+                Item::Text(x, y, s) => {
+                    if let Some(t) = text {
+                        draw_cells(canvas, t, &s, x as f32, y as f32, size, white);
+                    }
+                }
+                Item::Hole(h) => {
+                    let look = u32::from(hover_hole == Some(h.blank));
+                    let (x, y, w, hh) = h.rect;
+                    match (&h.content, h.style) {
+                        (Some(s), _) => {
+                            let sy = HOLE_SRC_Y + CAP_H as u32 * look;
+                            canvas.draw_part(
+                                &sheet,
+                                (266, sy, CAP_W as u32, CAP_H as u32),
+                                x,
+                                y,
+                                false,
+                                255,
+                            );
+                            canvas.draw_part(
+                                &sheet,
+                                (334, sy, CAP_W as u32, CAP_H as u32),
+                                x + w - CAP_W,
+                                y,
+                                false,
+                                255,
+                            );
+                            if let Some(t) = text {
+                                let color = if h.filled {
+                                    [255, 224, 120, 255]
+                                } else {
+                                    white
+                                };
+                                let base = y + (hh + size as i32) / 2 - size as i32 / 8;
+                                draw_cells(
+                                    canvas,
+                                    t,
+                                    s,
+                                    (x + CAP_W) as f32,
+                                    base as f32,
+                                    size,
+                                    color,
+                                );
+                            }
+                        }
+                        (None, HoleStyle::Star) => {
+                            let src =
+                                (0, HOLE_SRC_Y + CAP_H as u32 * (look + 1), 103, CAP_H as u32);
+                            canvas.draw_part(&sheet, src, x, y, false, 255);
+                        }
+                        (None, HoleStyle::Letter(i)) => {
+                            let src = (368 + 42 * i as u32, HOLE_SRC_Y + 26 * (look + 1), 42, 26);
+                            canvas.draw_part(&sheet, src, x, y + (hh - 26) / 2, false, 255);
+                        }
+                    }
+                }
+            }
+        }
+        // The clouds, the held one last.
+        let clouds = assets.image(CLOUDS)?;
+        for k in self.clouds() {
+            let (x, y, class) = self.cloud_place(k);
+            let look = u32::from(self.hover == Some(Target::Cloud(k)));
+            self.draw_cloud(canvas, &clouds, text, k, (x, y), class, look);
+        }
+        if let Some(d) = self.drag {
+            let class = self.class_of(d.keyword);
+            let (sx, w, h, _, _, scale) = CLASSES[class];
+            let (src_x, src_y) = (sx, h as u32 * 2);
+            let part = crop(&clouds, (src_x, src_y, w as u32, h as u32));
+            let (dw, dh) = (w as f32 * scale, h as f32 * scale);
+            canvas.draw_scaled(&part, d.x as f32 - dw / 2.0, d.y as f32 - dh / 2.0, scale);
+            if let Some(t) = text {
+                let s = self.keywords()[d.keyword].0;
+                let tw = t.width(s, 16.0).min(dw);
+                draw_cells(
+                    canvas,
+                    t,
+                    s,
+                    d.x as f32 - tw / 2.0,
+                    d.y as f32 + 6.0,
+                    16.0,
+                    [0, 0, 0, 255],
+                );
+            }
+        }
+        // Buttons: looks 0 normal, 1 hover, 3 disabled (2, pressed, is not
+        // kept).
+        let look = |t: Target, on: bool| match (on, self.hover == Some(t)) {
+            (false, _) => 3,
+            (true, true) => 1,
+            _ => 0,
+        };
+        let mut buttons = vec![
+            (Target::Solve, SOLVE_RECT, SOLVE_SRC, true),
+            (Target::Skip, SKIP_RECT, SKIP_SRC, self.skip_enabled),
+        ];
+        if self.mode == Mode::Confirm {
+            buttons.push((Target::Ok, OK_RECT, OK_SRC, self.ok_enabled()));
+        }
+        for (t, rect, src, on) in buttons {
+            let src = (
+                src.0,
+                src.1 + rect.3 as u32 * look(t, on),
+                rect.2 as u32,
+                rect.3 as u32,
+            );
+            canvas.draw_part(&sheet, src, rect.0, rect.1, false, 255);
+        }
+        let system = assets.image(SYSTEM_SHEET)?;
+        for i in 0..SYSTEM_COUNT {
+            let l = u32::from(self.hover == Some(Target::System(i)));
+            let sx = if i == 5 { 440 } else { 55 * i as u32 };
+            let src = (sx, SYSTEM_SIZE.1 * l, SYSTEM_SIZE.0, SYSTEM_SIZE.1);
+            let r = system_rect(i);
+            canvas.draw_part(&system, src, r.0, r.1, false, 255);
+        }
+        if let (Some(t), Some(tip)) = (text, self.tip()) {
+            draw_cells(
+                canvas,
+                t,
+                tip,
+                TIP_POS.0 as f32,
+                (TIP_POS.1 + 14) as f32,
+                TIP_SIZE,
+                white,
+            );
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_cloud(
+        &self,
+        canvas: &mut Canvas,
+        sheet: &Arc<Image>,
+        text: Option<&TextRenderer>,
+        kw: usize,
+        at: (i32, i32),
+        class: usize,
+        look: u32,
+    ) {
+        let (sx, w, h, top, per_line, _) = CLASSES[class];
+        canvas.draw_part(
+            sheet,
+            (sx, h as u32 * look, w as u32, h as u32),
+            at.0,
+            at.1,
+            false,
+            255,
+        );
+        let Some(t) = text else { return };
+        let s = self.keywords()[kw].0;
+        let chars: Vec<char> = s.chars().collect();
+        let size = CLOUD_TEXT_SIZE as i32;
+        let left = at.0 + (w - chars.len().min(per_line) as i32 * size) / 2;
+        for (row, line) in chars.chunks(per_line).enumerate() {
+            let line: String = line.iter().collect();
+            let y = at.1 + top + row as i32 * size + size - 3;
+            draw_cells(
+                canvas,
+                t,
+                &line,
+                left as f32,
+                y as f32,
+                CLOUD_TEXT_SIZE,
+                [255, 255, 255, 255],
+            );
+        }
+    }
+}
+
+fn system_rect(i: usize) -> Rect {
+    (60 * i as i32 + 22, SYSTEM_Y, 55, 48)
+}
+
+/// A part of a sheet as an image of its own.
+fn crop(img: &Image, (x, y, w, h): (u32, u32, u32, u32)) -> Arc<Image> {
+    let w = w.min(img.width.saturating_sub(x));
+    let h = h.min(img.height.saturating_sub(y));
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for row in 0..h {
+        let i = (((y + row) * img.width + x) * 4) as usize;
+        rgba.extend_from_slice(&img.rgba[i..i + (w * 4) as usize]);
+    }
+    Arc::new(Image {
+        width: w,
+        height: h,
+        rgba,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bytes(set: &[(usize, u8)]) -> impl Fn(usize) -> u8 + '_ {
+        move |i| set.iter().find(|s| s.0 == i).map_or(0, |s| s.1)
+    }
+
+    fn open(puzzle: usize, arg: i32, set: &[(usize, u8)]) -> FillBlank {
+        let mut f = FillBlank::open(puzzle, arg, bytes(set)).unwrap();
+        f.shown = true;
+        f
+    }
+
+    fn drop_on_hole(f: &mut FillBlank, kw: usize) -> Option<Outcome> {
+        let blank = (0..f.count()).find(|&b| f.fills[b].is_none())?;
+        f.drop_keyword(kw, Some(blank))
+    }
+
+    #[test]
+    fn table_holds_21_puzzles() {
+        assert_eq!(PUZZLES.len(), 21);
+        for p in PUZZLES.iter() {
+            let holes = parse_template(p.template)
+                .iter()
+                .filter(|x| matches!(x, Piece::Hole { .. }))
+                .count();
+            assert!(holes >= 1 && p.count >= 1 && p.count <= SLOTS);
+            assert!(!p.blanks.is_empty());
+        }
+        assert_eq!(PUZZLES[0].blanks[0].keywords[3], ("悲鳴をあげた", true));
+    }
+
+    #[test]
+    fn template_marks() {
+        let p = parse_template("a*b#xy#C\\1");
+        assert_eq!(p.len(), 7);
+        assert!(matches!(
+            &p[1],
+            Piece::Hole {
+                blank: 0,
+                style: HoleStyle::Star,
+                initial: None
+            }
+        ));
+        assert!(matches!(&p[3], Piece::Hole { blank: 1, initial: Some(s), .. } if s == "xy"));
+        assert!(matches!(
+            &p[4],
+            Piece::Hole {
+                blank: 2,
+                style: HoleStyle::Letter(2),
+                ..
+            }
+        ));
+        assert_eq!(p[5], Piece::Break);
+        assert!(matches!(&p[6], Piece::Hole { blank: 1, .. }));
+    }
+
+    #[test]
+    fn sequential_walks_the_blanks() {
+        let mut f = open(0, 0, &[(0x46, 1), (0x47, 1), (0x48, 1), (0x49, 1)]);
+        assert_eq!((f.mode, f.current, f.count()), (Mode::Sequential, 0, 2));
+        let o = drop_on_hole(&mut f, 3).unwrap();
+        assert_eq!((o.sound, o.result), (Some(SOUND_RIGHT), None));
+        assert!(o.writes.contains(&(10, 4)));
+        assert_eq!(f.current, 1);
+        // The second blank offers its own keywords.
+        assert_eq!(f.keywords()[1].0, "公開された");
+        let o = drop_on_hole(&mut f, 1).unwrap();
+        assert_eq!(o.result, Some(1));
+        assert!(o.writes.contains(&(11, 2)) && o.writes.contains(&(SOLVED, 1)));
+    }
+
+    #[test]
+    fn a_wrong_keyword_ends_with_zero_and_hides_its_cloud() {
+        let mut f = open(0, 0, &[(0x46, 1), (0x47, 1), (0x48, 1), (0x49, 1)]);
+        let o = drop_on_hole(&mut f, 0).unwrap();
+        assert_eq!((o.sound, o.result), (Some(SOUND_WRONG), Some(0)));
+        assert_eq!(o.writes, vec![(0x46, 0)]);
+        assert!(!f.clouds().contains(&0));
+        assert_eq!(f.current, 0);
+    }
+
+    #[test]
+    fn progress_comes_back_from_bytes_10_on() {
+        let f = open(0, 0, &[(10, 4), (0x46, 1)]);
+        assert_eq!((f.fills[0], f.current), (Some(3), 1));
+        // A fill past the list is dropped.
+        let f = open(0, 0, &[(10, 9)]);
+        assert_eq!((f.fills[0], f.current), (None, 0));
+    }
+
+    #[test]
+    fn confirm_checks_against_the_key() {
+        // Puzzle 9: two blanks, the key is keyword 0 and 2.
+        let mut f = open(9, 1, &[(0, 0), (1, 2)]);
+        assert_eq!(f.mode, Mode::Confirm);
+        assert!(!f.ok_enabled());
+        f.drop_keyword(0, Some(0));
+        f.drop_keyword(1, Some(1));
+        assert!(f.ok_enabled());
+        let o = f.click(Target::Ok).unwrap();
+        assert_eq!(o.result, Some(0));
+        // The wrong one is cleared; keyword 1 is flagged wrong in the table.
+        assert_eq!(f.fills, [Some(0), None, None, None, None, None]);
+        assert!(o.writes.contains(&(PROGRESS + 1, 0)) && o.writes.contains(&(TRIED + 1, 1)));
+        assert!(o.writes.contains(&(KEY_PLACED, 0)));
+        assert!(!f.clouds().contains(&1));
+        drop_on_hole(&mut f, 2);
+        let o = f.click(Target::Ok).unwrap();
+        assert_eq!((o.result, o.sound), (Some(1), Some(SOUND_RIGHT)));
+        assert!(o.writes.contains(&(SOLVED, 1)));
+    }
+
+    #[test]
+    fn remove_judges_the_dragged_condition() {
+        let set = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (12, 1)];
+        let f = open(8, 2, &set);
+        assert_eq!(f.mode, Mode::Remove);
+        assert_eq!(f.fills[..5], [Some(0), Some(1), Some(2), Some(3), Some(4)]);
+        let mut f2 = f.clone();
+        assert_eq!(f2.drop_keyword(0, None).unwrap().result, Some(0));
+        let o = f.clone().answer_known();
+        assert_eq!(o.result, Some(1));
+        assert!(o.writes.contains(&(2, 0)));
+    }
+
+    #[test]
+    fn solve_always_works_and_skip_is_off() {
+        let mut f = open(0, 0, &[]);
+        assert_eq!(f.click(Target::Skip), None);
+        let o = f.click(Target::Solve).unwrap();
+        assert_eq!((o.result, o.writes.len()), (Some(1), 0));
+        f.skip_enabled = true;
+        assert_eq!(f.click(Target::Skip).unwrap().result, Some(2));
+        assert_eq!(f.click(Target::Ok), None);
+    }
+
+    #[test]
+    fn known_answer_wins_every_puzzle() {
+        for (p, arg) in [(0, 0), (5, 0), (16, 3), (20, 0)] {
+            let mut f = open(
+                p,
+                arg,
+                &[(0x46, 1), (0x47, 1), (0x48, 1), (0x49, 1), (0x4a, 1)],
+            );
+            assert_eq!(f.answer_known().result, Some(1), "puzzle {p}");
+        }
+        // Puzzle 15 with its key: keywords 1 and 6.
+        let mut f = open(15, 1, &[(0, 1), (1, 6)]);
+        let o = f.answer_known();
+        assert_eq!(o.result, Some(1));
+        assert_eq!(f.fills[..2], [Some(1), Some(6)]);
+        // Without a key, solve.
+        let mut f = open(15, 1, &[(0, 99)]);
+        assert_eq!(f.answer_known().result, Some(1));
+    }
+
+    #[test]
+    fn mouse_drags_a_cloud_into_the_blank() {
+        let mut f = open(0, 0, &[(0x46, 1), (0x47, 1), (0x48, 1), (0x49, 1)]);
+        let r = f.cloud_hit_rect(3);
+        let (cx, cy) = (r.0 + 5, r.1 + 5);
+        assert_eq!(f.target_at(cx, cy), Some(Target::Cloud(3)));
+        assert_eq!(f.press_at(cx, cy), None);
+        assert!(f.drag.is_some());
+        let hole = f.holes()[0].rect;
+        f.hover_at(hole.0 + hole.2 / 2, hole.1 + hole.3 / 2);
+        let o = f
+            .release_at(hole.0 + hole.2 / 2, hole.1 + hole.3 / 2)
+            .unwrap();
+        assert_eq!(o.sound, Some(SOUND_RIGHT));
+        assert_eq!(f.fills[0], Some(3));
+        // Dropped away from the blanks: nothing happens.
+        let r = f.cloud_hit_rect(0);
+        let _ = f.press_at(r.0 + 5, r.1 + 5);
+        assert_eq!(f.release_at(1200, 600), None);
+        assert!(f.drag.is_none());
+    }
+
+    #[test]
+    fn placed_keywords_come_out_in_the_other_modes_only() {
+        let mut f = open(8, 2, &[(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)]);
+        let h = f.holes()[1].rect;
+        let (cx, cy) = (h.0 + h.2 / 2, h.1 + h.3 / 2);
+        assert_eq!(f.target_at(cx, cy), Some(Target::Placed(1)));
+        assert_eq!(f.press_at(cx, cy), None);
+        assert_eq!(f.drag.map(|d| d.keyword), Some(1));
+        assert_eq!(f.fills[1], None);
+        let mut s = open(0, 0, &[(10, 4), (0x46, 1)]);
+        let h = s.holes()[0].rect;
+        assert_eq!(s.press_at(h.0 + h.2 / 2, h.1 + h.3 / 2), None);
+        assert!(s.drag.is_none() && s.fills[0] == Some(3));
+    }
+
+    #[test]
+    fn layout_wraps_and_places_blanks() {
+        let f = open(0, 0, &[]);
+        let items = f.layout();
+        let holes: Vec<_> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Hole(h) => Some(h),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(holes.len(), 2);
+        for h in holes {
+            assert!(h.rect.0 >= TEXT_LEFT && h.rect.0 + h.rect.2 <= TEXT_RIGHT);
+        }
+        // Every puzzle's sentence fits the box.
+        for p in 0..PUZZLES.len() {
+            let f = open(p, 0, &[]);
+            for i in f.layout() {
+                if let Item::Hole(h) = i {
+                    assert!(
+                        h.rect.1 >= TEXT_TOP - 10 && h.rect.1 + h.rect.3 <= 720,
+                        "puzzle {p}"
+                    );
+                }
+            }
+        }
+    }
+}

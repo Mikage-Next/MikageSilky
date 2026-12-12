@@ -541,6 +541,7 @@ fn snap(
     let mut asked = std::collections::HashSet::<(String, usize)>::new();
     let mut mail_selects = 0usize;
     let mut search_selects = 0usize;
+    let mut fill_blanks = 0usize;
     let mut action_menus = 0usize;
     let mut maps = 0usize;
     let mut k1_screens = 0usize;
@@ -755,6 +756,39 @@ fn snap(
                 Some(Pause::Costume(_)) => {
                     println!("costume screen -> next");
                     rt.answer_action(vm, 2);
+                }
+                Some(Pause::Choice) if rt.fill_blank_up() => {
+                    // バタフライシーカー's fill-in-the-blank puzzle: answered
+                    // as a player who knows the answer, by dropping the
+                    // right keyword in each blank and pressing OK.
+                    fill_blanks += 1;
+                    if fill_blanks > 60 {
+                        println!("the fill-in-the-blank puzzle keeps coming back; stopped");
+                        break;
+                    }
+                    let (puzzle, blanks) = {
+                        let s = rt.scene.fill_blank.as_ref().unwrap();
+                        (s.puzzle, s.count())
+                    };
+                    if fill_blanks <= 3 {
+                        let scene = settled(&rt.scene, picks.settle);
+                        let frame = renderer.render(&scene, &mut rt.assets)?;
+                        let path = out.join(format!("fillblank{fill_blanks}a.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                        // The same puzzle answered, up to the last drop.
+                        let mut shown = rt.scene.clone();
+                        if let Some(s) = shown.fill_blank.as_mut() {
+                            s.show_answer();
+                        }
+                        let scene = settled(&shown, picks.settle);
+                        let frame = renderer.render(&scene, &mut rt.assets)?;
+                        let path = out.join(format!("fillblank{fill_blanks}b.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                    }
+                    rt.answer_fill_blank(vm);
+                    println!("fill in the blank {puzzle} ({blanks} blanks): answered");
                 }
                 Some(Pause::Choice) if rt.search_select_up() => {
                     // バタフライシーカー's search select screen: answered

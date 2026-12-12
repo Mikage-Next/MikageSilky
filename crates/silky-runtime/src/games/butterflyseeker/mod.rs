@@ -7,4 +7,6 @@
 //! See `docs/games/butterflyseeker.md`.
 
 pub(crate) mod commands;
+pub mod fillblank;
+pub mod fillblank_data;
 pub mod search;
