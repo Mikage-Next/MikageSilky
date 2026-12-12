@@ -212,10 +212,10 @@ Accepted with nothing to do: `13.18`, `993` apart from `993.1`, `1003`, `961.1`,
 | `17.0` to `17.3(name)` | | Search view: create, destroy, load and show, change. Not carried out yet | Read |
 | `18.0` to `18.5` | | Monitor overlay. Only used in one script. Not carried out yet | Read |
 | `19.0(name)` to `19.5(name)` | | Picture centred in the 1280 x 480 band: load, delete, zoom in, zoom out, hide, a second picture over it. Not carried out yet | Read |
-| `20.0`, `20.3`, `20.2`, `20.5` | | Search select screens: create the first or second, destroy it. Not carried out yet | Read |
-| `20.1(file)`, `20.4(file)` | The answer (0 is wrong) | Run the screen. Not carried out yet: the runtime returns 0 | Read |
-| `21.0(a, b, c)`, `21.2` | | Fill-in-the-blank puzzle: set up, destroy. Not carried out yet | Read |
-| `21.1(n)` | Result | Run the puzzle. Not carried out yet: the runtime returns 0 | Read |
+| `20.0`, `20.3`, `20.2`, `20.5` | | Search select screens: create the first or second, destroy it. Nothing to do: the screen lives while `20.1` or `20.4` runs | Read |
+| `20.1(question)`, `20.4(question)` | The answer: 1 right or 解決, 0 wrong, 2 skip | Run the screen over the options the script registered (`Select.0(-1)` clears the list). Picks as many as the key in bytes 0 to 5 holds, 確定 checks them and writes bytes 10 to 15 and 20 to 25. Skip is never enabled: its flag is not known. Option positions are not measured | Read, `Select.0(-1)` from the scripts |
+| `21.0(a, b, c)`, `21.2` | | Fill-in-the-blank puzzle: set up puzzle c (0 to 20) in way a (0 and 3 blank by blank, 1 all blanks then 確定, 2 drag out the unneeded condition), destroy. The screen lives from `21.0` to `21.2`; b is not used | Read, Scripts |
+| `21.1(n)` | The answer: 1 right or 解決, 0 wrong, 2 skip | Run the puzzle. Judges against the executable's table (way 0 and 3), against the key in bytes 0 to 5 (way 1) or against bytes 10 and up (way 2), and writes bytes 10 and up, 30 and up, 40 and up, 60 and 70 and up as the executable does. Skip is never enabled: its flag is not known. Positions of the sentence and the clouds are not measured | Read |
 | `22(a, b, c)` | | A modal screen; what it is is not known. Not carried out yet | Read |
 | `23.0`, `23.2` | | Case allocation puzzle: set up, destroy. Not carried out yet | Read |
 | `23.1` | Result | Run the puzzle. Not carried out yet; the runtime returns 0 | Read |
@@ -237,4 +237,4 @@ Accepted with nothing to do: `13.18`, `993` apart from `993.1`, `1003`, `961.1`,
 | `1010(a, b, c)` | | Writes a zero-filled file. Not carried out yet | Read |
 | `10008` | | Redraw: nothing to do, the runtime draws every frame | Read |
 
-Engine calls the runtime does not carry out for this game yet, reported on the way: `BackLog.0` to `BackLog.2`, `Select.0`, `Save.4` to `Save.6`, `Ui.2` to `Ui.4`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0` and `OneMes.2`.
+Engine calls the runtime does not carry out for this game yet, reported on the way: `BackLog.0` to `BackLog.2`, `Save.4` to `Save.6`, `Ui.2` to `Ui.4`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0` and `OneMes.2`.

@@ -824,7 +824,9 @@ impl Session {
                         }
                         // The mail forward screen has no bars: it takes
                         // clicks on its own rows.
-                        let mail = self.rt.scene.mail_select.as_ref().is_some_and(|m| m.shown);
+                        let mail = self.rt.scene.mail_select.as_ref().is_some_and(|m| m.shown)
+                            || self.rt.search_select_up()
+                            || self.rt.fill_blank_up();
                         self.ui.choices = if mail {
                             Vec::new()
                         } else {
@@ -1425,7 +1427,9 @@ impl Session {
         if self.state == State::Choice
             && self.dialog.is_none()
             && self.screen.is_none()
-            && self.rt.mail_select_hover(x, y)
+            && (self.rt.mail_select_hover(x, y)
+                || self.rt.search_select_hover(x, y)
+                || self.rt.fill_blank_hover(x, y))
         {
             self.frame = None;
         }
@@ -1464,6 +1468,27 @@ impl Session {
         }
         if self.menu_sliding() {
             self.press_done = true;
+            return Ok(());
+        }
+        // The search select screen takes its own clicks.
+        if self.search_select_active() {
+            self.press_done = true;
+            self.base = None;
+            self.frame = None;
+            if self.rt.search_select_click(&mut self.vm, x, y) && !self.rt.search_select_up() {
+                self.search_select_done()?;
+            }
+            return Ok(());
+        }
+        // The fill-in-the-blank puzzle takes presses on its keywords and
+        // buttons.
+        if self.fill_blank_active() {
+            self.press_done = true;
+            self.base = None;
+            self.frame = None;
+            if self.rt.fill_blank_press(&mut self.vm, x, y) {
+                self.fill_blank_done()?;
+            }
             return Ok(());
         }
         // The mail forward screen takes its own clicks, not the choice bars.
@@ -1673,6 +1698,16 @@ impl Session {
             self.ui.pressed = None;
             return Ok(());
         }
+        // The puzzle's drop.
+        if self.fill_blank_active() {
+            self.press_done = false;
+            self.base = None;
+            self.frame = None;
+            if self.rt.fill_blank_release(&mut self.vm, x, y) {
+                self.fill_blank_done()?;
+            }
+            return Ok(());
+        }
         if std::mem::take(&mut self.press_done) {
             return Ok(());
         }
@@ -1865,6 +1900,10 @@ impl Session {
     /// Secondary click: closes a dialog or screen, else does what the
     /// settings say (hide the message window by default).
     pub fn secondary_click(&mut self) -> Result<()> {
+        // The search select screen has no way out but its buttons.
+        if self.search_select_active() || self.fill_blank_active() {
+            return Ok(());
+        }
         if self.nanairo_close_panel() {
             return Ok(());
         }
@@ -1923,6 +1962,9 @@ impl Session {
     /// Escape: ends the walk on the map, closes what is up, or on the
     /// mail forward screen does what a secondary click does.
     pub fn escape(&mut self) -> Result<()> {
+        if self.search_select_active() || self.fill_blank_active() {
+            return Ok(());
+        }
         if self.nanairo_close_panel() {
             return Ok(());
         }
@@ -1985,6 +2027,22 @@ impl Session {
     /// pointer are on) and nothing else; otherwise they go on, as
     /// [`Session::proceed`].
     pub fn enter(&mut self) -> Result<()> {
+        // The puzzle: Enter clicks the area under the pointer.
+        if self.fill_blank_active() {
+            if self.rt.fill_blank_enter(&mut self.vm) {
+                self.fill_blank_done()?;
+            }
+            self.frame = None;
+            return Ok(());
+        }
+        // The search select screen: Enter clicks the area under the pointer.
+        if self.search_select_active() {
+            if self.rt.search_select_enter(&mut self.vm) && !self.rt.search_select_up() {
+                self.search_select_done()?;
+            }
+            self.frame = None;
+            return Ok(());
+        }
         // The replay question of きまぐれテンプテーション: Enter presses
         // the button under the pointer, and nothing else.
         if self.k1_replay_up() {
@@ -2106,6 +2164,9 @@ impl Session {
     }
 
     pub fn delete_key(&mut self) -> Result<()> {
+        if self.search_select_active() || self.fill_blank_active() {
+            return Ok(());
+        }
         if self.roll_cancel() {
             return Ok(());
         }
@@ -2199,6 +2260,36 @@ impl Session {
         self.shown_chars = None;
         self.ui.window_hidden = false;
         self.ui.waiting = false;
+        self.run()
+    }
+
+    fn search_select_active(&self) -> bool {
+        self.state == State::Choice
+            && self.dialog.is_none()
+            && self.screen.is_none()
+            && self.rt.search_select_up()
+    }
+
+    /// The search select screen ended: runs the script on.
+    fn search_select_done(&mut self) -> Result<()> {
+        self.ui.choices.clear();
+        self.ui.choice_status.clear();
+        self.frame = None;
+        self.run()
+    }
+
+    fn fill_blank_active(&self) -> bool {
+        self.state == State::Choice
+            && self.dialog.is_none()
+            && self.screen.is_none()
+            && self.rt.fill_blank_up()
+    }
+
+    /// The puzzle ended: runs the script on.
+    fn fill_blank_done(&mut self) -> Result<()> {
+        self.ui.choices.clear();
+        self.ui.choice_status.clear();
+        self.frame = None;
         self.run()
     }
 

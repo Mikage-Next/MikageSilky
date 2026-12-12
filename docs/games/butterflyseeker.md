@@ -21,7 +21,7 @@ The archives next to the program: `Script.arc` (with `LIBLARY.LIB`), `data.arc`,
 
 ## What works
 
-Headless, `silky-run snap` plays the title screen, the opening movie and the story through chapter 1: backgrounds, event pictures, standing characters, portraits, name plates and text. It stops at the first search select screen in `S01-19.MES` (about message line 4270). There `Game.20.1` is not carried out, so it returns 0 (a wrong answer) and the script asks again.
+Headless, `silky-run snap` plays the title screen, the opening movie and the story from chapter 1 through chapter 3 (to `S03-37.MES`; the default choices skip `S03-21`, `S03-22` and `S03-25`, and the story then starts over from the title). It gets through every search select screen and the four fill-in-the-blank puzzles on that path (puzzles 0 to 3, in `S01-19`, `S01-28`, `S03-09` and `S03-15`). On a search select screen `snap` answers as a player who knows the answer: it picks the options the script's answer key marks and presses OK, and saves the screen as `searchNa.png` (as it comes up) and `searchNb.png` (with the answer picked) for the first three. On a puzzle it drops the right keyword into each blank (or fills the blanks from the script's key, or drags out the condition the script marks) and saves `fillblankNa.png` and `fillblankNb.png` the same way.
 
 Carried out:
 
@@ -33,6 +33,8 @@ Carried out:
 - 1001: reads a value and drops it.
 - 1005: zoom and white flash, as in 景の海のアペイリア.
 - 1006.11: clears a list.
+- 20 (search select screens, `CSerchSelect` and `CSerchSelect2` alike): `20.1` and `20.4` show the question in its black bar and the options the script registered itself (`Select.0(-1)` clears the list first), as bubbles from `reasonA_p.akb`, with the buttons 確定, 解決 and skip, over the scene. The player picks as many options as the answer key in bytes 0 to 5 holds (picks already made are kept from bytes 10 to 15), and 確定 works only with exactly that many. The call returns 1 for the right picks, 0 for wrong ones (bytes 10 to 15 mark the right picks, bytes 20 to 25 the wrong ones, and G[3] keeps the option count of the first try), 1 for 解決 at once, 2 for skip. Sounds `ses_007.wav` and `ses_008.wav` on effect channel 4. Mouse hover and click and Enter work; Esc and the right button do nothing. In `silky-player`, not checked against the original: the position of the bubbles (two columns of three), the fade-in over 15 frames and the click sound are not done, the six system buttons are not drawn, and skip never works because the flag byte that enables it is not known.
+- 21 (fill-in-the-blank puzzle, `CFillBlank`): `21.0(a, b, c)` sets puzzle c (0 to 20) up and `21.1` runs it, over the scene dimmed: a bar with the prompt, the sentence with its blanks, a cloud for each keyword (`cloud_p.akb`) and the buttons. The content of all 21 puzzles (sentence, prompts, keywords and which are right) is kept in code, from the executable's table. The first argument picks one of three ways to play. 0 and 3 (puzzles 0 to 7, 11, 12, 14, 16 to 18 and 20; in 16 to 18 the blanks are the letters A to D): one blank after the other; a keyword cloud is dragged onto a blank and judged at once against the table. A right one is kept in bytes 10 and up (keyword number plus one) and the next blank comes; the last right one returns 1 (and sets byte 60). A wrong one hides its cloud (byte 70 plus the keyword number) and returns 0 at once; the script runs the puzzle again and the blanks already right stay filled. 1 (puzzles 9, 10, 13, 15 and 19): all blanks are filled by dragging, 確定 works once every blank holds a keyword, and checks each blank against the key the script put in bytes 0 to 5 (a wrong keyword is cleared, and its cloud goes if the table marks it wrong). It returns 1 when all are right (bytes 40 and up keep the right ones), else 0. 2 (puzzle 8): the five conditions sit in the sentence and the one dragged out and let go away from the blanks is judged by bytes 10 and up (1 marks the unneeded one). 解決 returns 1 at once, writing nothing. Skip needs a flag of the play record that is not known, so it never works here. Sounds `ses_007.wav` and `ses_008.wav` on effect channel 4. Mouse press, drag, release and hover and Enter work; Esc and the right button do nothing. The text size and line pitches, the bar, the holes, the buttons and the six system buttons are from the executable. Not checked against the original, in `silky-player`: where the sentence sits, the places of the clouds (the game picks them at random, here they are in table order), the held cloud's look, the colour of filled keywords, the white flash and fade after a right drop, and the six system buttons do nothing.
 - 1007.0, 1007.1: pictures timed by the voice line (`.vo` files, laid out as in 景の海のアペイリア).
 - 10008: redraw. Nothing to do, the runtime draws every frame.
 
@@ -42,10 +44,10 @@ Not measured yet: the position of the message text (it uses the default layout),
 
 - 12.13 (CG seen bit) and 12.14 (a difference picture with four ints, whose meaning is not known).
 - 16 (animated background overlay), 17 (search view), 18 (monitor overlay), 19 (picture centred, with zoom), 24 (picture on layer 6) and 25 (tutorial screen n).
-- 20 (search select screens; returns the answer, 0 is a wrong one), 21 (fill-in-the-blank puzzle), 22 (a modal screen, three ints) and 23 (case allocation puzzle).
+- 22 (a modal screen, three ints) and 23 (case allocation puzzle).
 - 33 (ending mode) and 990 (staff roll).
 - 1002 (screen effect: sub 1 with three ints, sub 2), 1003 and 1010 (writes a zero-filled file).
-- Engine calls the runtime does not carry out for this game yet: `BackLog.0` to `BackLog.2`, `Select.0`, `Save.4` to `Save.6`, `Ui.2` to `Ui.4`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0` and `OneMes.2`.
+- Engine calls the runtime does not carry out for this game yet: `BackLog.0` to `BackLog.2`, `Save.4` to `Save.6`, `Ui.2` to `Ui.4`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0` and `OneMes.2`.
 - Build 1.0.2.0 has not been run.
 
 ## Engine
@@ -72,6 +74,10 @@ Addresses in `ButterflySeeker.exe` 1.0.1.0 as linked (image base 0x400000). The 
 | `Game.21`, fill-in-the-blank puzzle | 0x48f680 |
 | `Game.22`, modal screen | 0x48fa00 |
 | `Game.23`, case allocation puzzle | 0x48f8c0 |
+| Fill-in-the-blank: setup and the sentence layout | 0x453480, 0x45a180 |
+| Fill-in-the-blank: drop judged in the sequential mode, check of 確定 | 0x457830, 0x457f10 |
+| Fill-in-the-blank: judging the dragged-out condition, click handler | 0x457d50, 0x455320 |
+| Fill-in-the-blank: table of the 21 puzzles (0xb4c0 bytes each) | 0x525860 |
 | `Game.24`, picture on layer 6 | 0x48d430 |
 | `Game.25`, tutorial screen | 0x48fae0 |
 | `Game.30` to `Game.33`, extras | 0x48e7f0 |

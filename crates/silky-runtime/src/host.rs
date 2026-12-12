@@ -674,6 +674,16 @@ impl Runtime {
         self.option_count = 0;
         // 同級生 Remake's selection takes its status plate down again.
         self.scene.plate = false;
+        // The search select screen answers as a player who knows the
+        // answer would.
+        if self.search_select_up() {
+            self.answer_search_select(vm);
+            return;
+        }
+        if self.fill_blank_up() {
+            self.answer_fill_blank(vm);
+            return;
+        }
         // The mail forward screen answers with the mail picked.
         if let Some(ms) = self.scene.mail_select.as_mut().filter(|m| m.shown) {
             let result = ms.answer(index);
@@ -1768,6 +1778,16 @@ impl Host for Runtime {
                         }));
                         return Ok(Flow::Yield);
                     }
+                }
+                // バタフライシーカー: Select.0(-1) clears the option list
+                // before a script registers a new one (read from how the
+                // scripts use it, not from the executable).
+                if title == Title::ButterflySeeker && class == native::SELECT && sub == 0 {
+                    vm.option_labels.clear();
+                    self.option_count = 0;
+                    self.option_numbers.clear();
+                    self.handled += 1;
+                    return Ok(Flow::Continue);
                 }
                 let no_op = match title {
                     Title::Fuyukuru => crate::games::fuyukuru::commands::nothing_to_do(class, sub),
