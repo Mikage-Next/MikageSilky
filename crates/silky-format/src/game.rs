@@ -116,6 +116,8 @@ pub enum Title {
     Nanairo,
     /// 先輩が私の妄想にドージンする.
     Doujin,
+    /// バタフライシーカー.
+    ButterflySeeker,
     /// A game not known yet: it gets the shared engine and the common
     /// `Game` commands only.
     Unknown,
@@ -139,6 +141,7 @@ impl Title {
             ("doukyuusei.exe", Title::Doukyuusei),
             ("nanairo.exe", Title::Nanairo),
             ("doujin.exe", Title::Doujin),
+            ("butterflyseeker.exe", Title::ButterflySeeker),
         ] {
             if let Some(path) = find_file(root, exe) {
                 return (title, Some(path));

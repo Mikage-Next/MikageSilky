@@ -10,6 +10,8 @@
 | [engine-2017](engine-2017.zh-CN.md) | `apeiria.exe`（景の海のアペイリア） | 1.0.3.0 | 2017-11-09 07:06:49 | Visual Studio 2013（链接器 12.0） | `dba4857ac6adb02b453a73694737124725bd4c91a9a7ecd60816fa7266e6317e` |
 | [engine-2017](engine-2017.zh-CN.md) | `casablanca.exe`（景の海のアペイリア ～カサブランカの騎士～） | 1.0.0.0 | 2017-12-10 14:52:07 | Visual Studio 2013（链接器 12.0） | `4865b23597087c03a4dd7017ced9e5c48e8d4479c923705cd41bd91b4246d716` |
 | [engine-2017](engine-2017.zh-CN.md) | `kimaten.exe`（きまぐれテンプテーション，带更新 1.04） | 1.0.4.0 | 2019-12-16 04:48:49 | Visual Studio 2013（链接器 12.0） | `36148a0286bd9d31ceaec4323f4be987319bd759e68b5961c59c992b07b54700` |
+| [engine-2017](engine-2017.zh-CN.md) | `ButterflySeeker.exe`（バタフライシーカー，更新 1.0.1.0） | 1.0.1.0 | 2018-03-27 03:54:10 | Visual Studio 2013（链接器 12.0） | `4eb6b44c84917f37e7e50bf1892ff71b5d91213d8a108bc1851e49929786790a` |
+| [engine-2017](engine-2017.zh-CN.md) | `ButterflySeeker.exe`（购买者特典剧本补丁） | 1.0.2.0 | 2018-04-23 10:30:16 | Visual Studio 2013（链接器 12.0） | `455c7ae5f9e335d1e7b27ccba1f55c05f701fc7fe6cfb8919c8d0c048e080956` |
 | [engine-2021](engine-2021.zh-CN.md) | `fuyukuru.exe`（ふゆから、くるる。盒装版） | 1.0.0.0 | 2021-09-06 20:52:27 | Visual Studio 2019（链接器 14.29） | `9797a7cb71955c0ddb4b4865e0e592166f82386a5e642bd25072922cf9d6d9fa` |
 | [engine-2021](engine-2021.zh-CN.md) | `fuyukuru.exe`（盒装版，官方更新 1.01） | 1.0.1.0 | 2021-09-29 05:47:46 | Visual Studio 2019（链接器 14.29） | `b5b163ceb979d9825c6586401da005d51a57f4005a93cf227ca304bf9e831988` |
 | [engine-2022](engine-2022.zh-CN.md) | `doukyuusei.exe`（同級生 Remake，Steam 版） | 1.0.4.0 | 2022-03-15 07:54:45 | Visual Studio 2017（链接器 14.16） | `9c9841fbca3a422a36f7ddef696f6164b4206ff622ecdb5cc1b4f45c8b231451` |

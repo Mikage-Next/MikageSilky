@@ -15,6 +15,7 @@
 //! carried out.
 
 pub mod apeiria;
+pub mod butterflyseeker;
 pub mod doujin;
 pub mod doukyuusei;
 pub mod fuyukuru;
@@ -125,6 +126,11 @@ impl Runtime {
             if !kimaten1::SHARED_COMMANDS.contains(&command) {
                 self.skip(format!("Game.{command}.{sub}"), vm, GAME, command);
                 return Ok(Flow::Continue);
+            }
+        }
+        if title == Title::ButterflySeeker {
+            if let Some(flow) = self.butterflyseeker_game(vm, command, &args) {
+                return flow;
             }
         }
         let plain = [cmd::TITLE, cmd::LOCALIZE, cmd::SPEAKER];

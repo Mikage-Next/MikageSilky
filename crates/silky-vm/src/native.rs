@@ -91,6 +91,10 @@ pub fn returns_value(title: Title, engine: &Engine, class: i32, sub: i32) -> boo
             // script stack. 40 (subs 0 and 1) and 1006 (sub 0) push for
             // those subs only; its module answers them.
             Title::Doujin => matches!(sub, 20 | 30..=32 | 110 | 990 | 1009),
+            // バタフライシーカー: the handlers that push onto the script
+            // stack. 20 (subs 1 and 4), 21 and 23 (sub 1) and 1006 (sub 0)
+            // push for those subs only; its module answers them.
+            Title::ButterflySeeker => matches!(sub, 30..=33 | 110 | 990 | 1009),
             Title::Kimaten2 => matches!(
                 sub,
                 20 | 24

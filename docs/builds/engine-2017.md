@@ -2,7 +2,7 @@
 
 English | [简体中文](engine-2017.zh-CN.md)
 
-The engine of four programs, all linked with Visual Studio 2013. Read from the executable unless marked.
+The engine of five programs, all linked with Visual Studio 2013. Read from the executable unless marked.
 
 | Program | Version | Linked (UTC) | SHA-256 |
 | --- | --- | --- | --- |
@@ -10,12 +10,22 @@ The engine of four programs, all linked with Visual Studio 2013. Read from the e
 | `casablanca.exe` (景の海のアペイリア ～カサブランカの騎士～) | 1.0.0.0 | 2017-12-10 14:52:07 | `4865b23597087c03a4dd7017ced9e5c48e8d4479c923705cd41bd91b4246d716` |
 | `kimaten.exe` (きまぐれテンプテーション, with update 1.04) | 1.0.4.0 | 2019-12-16 04:48:49 | `36148a0286bd9d31ceaec4323f4be987319bd759e68b5961c59c992b07b54700` |
 | `nanairo.exe` (なないろリンカネーション) | 1.0.0.2 | 2014-09-09 19:27:20 | not recorded yet |
+| `ButterflySeeker.exe` (バタフライシーカー, update 1.0.1.0) | 1.0.1.0 | 2018-03-27 03:54:10 | `4eb6b44c84917f37e7e50bf1892ff71b5d91213d8a108bc1851e49929786790a` |
+| `ButterflySeeker.exe` (purchaser bonus scenario patch) | 1.0.2.0 | 2018-04-23 10:30:16 | `455c7ae5f9e335d1e7b27ccba1f55c05f701fc7fe6cfb8919c8d0c048e080956` |
 
-`casablanca.exe` is 1,559,040 bytes. Its engine code is the same as that of `apeiria.exe`, so the differences below hold for both. The trace probe addresses are given for `apeiria.exe`, `casablanca.exe` and `nanairo.exe`.
+`casablanca.exe` is 1,559,040 bytes. Its engine code is the same as that of `apeiria.exe`, so the differences below hold for both. The trace probe addresses are given for `apeiria.exe`, `casablanca.exe`, `nanairo.exe`, `kimaten.exe` and `ButterflySeeker.exe` 1.0.1.0.
 
 `kimaten.exe` is 2,039,808 bytes. Its engine calls match the table below at the points checked (`Sprite.1` on layer 5, `BackLog`, `Movie.3`, `HEffect`); its `Game` commands are described in [kimaten1.md](../games/kimaten1.md).
 
 The size of `nanairo.exe` is not recorded yet. Its engine calls that return a value match the table below; its `Game` commands are described in [nanairo.md](../games/nanairo.md).
+
+`ButterflySeeker.exe` is 2,535,424 bytes in 1.0.1.0 and 2,954,240 in 1.0.2.0 (the latter not read). Its engine calls match the table below call by call: `Sprite.1` on layer 5 as the button-sheet store, `BackLog.3`, `BackLog.4` to `BackLog.7`, `Movie.0` to `Movie.3` as in 2017, `OneMes.5`, `Save.3` and `HEffect` as `Effect`. Three differences, read from 1.0.1.0:
+
+- `Save.8` returns nothing here (no script of the game uses it).
+- `Sprite.12` (layer) returns a value here (its scripts do not use it).
+- `START.MES` creates layer 5 with `Sprite.0(4048, 2048, 5)`, so the store is 2048 wide and 4048 tall, not square.
+
+Its `Game` commands are described in [butterflyseeker.md](../games/butterflyseeker.md).
 
 ## Differences from engine-2026
 
@@ -151,6 +161,35 @@ The spec for this build:
 }
 ```
 
+### ButterflySeeker.exe
+
+Addresses in `ButterflySeeker.exe` 1.0.1.0 as linked (image base 0x400000). The functions are those above, at other addresses. The value stack is a vector in the exec object (begin at +0, end at +4); a value is 0x20 bytes, kind at +0, number at +4, `std::string` at +8. Not run under Wine yet.
+
+| What | Where |
+| --- | --- |
+| Script opcode switch | 0x4afa25 (byte table 0x4afdc4, jump table 0x4afd04) |
+| `native` handler | 0x49b010 |
+| Breakpoint: class popped, statement still on the stack | 0x49b073 (`eax` = class, `esi` = the exec object) |
+| `message` handler (a breakpoint here marks each message) | 0x49d1d0 |
+| `Game` (class 29) dispatcher; the command is in `edi` at 0x48b29d | 0x48b270 |
+
+The spec for this build:
+
+```json
+{
+  "name": "butterflyseeker 1.0.1.0 (2018)",
+  "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
+  "breakpoints": [
+    {"at": "0x49b073", "stack": true, "call": {"read": "eax", "names": {
+      "1": "Select", "2": "MesWnd", "3": "Shake", "10": "Font", "11": "Value", "12": "Mouse",
+      "13": "Anime", "14": "Flag", "15": "Music", "16": "Effect", "17": "HEffect", "18": "Voice",
+      "19": "Sprite", "20": "Screen", "21": "Script", "22": "BackLog", "23": "Movie", "24": "OneMes",
+      "25": "Xml", "26": "Ui", "27": "Save", "28": "Wait", "29": "Game"}}},
+    {"at": "0x49d1d0", "call": "message"}
+  ]
+}
+```
+
 ## Install file and saves
 
 `apeiria.exe` reads `apeiria_inst.xml` from `AppData\Roaming\SilkysPlus\apeiria` and stops at once if `InstallPath` there is not set; its saves and settings go to the `Save` folder next to it. `casablanca.exe` reads `casablanca_inst.xml` from `AppData\Roaming\SilkysPlus\casablanca` in the same way, and its settings and saves are in the `Save` folder next to it too (settings file `Save\casablanca.xml`). With every bit of `onemes.dat` there set, holding Ctrl skips the story to the place to trace.
@@ -161,3 +200,4 @@ The spec for this build:
 - [景の海のアペイリア ～カサブランカの騎士～](../games/casablanca.md)
 - [きまぐれテンプテーション](../games/kimaten1.md)
 - [なないろリンカネーション](../games/nanairo.md)
+- [バタフライシーカー](../games/butterflyseeker.md)

@@ -13,6 +13,7 @@ How far each game runs on silky-rs. The engine shared by all games is described 
 | 景の海のアペイリア (Japanese build with the official update), story and extras | `apeiria.exe` | [games/apeiria.md](games/apeiria.md) |
 | 景の海のアペイリア ～カサブランカの騎士～ (Japanese build 1.0.0.0), story and extras | `casablanca.exe` | [games/casablanca.md](games/casablanca.md) |
 | なないろリンカネーション (2014 Japanese build), title to ending, with its own screens, effects, movies and extras | `nanairo.exe` | [games/nanairo.md](games/nanairo.md) |
+| バタフライシーカー (Japanese build with the official update 1.0.1.0), story through chapter 1 up to the first search screen | `ButterflySeeker.exe` | [games/butterflyseeker.md](games/butterflyseeker.md) |
 | 同級生 Remake (Steam, English and Chinese), plays through the room, the walking maps and conversations, with its own save and load screen, backlog and settings (system and sound), and the schedule button's flag list | `doukyuusei.exe` | [games/doukyuusei.md](games/doukyuusei.md) |
 
 The runtime tells the games apart by the name of the program file in the folder; it never reads the file. A folder with none of these names is run as a game not known yet: the shared engine and the common `Game` commands work, and the rest is reported. [adding-a-game.md](adding-a-game.md) describes how to add one.
