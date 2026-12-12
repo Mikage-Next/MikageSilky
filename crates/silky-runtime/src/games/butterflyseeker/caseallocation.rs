@@ -101,7 +101,8 @@ pub struct CaseAllocation {
     pub state: [u8; COUNT],
     /// The cards on each side in the order they lie in the stack.
     pub stacks: [Vec<usize>; 2],
-    /// Whether skip works (its flag byte is not known).
+    /// Whether skip works: the script set the skip flag byte (see
+    /// [`super::SKIP_FLAG_AT`]) before the screen opened.
     pub skip_enabled: bool,
     pub shown: bool,
     #[serde(skip)]

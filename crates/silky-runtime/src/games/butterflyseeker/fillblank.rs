@@ -303,8 +303,8 @@ pub struct FillBlank {
     pub current: usize,
     /// The puzzle was solved before: the clouds stay away.
     pub solved: bool,
-    /// Whether skip works. The flag that gates it is not known, so the
-    /// screen never sets it (not checked in the original).
+    /// Whether skip works: the script set the skip flag byte (see
+    /// [`super::SKIP_FLAG_AT`]) before the screen opened.
     pub skip_enabled: bool,
     pub shown: bool,
     #[serde(skip)]

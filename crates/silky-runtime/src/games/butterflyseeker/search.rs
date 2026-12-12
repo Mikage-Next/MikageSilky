@@ -94,8 +94,8 @@ pub struct SearchSelect {
     pub selected: Vec<i32>,
     /// Option count the evaluation walks.
     pub count: usize,
-    /// Whether skip works. The flag byte that gates it is not known, so
-    /// the screen never sets it (not checked in the original).
+    /// Whether skip works: the script set the skip flag byte (see
+    /// [`super::SKIP_FLAG_AT`]) before the screen opened.
     pub skip_enabled: bool,
     pub shown: bool,
     /// Area under the pointer: a row index or a button id.

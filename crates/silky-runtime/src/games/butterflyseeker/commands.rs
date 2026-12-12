@@ -209,7 +209,8 @@ impl Runtime {
         self.option_numbers.clear();
         let g2 = vm.var_g(2).int();
         let g3 = vm.var_g(3).int();
-        let (screen, store) = SearchSelect::open(question, options, |i| vm.var_b(i), g2, g3);
+        let (mut screen, store) = SearchSelect::open(question, options, |i| vm.var_b(i), g2, g3);
+        screen.skip_enabled = super::skip_flag(vm);
         if let Some(n) = store {
             vm.set_g(3, n);
         }
@@ -299,7 +300,11 @@ impl Runtime {
         use super::fillblank::FillBlank;
         self.scene.fill_blank = usize::try_from(puzzle)
             .ok()
-            .and_then(|p| FillBlank::open(p, arg, |i| vm.var_b(i)));
+            .and_then(|p| FillBlank::open(p, arg, |i| vm.var_b(i)))
+            .map(|mut f| {
+                f.skip_enabled = super::skip_flag(vm);
+                f
+            });
         self.done()
     }
 
@@ -485,7 +490,9 @@ impl Runtime {
     /// Sets the case allocation up from the bytes of this moment.
     fn open_case_allocation(&mut self, vm: &mut Vm) -> Option<silky_vm::Result<Flow>> {
         use super::caseallocation::CaseAllocation;
-        self.scene.case_allocation = Some(CaseAllocation::open(|i| vm.var_b(i)));
+        let mut screen = CaseAllocation::open(|i| vm.var_b(i));
+        screen.skip_enabled = super::skip_flag(vm);
+        self.scene.case_allocation = Some(screen);
         self.done()
     }
 
@@ -578,6 +585,48 @@ impl Runtime {
         if let Some(out) = self.case_allocation_mut().map(|s| s.answer_known()) {
             self.apply_case_allocation(vm, out);
         }
+    }
+
+    /// Presses skip on whichever deduction screen is up (headless). Whether
+    /// the screen took it: skip only works when the script enabled it.
+    pub fn press_skip(&mut self, vm: &mut Vm) -> bool {
+        if let Some(f) = self
+            .scene
+            .search_select
+            .as_mut()
+            .filter(|s| s.shown)
+            .and_then(|s| s.click(super::search::SKIP_AREA))
+        {
+            self.finish_search_select(vm, f);
+            return true;
+        }
+        if let Some(out) = self
+            .fill_blank_mut()
+            .and_then(|s| s.click(super::fillblank::Target::Skip))
+        {
+            return self.apply_fill_blank(vm, out);
+        }
+        if let Some(out) = self
+            .case_allocation_mut()
+            .and_then(|s| s.click(super::caseallocation::Target::Skip))
+        {
+            return self.apply_case_allocation(vm, out);
+        }
+        false
+    }
+
+    /// Whether skip works on the deduction screen that is up.
+    pub fn skip_available(&self) -> bool {
+        let s = &self.scene;
+        s.search_select
+            .as_ref()
+            .is_some_and(|s| s.shown && s.skip_enabled)
+            || s.fill_blank
+                .as_ref()
+                .is_some_and(|s| s.shown && s.skip_enabled)
+            || s.case_allocation
+                .as_ref()
+                .is_some_and(|s| s.shown && s.skip_enabled)
     }
 
     /// Counts a picture as seen for the CG mode.

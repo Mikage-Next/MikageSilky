@@ -91,6 +91,16 @@ enum Command {
         /// comes back to the title (an ending).
         #[arg(long, value_delimiter = ',')]
         path: Vec<usize>,
+        /// With --path: how many times the game comes back to the title
+        /// before the run stops; the path goes on through the plays (the
+        /// system data, such as the clear flags, carries over).
+        #[arg(long, default_value_t = 1)]
+        plays: usize,
+        /// バタフライシーカー: press skip on a deduction screen whenever
+        /// the script has enabled it (the screens were cleared in an
+        /// earlier playthrough), instead of answering it.
+        #[arg(long)]
+        skip_deductions: bool,
         /// Result the title menu returns (default 1, start): 257 on the
         /// 先輩が私の妄想にドージンする extras page opens the doujinshi, 258 to 260
         /// the other modes.
@@ -217,6 +227,8 @@ fn main() -> Result<()> {
             font,
             choose,
             path,
+            plays,
+            skip_deductions,
             title: title_choice,
             actions,
             height,
@@ -231,6 +243,8 @@ fn main() -> Result<()> {
             let language = pick_language(&silky_runtime::assets::languages(&game), lang)?;
             let picks = Picks {
                 title: title_choice,
+                plays,
+                skip_deductions,
                 choose,
                 path,
                 actions,
@@ -450,6 +464,10 @@ const K1_PLAYS: usize = 30;
 struct Picks {
     /// Result of the title menu.
     title: Option<i32>,
+    /// With a path: returns to the title that end the run.
+    plays: usize,
+    /// バタフライシーカー: press skip where it is enabled.
+    skip_deductions: bool,
     choose: usize,
     path: Vec<usize>,
     actions: Vec<usize>,
@@ -541,6 +559,8 @@ fn snap(
     let mut asked = std::collections::HashSet::<(String, usize)>::new();
     let mut mail_selects = 0usize;
     let mut search_selects = 0usize;
+    let mut skips = 0usize;
+    let mut titles = 0usize;
     let mut fill_blanks = 0usize;
     let mut notebooks = 0usize;
     let mut allocations = 0usize;
@@ -571,7 +591,10 @@ fn snap(
                 Some(Pause::Title) => {
                     if !path.is_empty() && title_saved {
                         println!("back to the title after {line_no} lines, from {script}");
-                        break;
+                        titles += 1;
+                        if titles >= picks.plays {
+                            break;
+                        }
                     }
                     if !title_saved {
                         let mut frame = renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
@@ -776,6 +799,16 @@ fn snap(
                     }
                     rt.close_notebook();
                     println!("notebook {notebooks}: closed");
+                }
+                Some(Pause::Choice) if picks.skip_deductions && rt.skip_available() => {
+                    // A deduction screen the player cleared before: skip.
+                    skips += 1;
+                    if skips > 200 {
+                        println!("skip keeps coming back; stopped");
+                        break;
+                    }
+                    rt.press_skip(vm);
+                    println!("deduction screen {skips}: skip pressed");
                 }
                 Some(Pause::Choice) if rt.case_allocation_up() => {
                     // バタフライシーカー's case allocation: answered as a
