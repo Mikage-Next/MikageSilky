@@ -72,7 +72,7 @@ const NO_SUB: &[i32] = &[
 /// executable does: the portrait, speaker, pictures and characters as far
 /// as [`Runtime::butterflyseeker_game`] does not take them, the title menu
 /// and the extras.
-const SHARED_COMMANDS: &[i32] = &[PORTRAIT, SPEAKER, PICTURE, CHARACTER, TITLE, 30, 31, 32];
+const SHARED_COMMANDS: &[i32] = &[PORTRAIT, SPEAKER, PICTURE, CHARACTER, TITLE];
 
 /// (command, sub) of the calls that push a value for that sub only.
 const RETURNS_FOR_SUB: &[(i32, i32)] = &[
@@ -82,6 +82,13 @@ const RETURNS_FOR_SUB: &[(i32, i32)] = &[
     (CASE_ALLOCATION, 1),
     (ANIMATIONS, 0),
 ];
+
+/// Engine calls this runtime has nothing to do for, checked on the
+/// executable: the set of 景の海のアペイリア, plus `MesWnd.3` when no line of
+/// text is waiting.
+pub(crate) fn nothing_to_do(class: i32, sub: i32) -> bool {
+    crate::games::apeiria::commands::nothing_to_do(class, sub) || (class, sub) == (2, 3)
+}
 
 impl Runtime {
     /// This game's own commands, from the values of the statement (the
@@ -152,6 +159,11 @@ impl Runtime {
                 let (page, mode, chapter) = (c.int(0), c.int(1), c.int(2));
                 self.open_notebook(vm, chapter, mode, page)
             }
+            // The extras: the CG mode (30), the scene mode (31), the music
+            // mode (32) and the ending list (33), which switch among
+            // themselves. The script gets -1 to go back to the title, or
+            // the scene or ending picked.
+            (30..=33, _, 0) => self.open_extras(vm, (c.command - 30) as usize),
             (CASE_ALLOCATION, 0, _) => self.open_case_allocation(vm),
             (CASE_ALLOCATION, 1, _) => self.run_case_allocation(vm),
             (CASE_ALLOCATION, 2, _) => {
@@ -191,6 +203,22 @@ impl Runtime {
                 self.handled += 1;
                 Some(Ok(self.transition(1, None)))
             }
+            // (n): the staff roll; returns 0, or 1 when the player cut it
+            // short.
+            (STAFF, _, 1) => self.butterflyseeker_staff(vm, c),
+            // (): five blinks of the click-wait icon, 0.4 s each; the icon
+            // is not drawn here.
+            (PORTRAIT, 15, 0) => {
+                self.wait_for(crate::host::Pause::Transition(crate::host::Transition {
+                    ms: 2000,
+                    rule: None,
+                    spin: None,
+                    live: false,
+                }))
+            }
+            // Calls an object whose effect nothing shows; the scripts pass
+            // it four values it never reads.
+            (1003, _, _) => self.done(),
             // The handler reads the value and drops it.
             (NOTHING, _, 1) => self.done(),
             // Clears a list no script of this game fills.
@@ -943,6 +971,49 @@ impl Runtime {
             _ => return None,
         }
         self.done()
+    }
+
+    /// Opens the extras on mode `mode`.
+    fn open_extras(&mut self, vm: &mut Vm, mode: usize) -> Option<silky_vm::Result<Flow>> {
+        use super::omake::{self, Omake, Saved};
+        let areas = Omake::area_files().map(|name| {
+            self.assets
+                .data(name)
+                .ok()
+                .and_then(|d| silky_format::area::parse(&d).ok())
+        });
+        let [Some(a), Some(b), Some(c), Some(d)] = areas else {
+            vm.push(omake::LEAVE);
+            return self.done();
+        };
+        let mut saved = Saved {
+            seen: (0..super::cgdata::PICTURES.len().div_ceil(8) + 1)
+                .map(|i| vm.var_b(omake::CG_SEEN + i))
+                .collect(),
+            volume: self.system.settings.music,
+            ..Saved::default()
+        };
+        for (i, s) in saved.scenes.iter_mut().enumerate() {
+            *s = vm.var_b(omake::SCENE_FIRST + i);
+        }
+        for (i, t) in saved.tracks.iter_mut().enumerate() {
+            *t = vm.var_b(omake::MUSIC_FIRST + i);
+        }
+        for (i, e) in saved.endings.iter_mut().enumerate() {
+            *e = vm.var_b(omake::ENDING_FIRST + i);
+        }
+        for (t, b) in saved.tabs.iter_mut().zip(omake::TAB_BYTES) {
+            *t = vm.var_b(b);
+        }
+        // Whenever a mode begins with no music playing, the first theme
+        // starts.
+        if !self.audio.is_playing(crate::audio::Bus::Music, 0) {
+            let _ = self.play_music(omake::BGM);
+        }
+        self.k1 = Some(crate::games::kimaten1::Screen::Butterfly(Box::new(
+            Omake::open(mode, [a, b, c, d], saved),
+        )));
+        self.wait_for(crate::host::Pause::Kimaten1)
     }
 
     /// Waits `frames` frames while the overlays play on.

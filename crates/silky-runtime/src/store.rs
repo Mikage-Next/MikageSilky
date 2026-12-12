@@ -21,9 +21,61 @@ use silky_vm::Value;
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Store {
     tables: BTreeMap<i32, BTreeMap<i32, i32>>,
+    /// バタフライシーカー: records of the string variables, by key (the
+    /// second argument in the high half, the first in the low half).
+    #[serde(default)]
+    records: BTreeMap<i64, Vec<Value>>,
 }
 
 impl Store {
+    /// The `Save` calls of バタフライシーカー, read from its executable: a
+    /// record is a copy of some of the script's string variables (`H`), kept
+    /// under (table, key).
+    ///
+    /// - 2 `(table, key, to)`: copies the record into `H` from `to` and
+    ///   returns 1, or returns 0 when there is none.
+    /// - 4 `(table, key, count, from)`: keeps `count` values of `H` from
+    ///   `from`, replacing a record of the same key.
+    /// - 5 `(table, key)`: deletes that record.
+    /// - 6 `(key)`: deletes every record with that key.
+    pub fn records_call(
+        &mut self,
+        vm: &mut silky_vm::Vm,
+        sub: i32,
+        args: &[Value],
+    ) -> Option<Option<i32>> {
+        let n = |i: usize| args.get(i).map(Value::int).unwrap_or(0);
+        let id = |table: i32, key: i32| ((key as i64) << 16) | (table as i64 & 0xffff);
+        match (sub, args.len()) {
+            (2, 3) => {
+                let found = self.records.get(&id(n(0), n(1))).cloned();
+                if let Some(values) = &found {
+                    for (i, v) in values.iter().enumerate() {
+                        vm.set_h(n(2).max(0) as usize + i, v.clone());
+                    }
+                }
+                Some(Some(found.is_some() as i32))
+            }
+            (4, 4) => {
+                let from = n(3).max(0) as usize;
+                let values = (0..n(2).max(0) as usize)
+                    .map(|i| vm.var_h(from + i))
+                    .collect();
+                self.records.insert(id(n(0), n(1)), values);
+                Some(None)
+            }
+            (5, 2) => {
+                self.records.remove(&id(n(0), n(1)));
+                Some(None)
+            }
+            (6, 1) => {
+                self.records.retain(|k, _| (k >> 16) as i32 != n(0));
+                Some(None)
+            }
+            _ => None,
+        }
+    }
+
     /// One `Save` call: `None` if it is not understood, else the value it
     /// returns, if it returns one.
     pub fn call(&mut self, sub: i32, args: &[Value]) -> Option<Option<i32>> {
@@ -83,6 +135,27 @@ mod tests {
         s.call(6, &ints(&[5]));
         assert_eq!(s.call(2, &ints(&[0, 5, 0])), Some(Some(0)));
         assert_eq!(s.call(2, &ints(&[2, 5, 0])), Some(Some(0)));
+    }
+
+    #[test]
+    fn records_keep_string_variables() {
+        let mut vm = silky_vm::Vm::new(silky_format::mes::Profile::default());
+        let mut s = Store::default();
+        vm.set_h(0, "a.akb");
+        vm.set_h(1, 7);
+        assert_eq!(s.records_call(&mut vm, 4, &ints(&[0, 3, 2, 0])), Some(None));
+        vm.set_h(0, "");
+        vm.set_h(1, 0);
+        assert_eq!(s.records_call(&mut vm, 2, &ints(&[0, 3, 5])), Some(Some(1)));
+        assert_eq!(vm.var_h(5), Value::Str("a.akb".into()));
+        assert_eq!(vm.var_h(6), Value::Int(7));
+        assert_eq!(s.records_call(&mut vm, 2, &ints(&[1, 3, 0])), Some(Some(0)));
+        s.records_call(&mut vm, 4, &ints(&[1, 3, 1, 0]));
+        s.records_call(&mut vm, 5, &ints(&[0, 3]));
+        assert_eq!(s.records_call(&mut vm, 2, &ints(&[0, 3, 0])), Some(Some(0)));
+        assert_eq!(s.records_call(&mut vm, 2, &ints(&[1, 3, 0])), Some(Some(1)));
+        s.records_call(&mut vm, 6, &ints(&[3]));
+        assert_eq!(s.records_call(&mut vm, 2, &ints(&[1, 3, 0])), Some(Some(0)));
     }
 
     #[test]

@@ -25,7 +25,7 @@ Headless, `silky-run snap` plays the title screen, the opening movie and the sto
 
 Carried out:
 
-- Portrait (`Game.10` subs 6, 7, 9, 11, 14), speaker name by name (11), pictures (12 subs 0, 1, 2, 3, 11), characters (13: 0 loads through `LIBLARY.LIB`, 1 face, 2 apply, 3 remove, 4 remove all), title menu (110) and the extras (30 to 32), through the common set.
+- Portrait (`Game.10` subs 6, 7, 9, 11, 14), speaker name by name (11), pictures (12 subs 0, 1, 2, 3, 11), characters (13: 0 loads through `LIBLARY.LIB`, 1 face, 2 apply, 3 remove, 4 remove all), title menu (110), through the common set.
 - 10.4 and 10.5 (scene skip point, setting off): nothing to do.
 - 12.10 and 12.12: picture names for the CG mode only. They are counted as seen and nothing is drawn.
 - 14: auto save point.
@@ -42,12 +42,24 @@ Carried out:
 - 1002 (screen effect): 1002.1 is a mosaic transition (the script's three ints are the frames, the end block size and the start block size; "out" ends black, the scripts follow it with "in"); 1002.2 shows `slush.akb` for 4 frames in and 4 out. Both wait. All of these skip their drawing and waiting when scene skip is on.
 - Provisional: the butterflies' flight path and turning, the slide-away of the old screen in 16 modes 1 and 2 (not drawn), the scan-line blending in 18, the hidden state of 19 before it is shown, the mosaic source layer, the way 1002.2 fades (a plain fade here), and how the tutorial answers a click away from OK and Esc (it ignores them).
 - 1006.11: clears a list.
+- 30 to 33 (the extras): four modes on one screen, switched by the tabs on the left; each tab works once the story has unlocked it (bytes 3002 to 3005). The back button, Esc and the right button leave (the script gets -1); the scene mode and the ending list return the entry picked (scene 0 to 7, ending 0 to 8) and the script plays it. Music starts with `bata_01.wav` whenever a mode begins with no music playing.
+  - CG mode (30): 83 entries, twelve to a page on seven pages, 675 pictures in all (a background and up to four layers over it). Each entry shows the first picture seen and how many of its pictures are seen. A press on an entry opens a grid of its pictures over the dimmed pages; a press on a picture seen shows it full screen, and every press after that shows the next picture seen, on through the entries after it, until none is left and the grid comes back. Esc and the right button do nothing in the grid and the picture, and the back button of the grid returns to the pages. The picture is registered as seen when it is shown in the story (not while scene skip is on): the background and every layer must be the ones of one of the 675 rows.
+  - Scene mode (31): eight scenes, four to a page on two pages, with a thumbnail each and a short moving thumbnail under the pointer.
+  - Music mode (32): 26 tracks, eight rows with a scroll bar, and a volume bar. A press plays a track heard, a second press or the right button stops it, and the right button when none plays leaves.
+  - Ending list (33): nine endings.
+  - The tables (pictures, entries, track files) are kept in code, from the executable.
+- 990 (staff roll, `CStaff`): played when `/Config/Movie/Play` is not 1 (else the script plays the movie `end0N.vsd`). `ed_short.wav` plays from the start; three pictures (`staff00.akb`, `staff01.akb`, `staff_07.akb`) fade in and out in turn and a 1280 x 3850 strip of credits (cut from `staff_00.akb` to `staff_06.akb`; `staff_02_*.akb` by the number the script gives) rises from 14.7 s to 130.4 s. It ends at 136 s and returns 0. Esc, Delete, keypad 0 and the right button end it early (returns 1), only while bit 11 of global 55 is set.
+- 10.15: five blinks of the click-wait icon, 0.4 s each, so a 2 s wait; the icon is not drawn. 1003: calls an object whose effect nothing shows; the scripts pass it four values it does not read, and nothing is done.
+- `Save.2`, `Save.4`, `Save.5`, `Save.6`: records of the script's string variables (`H`), kept by table and key: 4 (table, key, count, from) stores `count` values of `H` from `from`, 2 (table, key, to) copies them back into `H` from `to` and returns 1 (0 if there is none), 5 (table, key) deletes one record, 6 (key) deletes every record with that key. The other games keep one number per entry.
+- `BackLog.0` to `BackLog.2`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0`, `OneMes.2`, `Ui.2` to `Ui.4`: nothing to do, as in 景の海のアペイリア; `MesWnd.3` too when no line is waiting. When a script stops the music (`Music.2`) with a line of text still on the stack, the text stays for the next `MesWnd.3`.
 - 20 (search select screens, `CSerchSelect` and `CSerchSelect2` alike): `20.1` and `20.4` show the question in its black bar and the options the script registered itself (`Select.0(-1)` clears the list first), as bubbles from `reasonA_p.akb`, with the buttons 確定, 解決 and skip, over the scene. The player picks as many options as the answer key in bytes 0 to 5 holds (picks already made are kept from bytes 10 to 15), and 確定 works only with exactly that many. The call returns 1 for the right picks, 0 for wrong ones (bytes 10 to 15 mark the right picks, bytes 20 to 25 the wrong ones, and G[3] keeps the option count of the first try), 1 for 解決 at once, 2 for skip. Sounds `ses_007.wav` and `ses_008.wav` on effect channel 4. Mouse hover and click and Enter work; Esc and the right button do nothing. Skip works only when the raw byte 7600 of the script variables is not zero (see below); otherwise its button is drawn gray. In `silky-player`, not checked against the original: the position of the bubbles (two columns of three), the fade-in over 15 frames and the click sound are not done, and the six system buttons are not drawn.
 - 21 (fill-in-the-blank puzzle, `CFillBlank`): `21.0(a, b, c)` sets puzzle c (0 to 20) up and `21.1` runs it, over the scene dimmed: a bar with the prompt, the sentence with its blanks, a cloud for each keyword (`cloud_p.akb`) and the buttons. The content of all 21 puzzles (sentence, prompts, keywords and which are right) is kept in code, from the executable's table. The first argument picks one of three ways to play. 0 and 3 (puzzles 0 to 7, 11, 12, 14, 16 to 18 and 20; in 16 to 18 the blanks are the letters A to D): one blank after the other; a keyword cloud is dragged onto a blank and judged at once against the table. A right one is kept in bytes 10 and up (keyword number plus one) and the next blank comes; the last right one returns 1 (and sets byte 60). A wrong one hides its cloud (byte 70 plus the keyword number) and returns 0 at once; the script runs the puzzle again and the blanks already right stay filled. 1 (puzzles 9, 10, 13, 15 and 19): all blanks are filled by dragging, 確定 works once every blank holds a keyword, and checks each blank against the key the script put in bytes 0 to 5 (a wrong keyword is cleared, and its cloud goes if the table marks it wrong). It returns 1 when all are right (bytes 40 and up keep the right ones), else 0. 2 (puzzle 8): the five conditions sit in the sentence and the one dragged out and let go away from the blanks is judged by bytes 10 and up (1 marks the unneeded one). 解決 returns 1 at once, writing nothing. Skip works when the raw byte 7600 is not zero, as in 20. Sounds `ses_007.wav` and `ses_008.wav` on effect channel 4. Mouse press, drag, release and hover and Enter work; Esc and the right button do nothing. The text size and line pitches, the bar, the holes, the buttons and the six system buttons are from the executable. Not checked against the original, in `silky-player`: where the sentence sits, the places of the clouds (the game picks them at random, here they are in table order), the held cloud's look, the colour of filled keywords, the white flash and fade after a right drop, and the six system buttons do nothing.
 - 22 (the notebook 捜査手帳, `CNoteBook`): `22(a, b, c)` opens it over the scene and waits until the player closes it; it returns nothing. c is the chapter (0 to 4; the big value reads the chapter from byte 899), b the tab (0 overview, 1 victims, 2 notes) and a the page. The pages are pictures from `case*.akb` and `memo_*.akb`; the runtime lays them out from tables kept in code, and the story flags in bytes 800 and up decide which chapters, pages, extra text blocks, 画像 chips and picture boxes show. Tabs, the page arrows, the chapter list, 戻る, the chips and the picture boxes work with the mouse; a picture opens in a viewer. Esc or the right button closes the viewer, then the book. Sounds `ses_005.wav` (open) and `ses_006.wav` (close, assumed). Provisional: the click sound, fades, the look of hover, the layout of the last victim page of chapters 3 and 4, and the unlock flags of a few extra blocks are not checked against the original.
 - 23 (case allocation, `CCaseAllocation`): `23.0` or `23.2` sets up, `23.1` runs. Eight crime scene pictures come one at a time and are dragged to the left (日下部) or right (透子) side, by the answer key in bytes 0 to 7 (0 left, 1 right). Placed pictures stack as thumbnails; 確定 works once all eight are placed. Wrong ones go back to be placed again (`ses_008.wav`); when all are right it returns 1 (`ses_007.wav`), else 0. 解決 returns 1 at once. Skip works when the raw byte 7600 is not zero, as in 20. Mouse and Enter work. Provisional: the order and places of the waiting cards (a fixed order is used, the game seems to pick them at random), the look of a held card, and the system buttons.
 - 1007.0, 1007.1: pictures timed by the voice line (`.vo` files, laid out as in 景の海のアペイリア).
 - 10008: redraw. Nothing to do, the runtime draws every frame.
+
+Headless, `snap` plays the staff roll through when movies are off (`--xml /Config/Movie/Play=0`; the roll comes at the end of the chapter 3 route) and saves `staff-*.png` at six times. With the long `--path` of the next section, after the last play it opens the extras once more with what the plays unlocked: it shows each mode, opens the first entry's grid and a full-screen picture, lets a player click on until the grid comes back, and saves `extras*.png`. With `--title 257` the extras open at once, with nothing unlocked.
 
 Headless, the notebook is opened and closed at once, as a player might, and `snap` saves `notebook1.png` and `notebook2.png`. The case allocation is used only in `S06_14_B`, in chapter 6, which `snap` reaches with the long `--path` given under "Skip and chapter 6".
 
@@ -69,14 +81,15 @@ silky-run snap <game folder> --lines 99999999 --plays 3 --path 0,0,0,0,1,0,0,0,1
 
 ## Not done yet
 
-- 33 (ending mode) and 990 (staff roll).
-- 1003 and 1010 (writes a zero-filled file).
-- Engine calls the runtime does not carry out for this game yet: `BackLog.0` to `BackLog.2`, `Save.4` to `Save.6`, `Ui.2` to `Ui.4`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0` and `OneMes.2`.
+- 1010 (writes a zero-filled file).
+- The extras: the mouse wheel and the arrow keys, which the original uses to turn pages and pictures; the click sounds, the colours of hover and the thumbnail animation of the scene mode are not checked against the original.
+- The staff roll has not been compared with the original's timing under Wine.
+- The runtime reports no engine call as undone on the long path above.
 - Build 1.0.2.0 has not been run.
 
 ## Engine
 
-The engine calls match [engine-2017](../builds/engine-2017.md) call by call, with the three differences listed there: `Save.8`, `Sprite.12` and the size of layer 5. A trace probe for 1.0.1.0 is on that page. It has not been run under Wine yet.
+The engine calls match [engine-2017](../builds/engine-2017.md) call by call, with the four differences listed there: the `Save` records, `Save.8`, `Sprite.12` and the size of layer 5. A trace probe for 1.0.1.0 is on that page. It has not been run under Wine yet.
 
 ## Where things are in the executable
 
@@ -107,6 +120,14 @@ Addresses in `ButterflySeeker.exe` 1.0.1.0 as linked (image base 0x400000). The 
 | `Game.30` to `Game.33`, extras | 0x48e7f0 |
 | `Game.110`, title menu | 0x48d7e0 |
 | `Game.990`, staff roll | 0x48e6d0 |
+| Staff roll: pictures and strip set up, clock, fades and strip, cancel | 0x485f70, 0x486780, 0x486820, 0x486680 |
+| Staff roll: fade times table, strip times | 0x64ff80, 0x64ff18 |
+| `Game.10.15`, click-wait icon blink | 0x461af0 |
+| CG mode (`CCGMode`): page, click handler, cancel | 0x443de0, 0x4431a0, 0x4435d0 |
+| CG mode: picture registration, picture table (675 rows of 0x24 bytes), entry table (83 rows of 0x10 bytes) | 0x444c20, 0x649fa0, 0x643b50 |
+| CG view (`CCGView`): grid, full screen, next and previous picture | 0x4471d0, 0x447a30, 0x447f40, 0x4482f0 |
+| Scene mode (`CHScMode`), music mode (`CMusicMode`), ending list (`CEndMode`): click handlers | 0x45d350, 0x468a60, 0x450300 |
+| Music mode cancel | 0x468df0 |
 | `Game.993`, screen shake | 0x48d920 |
 | `Game.1002`, screen effect | 0x48db70 |
 | `Game.1005`, zoom and white flash | 0x48de70 |

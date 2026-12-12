@@ -546,6 +546,8 @@ fn snap(
     let st = silky_runtime::system::Settings::for_title(game.title);
     renderer.window = (st.window_color, st.window_opacity);
     let k1_game = game.title == silky_format::game::Title::Kimaten1;
+    let bs_game = game.title == silky_format::game::Title::ButterflySeeker && picks.title.is_none();
+    let mut extras_after = false;
     let assets = Assets::new(game);
     let layout = Layout::load(&assets, language)?;
     let mut rt = Runtime::new(assets, config);
@@ -566,6 +568,7 @@ fn snap(
     let mut notebooks = 0usize;
     let mut tutorials = 0usize;
     let mut allocations = 0usize;
+    let mut rolls = 0usize;
     let mut action_menus = 0usize;
     let mut maps = 0usize;
     let mut k1_screens = 0usize;
@@ -595,7 +598,16 @@ fn snap(
                         println!("back to the title after {line_no} lines, from {script}");
                         titles += 1;
                         if titles >= picks.plays {
-                            break;
+                            // バタフライシーカー: the extras are opened once
+                            // more, with what the plays unlocked, before
+                            // the run ends.
+                            if bs_game && !extras_after {
+                                extras_after = true;
+                                rt.config.title_choice = 257;
+                                println!("extras with what the plays unlocked");
+                            } else {
+                                break;
+                            }
                         }
                     }
                     if !title_saved {
@@ -698,6 +710,21 @@ fn snap(
                             write_png(&path, &frame)?;
                             println!("{}", path.display());
                             ms += picks.wait_frames;
+                        }
+                    }
+                    // The staff roll plays through; a few frames of it are
+                    // saved (the first roll only).
+                    if t.live && rt.rolling() && rolls == 0 {
+                        rolls += 1;
+                        for ms in [1500u64, 4000, 9000, 20_000, 60_000, 132_000] {
+                            if ms >= t.ms as u64 {
+                                break;
+                            }
+                            let scene = settled(&rt.scene, ms);
+                            let frame = renderer.render_scene(&scene, &mut rt.assets, false)?;
+                            let path = out.join(format!("staff-{ms:06}.png"));
+                            write_png(&path, &frame)?;
+                            println!("{}", path.display());
                         }
                     }
                     // A live wait: the pictures over the scene play to its
@@ -1131,6 +1158,12 @@ fn snap(
                                     matches!(c, Click::Result(r) if r == want)
                                 })
                             });
+                    let mut extras_mode = match &screen {
+                        silky_runtime::games::kimaten1::Screen::Butterfly(o) => {
+                            Some((o.mode(), o.view()))
+                        }
+                        _ => None,
+                    };
                     for _ in 0..64 {
                         let id = forced.take().or_else(|| screen.auto_pick().0);
                         // K1_TRACE: where a player would press (the point of
@@ -1173,6 +1206,31 @@ fn snap(
                         }
                         for (i, v) in screen.take_bytes() {
                             vm.set_var_b(i, v);
+                        }
+                        // The extras of バタフライシーカー: a frame of each
+                        // mode its tabs lead to.
+                        if let silky_runtime::games::kimaten1::Screen::Butterfly(o) = &screen {
+                            let now = (o.mode(), o.view());
+                            if extras_mode.is_some_and(|m| m != now) && click == Click::None {
+                                let mut frame =
+                                    renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                                let ui = Ui {
+                                    k1: Some(screen.clone()),
+                                    ..Ui::default()
+                                };
+                                layout.draw(
+                                    &mut frame,
+                                    &mut rt.assets,
+                                    &ui,
+                                    false,
+                                    k1_text.as_ref(),
+                                )?;
+                                let view = ["", "-grid", "-picture"][now.1 as usize];
+                                let path = out.join(format!("extras-mode{}{view}.png", now.0));
+                                write_png(&path, &frame)?;
+                                println!("{}", path.display());
+                            }
+                            extras_mode = Some(now);
                         }
                         if !matches!(click, Click::None | Click::Bar(_)) {
                             break;

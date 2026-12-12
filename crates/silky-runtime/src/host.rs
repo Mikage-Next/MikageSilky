@@ -594,7 +594,7 @@ impl Runtime {
     }
 
     /// Whether the staff roll is running.
-    pub(crate) fn rolling(&self) -> bool {
+    pub fn rolling(&self) -> bool {
         matches!(self.then, Some(FollowUp::EndRoll | FollowUp::EndStaff(_)))
     }
 
@@ -624,6 +624,12 @@ impl Runtime {
     /// a script wrote it.
     pub(crate) fn scene_skip(&self) -> bool {
         scene_skip_on(&self.xml, self.jump_scene_skip)
+    }
+
+    /// Whether a script wrote the scene skip setting on, which is all the
+    /// executable of バタフライシーカー looks at.
+    pub(crate) fn scene_skip_setting(&self) -> bool {
+        scene_skip_set(&self.xml)
     }
 
     /// Sets a configuration value.
@@ -1727,6 +1733,22 @@ impl Host for Runtime {
                         }
                     }
                 }
+                // バタフライシーカー: a line's text is on the stack when the
+                // script stops the music before showing it (`Music.2`); the
+                // executable keeps the text apart, so it stays for the next
+                // `MesWnd.3`.
+                if title == Title::ButterflySeeker
+                    && class == MUSIC
+                    && sub == sound::STOP
+                    && args.len() > 1
+                    && args[..args.len() - 1]
+                        .iter()
+                        .all(|a| matches!(a, Value::Str(_)))
+                {
+                    let text: String = args.iter().filter_map(Value::as_str).collect();
+                    self.pending_text = Some(text);
+                    args = vec![args[args.len() - 1].clone()];
+                }
                 if matches!(class, MUSIC | EFFECT | VOICE)
                     || (class == HEFFECT && engine.heffect_sounds)
                 {
@@ -1739,6 +1761,15 @@ impl Host for Runtime {
                     if let Some(changed) = crate::flag::call(&mut self.system.flags, vm, sub, &args)
                     {
                         self.system_changed |= changed;
+                        self.handled += 1;
+                        return Ok(Flow::Continue);
+                    }
+                }
+                if class == SAVE && title == Title::ButterflySeeker {
+                    if let Some(r) = self.scene.store.records_call(vm, sub, &args) {
+                        if let Some(v) = r {
+                            vm.push(v);
+                        }
                         self.handled += 1;
                         return Ok(Flow::Continue);
                     }
@@ -1802,6 +1833,9 @@ impl Host for Runtime {
                     Title::Kimaten1 => crate::games::kimaten1::commands::nothing_to_do(class, sub),
                     Title::Nanairo => crate::games::nanairo::commands::nothing_to_do(class, sub),
                     Title::Doujin => crate::games::doujin::commands::nothing_to_do(class, sub),
+                    Title::ButterflySeeker => {
+                        crate::games::butterflyseeker::commands::nothing_to_do(class, sub)
+                    }
                     // Select.0(-1): the engine readies the layers its
                     // selection bars are drawn on.
                     Title::Doukyuusei => class == native::SELECT && sub == 0,

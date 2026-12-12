@@ -201,6 +201,7 @@ Accepted with nothing to do: `13.18`, `993` apart from `993.1`, `1003`, `961.1`,
 | --- | --- | --- | --- |
 | `10.6`, `10.7`, `10.9`, `10.11`, `10.14` | | Portrait, as the common set | Read |
 | `10.4`, `10.5` | | Scene skip point, setting off: nothing to do | Read |
+| `10.15` | | Five blinks of the click-wait icon, 0.4 s each: a 2 s wait, nothing drawn | Read |
 | `11(name)` | | Speaker name plate, as the common set | Read |
 | `12.0`, `12.1`, `12.2`, `12.3`, `12.11` | | Pictures, as the common set | Read |
 | `12.10(name)`, `12.12(slot, name)` | | Picture names for the CG mode only: counted as seen, nothing drawn | Read |
@@ -221,14 +222,13 @@ Accepted with nothing to do: `13.18`, `993` apart from `993.1`, `1003`, `961.1`,
 | `23.1` | Result: 1 right or 解決, 0 wrong, 2 skip | Eight pictures dragged to the left or right by the key in bytes 0 to 7; 確定 checks them and writes bytes 10 to 17 (1 left, 2 right). Skip works when raw byte 7600 is not zero | Read |
 | `24.0(name)`, `24.1`, `24.2(name)`, `24.3` | | Picture on layer 6: load and wipe in (rule 19, 12 frames, waits), wipe out (waits), load and show at once, hide. Nothing drawn when scene skip is on | Read |
 | `25(n)` | | Tutorial screen n (0 to 3) with an OK button. Modal: waits for a click on OK or Enter; fades 8 frames each way. Headless `snap` closes it at once | Read, click and cancel provisional |
-| `30`, `31`, `32` | -1, or the scene number | CG, scene and music modes; -1 when left | Read |
-| `33` | | Ending mode. Not carried out yet | Read |
+| `30`, `31`, `32`, `33` | -1, or the entry picked (scene 0 to 7, ending 0 to 8) | CG, scene, music modes and the ending list: one screen whose tabs switch among them; -1 when left. See [games/butterflyseeker.md](games/butterflyseeker.md) | Read |
 | `110(state)` | item picked | Title menu, as the common set | Read |
-| `990(n)` | result | Staff roll. Not carried out yet | Read |
+| `990(n)` | 0 when the roll ran to its end, 1 when the player ended it early | Staff roll with `ed_short.wav`, 136 s, the script waits. n picks the credits picture (0 to 3). Esc, Delete, keypad 0 and the right button end it only while bit 11 of global 55 is set | Read |
 | `993.1` | | Stop the shake | Read |
 | `1001(value)` | | Reads a value and drops it | Read |
 | `1002.1(frames, to, from)`, `1002.2` | | Screen effect. 1.: mosaic from block size `from` to `to` over `frames` with a black cover (64, 2, 32 in; 64, 32, 2 out); waits. 2: one picture (`slush`) fades in and out, 4 frames each, waits. Not done when scene skip is on | Read, 1002.2 provisional |
-| `1003` | | Calls an object that no script of the game makes. Not carried out yet | Read |
+| `1003` | | Calls an object whose effect nothing shows; the scripts pass four values it does not read. Nothing to do | Read |
 | `1005` | | Zoom and white flash, as in 景の海のアペイリア | Read |
 | `1006.0(a, b, file)` | Slot | Make an animation. No script uses it | Read |
 | `1006.11` | | Clear the list | Read |
@@ -237,4 +237,4 @@ Accepted with nothing to do: `13.18`, `993` apart from `993.1`, `1003`, `961.1`,
 | `1010(a, b, c)` | | Writes a zero-filled file. Not carried out yet | Read |
 | `10008` | | Redraw: nothing to do, the runtime draws every frame | Read |
 
-Engine calls the runtime does not carry out for this game yet, reported on the way: `BackLog.0` to `BackLog.2`, `Save.4` to `Save.6`, `Ui.2` to `Ui.4`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0` and `OneMes.2`.
+Engine calls with their own meaning here: `Save.2`, `Save.4`, `Save.5` and `Save.6` keep and give back records of the script's string variables (see [games/butterflyseeker.md](games/butterflyseeker.md)). `BackLog.0` to `BackLog.2`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0`, `OneMes.2` and `Ui.2` to `Ui.4` do nothing, and so does `MesWnd.3` when no line is waiting.

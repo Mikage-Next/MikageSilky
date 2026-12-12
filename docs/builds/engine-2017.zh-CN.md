@@ -19,8 +19,9 @@
 
 `nanairo.exe` 的文件大小尚未记录。它有返回值的引擎调用与下表一致；它的 `Game` 命令见 [nanairo.zh-CN.md](../games/nanairo.zh-CN.md)。
 
-`ButterflySeeker.exe` 在 1.0.1.0 中为 2,535,424 字节，1.0.2.0 中为 2,954,240 字节（后者未读取）。它的引擎调用与下表逐个调用一致：图层 5 上的 `Sprite.1` 作为按钮图集的存放处、`BackLog.3`、`BackLog.4` 到 `BackLog.7`、与 2017 相同的 `Movie.0` 到 `Movie.3`、`OneMes.5`、`Save.3`，以及与 `Effect` 相同的 `HEffect`。有三处不同，读自 1.0.1.0：
+`ButterflySeeker.exe` 在 1.0.1.0 中为 2,535,424 字节，1.0.2.0 中为 2,954,240 字节（后者未读取）。它的引擎调用与下表逐个调用一致：图层 5 上的 `Sprite.1` 作为按钮图集的存放处、`BackLog.3`、`BackLog.4` 到 `BackLog.7`、与 2017 相同的 `Movie.0` 到 `Movie.3`、`OneMes.5`、`Save.3`，以及与 `Effect` 相同的 `HEffect`。有四处不同，读自 1.0.1.0：
 
+- `Save.2`、`Save.4`、`Save.5` 和 `Save.6` 按表和键保存脚本字符串变量（`H`）的记录，而不是一个数（`Save.4(表, 键, 个数, 起点)` 保存 `H` 的若干个值，`Save.2(表, 键, 目标)` 把它们复制回来并返回是否有记录，`Save.5(表, 键)` 和 `Save.6(键)` 负责删除）。`BackLog.0` 到 `BackLog.2`、`MesWnd.1`、`Font.0`、`Font.1`、`OneMes.0`、`OneMes.2` 和 `Ui.2` 到 `Ui.4` 无需处理。
 - `Save.8` 在这里不返回值（游戏的脚本都不用它）。
 - `Sprite.12`（图层）在这里返回值（脚本没有用到）。
 - `START.MES` 用 `Sprite.0(4048, 2048, 5)` 创建图层 5，所以存放处宽 2048、高 4048，不是正方形。

@@ -7,13 +7,16 @@
 //! See `docs/games/butterflyseeker.md`.
 
 pub mod caseallocation;
+pub mod cgdata;
 pub(crate) mod commands;
 pub mod fillblank;
 pub mod fillblank_data;
 pub mod notebook;
 pub mod notebook_data;
+pub mod omake;
 pub mod overlay;
 pub mod search;
+pub mod staff;
 
 /// Raw byte that tells the deduction screens whether skip works. The scripts
 /// copy a "cleared before" byte (bytes 1100 and up, which the game keeps in

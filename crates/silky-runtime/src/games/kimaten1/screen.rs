@@ -61,6 +61,8 @@ pub enum Screen {
     Omake(Box<Omake>),
     /// The CG, scene and music modes of 先輩が私の妄想にドージンする.
     Doujin(Box<crate::games::doujin::omake::Omake>),
+    /// The CG, scene, music and ending modes of バタフライシーカー.
+    Butterfly(Box<crate::games::butterflyseeker::omake::Omake>),
     /// The music mode of なないろリンカネーション (`Game.32`).
     NanairoMusic(Box<crate::games::nanairo::music::MusicMode>),
     /// The CG mode of なないろリンカネーション (`Game.30`).
@@ -112,6 +114,7 @@ impl Screen {
             Screen::Notebook(n) => n.hit(x, y),
             Screen::Omake(o) => o.hit(x, y),
             Screen::Doujin(o) => o.hit(x, y),
+            Screen::Butterfly(o) => o.hit(x, y),
             Screen::NanairoMusic(o) => o.hit(x, y),
             Screen::NanairoCg(o) => o.hit(x, y),
             Screen::NanairoScene(o) => o.hit(x, y),
@@ -132,6 +135,7 @@ impl Screen {
             Screen::Notebook(n) => n.enabled(id),
             Screen::Omake(o) => o.enabled(id),
             Screen::Doujin(o) => o.enabled(id),
+            Screen::Butterfly(o) => o.enabled(id),
             Screen::NanairoMusic(o) => o.enabled(id),
             Screen::NanairoCg(o) => o.enabled(id),
             Screen::NanairoScene(o) => o.enabled(id),
@@ -163,6 +167,7 @@ impl Screen {
             Screen::Notebook(n) => n.click(id),
             Screen::Omake(o) => o.click(id),
             Screen::Doujin(o) => o.click(id),
+            Screen::Butterfly(o) => o.click(id),
             Screen::NanairoMusic(o) => o.click(id),
             Screen::NanairoCg(o) => o.click(id),
             Screen::NanairoScene(o) => o.click(id),
@@ -193,6 +198,7 @@ impl Screen {
             Screen::Notebook(n) => n.cancel(),
             Screen::Omake(o) => o.cancel(),
             Screen::Doujin(o) => o.cancel(),
+            Screen::Butterfly(o) => o.cancel(),
             Screen::NanairoMusic(o) => o.cancel(),
             Screen::NanairoCg(o) => o.cancel(),
             Screen::NanairoScene(o) => o.cancel(),
@@ -240,6 +246,7 @@ impl Screen {
             Screen::Notebook(n) => n.take_bytes(),
             Screen::Omake(o) => o.take_bytes(),
             Screen::Doujin(o) => o.take_bytes(),
+            Screen::Butterfly(o) => o.take_bytes(),
             Screen::Viewer(v) => v.take_bytes(),
             _ => Vec::new(),
         }
@@ -256,6 +263,7 @@ impl Screen {
             Screen::Notebook(n) => n.take_sound(),
             Screen::Omake(o) => o.take_sound(),
             Screen::Doujin(o) => o.take_sound(),
+            Screen::Butterfly(o) => o.take_sound(),
             Screen::NanairoMusic(o) => o.take_sound(),
             Screen::NanairoCg(o) => o.take_sound(),
             Screen::NanairoScene(o) => o.take_sound(),
@@ -276,6 +284,7 @@ impl Screen {
             Screen::Notebook(n) => n.draw(canvas, assets, look),
             Screen::Omake(o) => o.draw(canvas, assets, look),
             Screen::Doujin(o) => o.draw(canvas, assets, look),
+            Screen::Butterfly(o) => o.draw(canvas, assets, look),
             Screen::NanairoMusic(o) => o.draw(canvas, assets, look),
             Screen::NanairoCg(o) => o.draw(canvas, assets, look),
             Screen::NanairoScene(o) => o.draw(canvas, assets, look),
@@ -297,6 +306,7 @@ impl Screen {
             Screen::Notebook(n) => n.auto_pick(),
             Screen::Omake(o) => (o.auto_pick(), "omake"),
             Screen::Doujin(o) => (o.auto_pick(), "omake"),
+            Screen::Butterfly(o) => (o.auto_pick(), "extras"),
             Screen::NanairoMusic(o) => (o.auto_pick(), "nmusic"),
             Screen::NanairoCg(o) => (o.auto_pick(), "ncg"),
             Screen::NanairoScene(o) => (o.auto_pick(), "nscene"),
@@ -313,6 +323,7 @@ impl Screen {
             Screen::Notebook(n) => n.press_at(id, x, y),
             Screen::Omake(o) => o.press_at(id, x, y),
             Screen::Doujin(o) => o.press_at(id, x, y),
+            Screen::Butterfly(o) => o.press_at(id, x, y),
             Screen::NanairoMusic(o) => o.press_at(id, x, y),
             Screen::Viewer(v) => v.press_at(id, x, y),
             _ => {}
@@ -402,6 +413,7 @@ impl Screen {
         match self {
             Screen::Omake(o) => o.take_music(),
             Screen::Doujin(o) => o.take_music(),
+            Screen::Butterfly(o) => o.take_music(),
             Screen::NanairoMusic(o) => o.take_music(),
             Screen::Staff(s) => s.take_stop().then_some(Music::Stop),
             _ => None,
@@ -413,6 +425,7 @@ impl Screen {
     pub fn track_ended(&mut self) -> bool {
         match self {
             Screen::Doujin(o) => o.track_ended(),
+            Screen::Butterfly(o) => o.track_ended(),
             Screen::NanairoMusic(o) => o.track_ended(),
             _ => false,
         }
@@ -422,6 +435,7 @@ impl Screen {
     pub fn track_playing(&self) -> bool {
         match self {
             Screen::Doujin(o) => o.track_playing(),
+            Screen::Butterfly(o) => o.track_playing(),
             Screen::NanairoMusic(o) => o.track_playing(),
             _ => false,
         }
@@ -432,6 +446,7 @@ impl Screen {
         match self {
             Screen::Omake(o) => o.take_volume(),
             Screen::Doujin(o) => o.take_volume(),
+            Screen::Butterfly(o) => o.take_volume(),
             Screen::NanairoMusic(o) => o.take_volume(),
             _ => None,
         }
