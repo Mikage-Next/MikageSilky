@@ -98,6 +98,15 @@ impl Runtime {
 
     fn butterflyseeker_own(&mut self, vm: &mut Vm, c: &Call) -> Option<silky_vm::Result<Flow>> {
         match (c.command, c.sub, c.args.len()) {
+            // 0 and 3 create the screen, 2 and 5 drop it: it lives while
+            // it runs.
+            (SEARCH_SELECT, 0 | 2 | 3 | 5, 0) => self.done(),
+            // (question): runs the screen over the options the script
+            // registered, and returns 1 (right), 0 (wrong) or 2 (skip).
+            (SEARCH_SELECT, 1 | 4, 1) => {
+                let question = c.str(0)?;
+                Some(self.open_search_select(vm, &question))
+            }
             // 4 ends the scene skip, 5 turns the setting off; nothing to do
             // with it off.
             (PORTRAIT, 4 | 5, 0) => self.done(),
@@ -154,6 +163,103 @@ impl Runtime {
             // The runtime draws every frame anyway.
             (REDRAW, _, 0) => self.done(),
             _ => None,
+        }
+    }
+
+    /// Opens the search select screen over the options registered since
+    /// `Select.0(-1)`; the script goes on when the screen answers.
+    fn open_search_select(&mut self, vm: &mut Vm, question: &str) -> silky_vm::Result<Flow> {
+        use super::search::{SearchOption, SearchSelect};
+        // The last entry is a terminator with an empty body: it has no
+        // label and is not shown.
+        let labels = std::mem::take(&mut vm.option_labels);
+        let options: Vec<SearchOption> = self
+            .option_numbers
+            .iter()
+            .zip(labels)
+            .filter(|(_, l)| !l.is_empty())
+            .map(|(&number, label)| SearchOption { number, label })
+            .collect();
+        self.option_count = 0;
+        self.option_numbers.clear();
+        let g2 = vm.var_g(2).int();
+        let g3 = vm.var_g(3).int();
+        let (screen, store) = SearchSelect::open(question, options, |i| vm.var_b(i), g2, g3);
+        if let Some(n) = store {
+            vm.set_g(3, n);
+        }
+        self.scene.search_select = Some(screen);
+        self.choices.clear();
+        self.choice_status.clear();
+        self.wait_for(crate::host::Pause::Choice)
+            .expect("wait_for answers")
+    }
+
+    /// Ends the search select screen with `finish`: writes the bytes,
+    /// plays the sound and returns the result to the script.
+    pub(crate) fn finish_search_select(&mut self, vm: &mut Vm, finish: super::search::Finish) {
+        for (i, v) in finish.writes {
+            vm.set_var_b(i, v);
+        }
+        if let Some(s) = &mut self.scene.search_select {
+            s.shown = false;
+        }
+        self.choices.clear();
+        self.choice_status.clear();
+        let _ = self.play(
+            crate::audio::Bus::Effect,
+            silky_format::game::Kind::Effect,
+            super::search::SOUND_CHANNEL,
+            finish.sound,
+        );
+        vm.push(finish.result);
+    }
+
+    /// A left click at (`x`, `y`) game pixels on the search select
+    /// screen. Returns whether the screen took it; the script goes on
+    /// when the click ends it.
+    pub fn search_select_click(&mut self, vm: &mut Vm, x: i32, y: i32) -> bool {
+        let Some(s) = self.scene.search_select.as_mut().filter(|s| s.shown) else {
+            return false;
+        };
+        if let Some(f) = s.click_at(x, y) {
+            self.finish_search_select(vm, f);
+        }
+        true
+    }
+
+    /// Enter on the search select screen: clicks the area under the
+    /// pointer.
+    pub fn search_select_enter(&mut self, vm: &mut Vm) -> bool {
+        let Some(s) = self.scene.search_select.as_mut().filter(|s| s.shown) else {
+            return false;
+        };
+        if let Some(f) = s.click_hover() {
+            self.finish_search_select(vm, f);
+        }
+        true
+    }
+
+    /// The pointer moved over the search select screen: whether its look
+    /// changed.
+    pub fn search_select_hover(&mut self, x: i32, y: i32) -> bool {
+        self.scene
+            .search_select
+            .as_mut()
+            .filter(|s| s.shown)
+            .is_some_and(|s| s.hover_at(x, y))
+    }
+
+    /// The search select screen is up.
+    pub fn search_select_up(&self) -> bool {
+        self.scene.search_select.as_ref().is_some_and(|s| s.shown)
+    }
+
+    /// Answers the screen as a player who knows the answer (headless).
+    pub fn answer_search_select(&mut self, vm: &mut Vm) {
+        if let Some(s) = self.scene.search_select.as_mut().filter(|s| s.shown) {
+            let f = s.answer_known();
+            self.finish_search_select(vm, f);
         }
     }
 

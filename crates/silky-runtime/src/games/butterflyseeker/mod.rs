@@ -7,3 +7,4 @@
 //! See `docs/games/butterflyseeker.md`.
 
 pub(crate) mod commands;
+pub mod search;

@@ -242,6 +242,9 @@ pub struct Scene {
     /// The mail forward screen (景の海のアペイリア, command 1016).
     #[serde(default)]
     pub mail_select: Option<crate::games::apeiria::mail_select::MailSelect>,
+    /// The search select screen (バタフライシーカー, command 20).
+    #[serde(default)]
+    pub search_select: Option<crate::games::butterflyseeker::search::SearchSelect>,
     /// Apeiria on the hologram panel (景の海のアペイリア, command 1013).
     #[serde(default)]
     pub holo: Option<crate::games::apeiria::holo::Holo>,

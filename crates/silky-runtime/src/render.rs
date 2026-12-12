@@ -1056,6 +1056,9 @@ impl Renderer {
         if let Some(ms) = &scene.mail_select {
             ms.draw(&mut canvas, assets)?;
         }
+        if let Some(ss) = &scene.search_select {
+            ss.draw(&mut canvas, assets, self.text.as_ref())?;
+        }
         if scene.text.is_some() && window && self.title == Title::Doukyuusei {
             let (color, opacity) = self.window;
             let rgb = color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);

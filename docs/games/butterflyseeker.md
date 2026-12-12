@@ -21,7 +21,7 @@ The archives next to the program: `Script.arc` (with `LIBLARY.LIB`), `data.arc`,
 
 ## What works
 
-Headless, `silky-run snap` plays the title screen, the opening movie and the story through chapter 1: backgrounds, event pictures, standing characters, portraits, name plates and text. It stops at the first search select screen in `S01-19.MES` (about message line 4270). There `Game.20.1` is not carried out, so it returns 0 (a wrong answer) and the script asks again.
+Headless, `silky-run snap` plays the title screen, the opening movie and the story through chapter 1: backgrounds, event pictures, standing characters, portraits, name plates and text. It gets through the two search select screens of `S01-19.MES` (about message line 4270) and stops at the fill-in-the-blank puzzle after them (`Game.21.1` is not carried out). On a search select screen `snap` answers as a player who knows the answer: it picks the options the script's answer key marks and presses OK, and saves the screen as `searchNa.png` (as it comes up) and `searchNb.png` (with the answer picked) for the first three.
 
 Carried out:
 
@@ -33,6 +33,7 @@ Carried out:
 - 1001: reads a value and drops it.
 - 1005: zoom and white flash, as in 景の海のアペイリア.
 - 1006.11: clears a list.
+- 20 (search select screens, `CSerchSelect` and `CSerchSelect2` alike): `20.1` and `20.4` show the question in its black bar and the options the script registered itself (`Select.0(-1)` clears the list first), as bubbles from `reasonA_p.akb`, with the buttons 確定, 解決 and skip, over the scene. The player picks as many options as the answer key in bytes 0 to 5 holds (picks already made are kept from bytes 10 to 15), and 確定 works only with exactly that many. The call returns 1 for the right picks, 0 for wrong ones (bytes 10 to 15 mark the right picks, bytes 20 to 25 the wrong ones, and G[3] keeps the option count of the first try), 1 for 解決 at once, 2 for skip. Sounds `ses_007.wav` and `ses_008.wav` on effect channel 4. Mouse hover and click and Enter work; Esc and the right button do nothing. In `silky-player`, not checked against the original: the position of the bubbles (two columns of three), the fade-in over 15 frames and the click sound are not done, the six system buttons are not drawn, and skip never works because the flag byte that enables it is not known.
 - 1007.0, 1007.1: pictures timed by the voice line (`.vo` files, laid out as in 景の海のアペイリア).
 - 10008: redraw. Nothing to do, the runtime draws every frame.
 
@@ -42,10 +43,10 @@ Not measured yet: the position of the message text (it uses the default layout),
 
 - 12.13 (CG seen bit) and 12.14 (a difference picture with four ints, whose meaning is not known).
 - 16 (animated background overlay), 17 (search view), 18 (monitor overlay), 19 (picture centred, with zoom), 24 (picture on layer 6) and 25 (tutorial screen n).
-- 20 (search select screens; returns the answer, 0 is a wrong one), 21 (fill-in-the-blank puzzle), 22 (a modal screen, three ints) and 23 (case allocation puzzle).
+- 21 (fill-in-the-blank puzzle), 22 (a modal screen, three ints) and 23 (case allocation puzzle).
 - 33 (ending mode) and 990 (staff roll).
 - 1002 (screen effect: sub 1 with three ints, sub 2), 1003 and 1010 (writes a zero-filled file).
-- Engine calls the runtime does not carry out for this game yet: `BackLog.0` to `BackLog.2`, `Select.0`, `Save.4` to `Save.6`, `Ui.2` to `Ui.4`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0` and `OneMes.2`.
+- Engine calls the runtime does not carry out for this game yet: `BackLog.0` to `BackLog.2`, `Save.4` to `Save.6`, `Ui.2` to `Ui.4`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0` and `OneMes.2`.
 - Build 1.0.2.0 has not been run.
 
 ## Engine
