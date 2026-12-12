@@ -49,7 +49,7 @@ Carried out:
   - Ending list (33): nine endings.
   - The tables (pictures, entries, track files) are kept in code, from the executable.
 - 990 (staff roll, `CStaff`): played when `/Config/Movie/Play` is not 1 (else the script plays the movie `end0N.vsd`). `ed_short.wav` plays from the start; three pictures (`staff00.akb`, `staff01.akb`, `staff_07.akb`) fade in and out in turn and a 1280 x 3850 strip of credits (cut from `staff_00.akb` to `staff_06.akb`; `staff_02_*.akb` by the number the script gives) rises from 14.7 s to 130.4 s. It ends at 136 s and returns 0. Esc, Delete, keypad 0 and the right button end it early (returns 1), only while bit 11 of global 55 is set.
-- 10.15: five blinks of the click-wait icon, 0.4 s each, so a 2 s wait; the icon is not drawn. 1003: calls an object whose effect nothing shows; the scripts pass it four values it does not read, and nothing is done.
+- 10.15: five blinks, 0.4 s each, so a 2 s wait, of the title icon in the button bar (pressed look, then normal); the blink itself is not drawn. 1003: calls an object whose effect nothing shows; the scripts pass it four values it does not read, and nothing is done.
 - `Save.2`, `Save.4`, `Save.5`, `Save.6`: records of the script's string variables (`H`), kept by table and key: 4 (table, key, count, from) stores `count` values of `H` from `from`, 2 (table, key, to) copies them back into `H` from `to` and returns 1 (0 if there is none), 5 (table, key) deletes one record, 6 (key) deletes every record with that key. The other games keep one number per entry.
 - `BackLog.0` to `BackLog.2`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0`, `OneMes.2`, `Ui.2` to `Ui.4`: nothing to do, as in 景の海のアペイリア; `MesWnd.3` too when no line is waiting. When a script stops the music (`Music.2`) with a line of text still on the stack, the text stays for the next `MesWnd.3`.
 - 20 (search select screens, `CSerchSelect` and `CSerchSelect2` alike): `20.1` and `20.4` show the question in its black bar and the options the script registered itself (`Select.0(-1)` clears the list first), as bubbles from `reasonA_p.akb`, with the buttons 確定, 解決 and skip, over the scene. The player picks as many options as the answer key in bytes 0 to 5 holds (picks already made are kept from bytes 10 to 15), and 確定 works only with exactly that many. The call returns 1 for the right picks, 0 for wrong ones (bytes 10 to 15 mark the right picks, bytes 20 to 25 the wrong ones, and G[3] keeps the option count of the first try), 1 for 解決 at once, 2 for skip. Sounds `ses_007.wav` and `ses_008.wav` on effect channel 4. Mouse hover and click and Enter work; Esc and the right button do nothing. Skip works only when the raw byte 7600 of the script variables is not zero (see below); otherwise its button is drawn gray. In `silky-player`, not checked against the original: the position of the bubbles (two columns of three), the fade-in over 15 frames and the click sound are not done, and the six system buttons are not drawn.
@@ -63,7 +63,7 @@ Headless, `snap` plays the staff roll through when movies are off (`--xml /Confi
 
 Headless, the notebook is opened and closed at once, as a player might, and `snap` saves `notebook1.png` and `notebook2.png`. The case allocation is used only in `S06_14_B`, in chapter 6, which `snap` reaches with the long `--path` given under "Skip and chapter 6".
 
-Not measured yet: the position of the message text (it uses the default layout), the position of the portrait and the title menu buttons. Nothing has been checked under Wine.
+The message window, text, portrait, button bar, click-wait icon and title menu are laid out from the executable's own set-up code, not from the shared layout of other games: the window is the 253-row band of `message_p.akb` at y 467 (a faint texture and a tinted mask at 50 percent), the text box is 27 cells of 28 px by 4 lines of 40 px starting at x 265, bold with a black ring, and a closing mark may hang past the right edge (two at most). There is no name plate; the portrait shows who speaks, at (-144, 360) at half scale. 10.15 blinks the title icon of the bar, not a separate picture. The first line's baseline (y 539) assumes the ascent of the game's font and the normal choice screen (`CNormalSelect`) still uses the shared bars. Nothing has been checked under Wine; `wine-predictions.md` in the notes lists what to measure.
 
 ## Skip and chapter 6
 
@@ -123,6 +123,9 @@ Addresses in `ButterflySeeker.exe` 1.0.1.0 as linked (image base 0x400000). The 
 | Staff roll: pictures and strip set up, clock, fades and strip, cancel | 0x485f70, 0x486780, 0x486820, 0x486680 |
 | Staff roll: fade times table, strip times | 0x64ff80, 0x64ff18 |
 | `Game.10.15`, click-wait icon blink | 0x461af0 |
+| Message window, text box, line break, portrait (region of the set-up and draw code) | 0x4638f0 to 0x466f30, 0x4623a0 to 0x462a00 |
+| Glyph drawing | 0x4a0aa0, 0x4a0f40 |
+| Title menu (`CTitle`, region) | 0x487d10 to 0x489500 |
 | CG mode (`CCGMode`): page, click handler, cancel | 0x443de0, 0x4431a0, 0x4435d0 |
 | CG mode: picture registration, picture table (675 rows of 0x24 bytes), entry table (83 rows of 0x10 bytes) | 0x444c20, 0x649fa0, 0x643b50 |
 | CG view (`CCGView`): grid, full screen, next and previous picture | 0x4471d0, 0x447a30, 0x447f40, 0x4482f0 |

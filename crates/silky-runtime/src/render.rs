@@ -10,7 +10,7 @@ use std::sync::Arc;
 use silky_format::akb::Image;
 
 use crate::assets::{Assets, Language};
-use crate::games::{kimaten1, kimaten2, nanairo};
+use crate::games::{butterflyseeker, kimaten1, kimaten2, nanairo};
 use crate::scene::Scene;
 use crate::text::TextRenderer;
 use crate::{screen_size, Result};
@@ -91,9 +91,8 @@ impl TextLayout {
             // two pixels to the lower right. A line holds at most 61
             // letters (854 pixels; the English text under Wine).
             // 同級生 Remake draws its text in bitmap fonts instead (see
-            // `games::doukyuusei::window`). バタフライシーカー's text is
-            // not measured yet.
-            Title::Fuyukuru | Title::Unknown | Title::Doukyuusei | Title::ButterflySeeker => Self {
+            // `games::doukyuusei::window`).
+            Title::Fuyukuru | Title::Unknown | Title::Doukyuusei => Self {
                 left: 282.0,
                 baseline: if language == Language::Japanese {
                     585.0
@@ -109,6 +108,19 @@ impl TextLayout {
                 size: 24.0,
                 wide_advance: 28.0 / 24.0,
                 edge: TextEdge::Drop,
+                cells: true,
+            },
+            // バタフライシーカー: the text box of the executable (27 cells
+            // of 28 pixels, lines 40 apart), bold with a black edge; not
+            // compared under Wine yet.
+            Title::ButterflySeeker => Self {
+                left: butterflyseeker::window::TEXT_LEFT,
+                baseline: butterflyseeker::window::TEXT_BASELINE,
+                width: butterflyseeker::window::TEXT_WIDTH,
+                line: butterflyseeker::window::TEXT_LINE,
+                size: 24.0,
+                wide_advance: butterflyseeker::window::TEXT_CELL / 24.0,
+                edge: TextEdge::Outline,
                 cells: true,
             },
             // 先輩が私の妄想にドージンする: measured under Wine, 28 pixel
@@ -419,7 +431,12 @@ impl Renderer {
         let mut lines = Vec::new();
         let mut at = 0;
         for para in plain.split('\n') {
-            for line in tr.wrap(para, l.size, l.width) {
+            let wrapped = if self.title == Title::ButterflySeeker {
+                butterflyseeker::window::wrap(para, |c| tr.advance(c, l.size))
+            } else {
+                tr.wrap(para, l.size, l.width)
+            };
+            for line in wrapped {
                 let n = line.chars().count();
                 lines.push((at, line));
                 at += n;
@@ -1135,6 +1152,32 @@ impl Renderer {
                     let y = l.baseline - l.line;
                     self.draw_edged(tr, &mut canvas, name, l.left, y);
                 }
+            }
+        } else if scene.text.is_some() && window && self.title == Title::ButterflySeeker {
+            use butterflyseeker::window;
+            let parts = assets.image(window::SHEET)?;
+            let (color, opacity) = self.window;
+            let rgb = color.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+            let band = self.tinted(&parts, window::BAND, rgb);
+            let part = (0, 0, band.width, band.height);
+            canvas.draw_part(
+                &band,
+                part,
+                0,
+                window::TOP,
+                false,
+                window::mask_alpha(opacity),
+            );
+            canvas.draw_part(&parts, window::TEXTURE, 0, window::TOP, false, 255);
+            if let (true, Some((body, face))) = (scene.portrait_visible, &scene.portrait) {
+                let img = self.character(assets, body, face.as_deref())?;
+                let img =
+                    crate::games::apeiria::holo::cut(&img, window::portrait_window(body), 255);
+                let (x, y) = window::PORTRAIT_AT;
+                canvas.draw_scaled(&img, x, y, window::PORTRAIT_SCALE);
+            }
+            if text {
+                self.draw_text_at(&mut canvas, scene, None, (0, 0));
             }
         } else if scene.text.is_some() && window {
             let parts = assets.image("message_p.akb")?;

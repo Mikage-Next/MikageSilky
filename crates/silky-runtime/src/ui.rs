@@ -945,6 +945,8 @@ pub struct Layout {
     /// なないろリンカネーション's message window buttons.
     nanairo: Option<crate::games::nanairo::window::Bar>,
     doujin: Option<crate::games::doujin::window::Bar>,
+    /// バタフライシーカー's message window buttons.
+    bs: Option<crate::games::butterflyseeker::window::Bar>,
 }
 
 /// Message window buttons of 景の海のアペイリア, from the executable: the
@@ -1923,6 +1925,7 @@ impl Layout {
                 k1: None,
                 nanairo: None,
                 doujin: None,
+                bs: None,
             });
         }
         if assets.game().title.is_apeiria() {
@@ -1936,6 +1939,7 @@ impl Layout {
                 k1: None,
                 nanairo: None,
                 doujin: None,
+                bs: None,
             });
         }
         if assets.game().title == silky_format::game::Title::Doukyuusei {
@@ -1949,6 +1953,7 @@ impl Layout {
                 k1: None,
                 nanairo: None,
                 doujin: None,
+                bs: None,
             });
         }
         if assets.game().title == silky_format::game::Title::Kimaten1 {
@@ -1962,6 +1967,7 @@ impl Layout {
                 k1: Some(crate::games::kimaten1::window::Bar::load(assets)?),
                 nanairo: None,
                 doujin: None,
+                bs: None,
             });
         }
         let nanairo = if assets.game().title == silky_format::game::Title::Nanairo {
@@ -1972,6 +1978,9 @@ impl Layout {
         let sheet_title = match assets.game().title {
             silky_format::game::Title::Nanairo => Some(SheetTitle::load_nanairo(assets)?),
             silky_format::game::Title::Doujin => Some(SheetTitle::load_doujin(assets)?),
+            silky_format::game::Title::ButterflySeeker => {
+                Some(SheetTitle::load_butterflyseeker(assets)?)
+            }
             _ => None,
         };
         // A game not known yet may have no `mes_o.area`: no buttons then.
@@ -1998,6 +2007,11 @@ impl Layout {
             nanairo,
             doujin: if assets.game().title == silky_format::game::Title::Doujin {
                 Some(crate::games::doujin::window::Bar::load(assets)?)
+            } else {
+                None
+            },
+            bs: if assets.game().title == silky_format::game::Title::ButterflySeeker {
+                Some(crate::games::butterflyseeker::window::Bar::load(assets)?)
             } else {
                 None
             },
@@ -2144,6 +2158,9 @@ impl Layout {
         }
         if let Some(d) = &self.doujin {
             return d.hit(ui, x, y);
+        }
+        if let Some(b) = &self.bs {
+            return b.hit(ui, x, y);
         }
         if let Some(n) = &self.nanairo {
             return n.hit(ui, x, y);
@@ -2414,6 +2431,9 @@ impl Layout {
         if let Some(d) = &self.doujin {
             let help = text.filter(|_| ui.tooltips).map(|t| (t, self.language));
             return d.draw(canvas, assets, ui, help);
+        }
+        if let Some(b) = &self.bs {
+            return b.draw(canvas, assets, ui);
         }
         let sheet = assets.image("message_p.akb")?;
         for a in &self.bar {

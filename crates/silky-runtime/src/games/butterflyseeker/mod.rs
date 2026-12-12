@@ -17,6 +17,8 @@ pub mod omake;
 pub mod overlay;
 pub mod search;
 pub mod staff;
+pub mod title;
+pub mod window;
 
 /// Raw byte that tells the deduction screens whether skip works. The scripts
 /// copy a "cleared before" byte (bytes 1100 and up, which the game keeps in

@@ -146,7 +146,7 @@ impl TextRenderer {
         g
     }
 
-    fn advance(&self, c: char, size: f32) -> f32 {
+    pub(crate) fn advance(&self, c: char, size: f32) -> f32 {
         match self.wide_advance.get() {
             Some(k) if takes_cell(c) => size * k,
             Some(k) if self.half_cells.get() => size * k / 2.0,

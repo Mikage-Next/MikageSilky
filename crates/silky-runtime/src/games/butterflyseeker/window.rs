@@ -1,0 +1,238 @@
+//! The message window of バタフライシーカー, from the executable.
+//!
+//! The window is two 1280 x 253 pieces of `message_p.akb` at the top given
+//! by `/Config/MesWnd/Pos` (467 when not set): the alpha mask in rows 253
+//! to 505, filled with the window colour, and a faint texture in rows 0 to
+//! 252 laid over it as it is. There is no name plate: the name a script
+//! gives with `Game.11` is kept for the backlog, and the portrait shows who
+//! speaks. The twelve buttons of the bar are 55 x 48 cells of the same
+//! sheet laid over the click areas of `mes_o.area` (screen pixels; the
+//! hide cross at the top right is relative to the window).
+
+use std::sync::Arc;
+
+use silky_format::akb::Image;
+use silky_format::area::{self, Area};
+
+use crate::assets::Assets;
+use crate::render::Canvas;
+use crate::ui::{bar, Button, Ui};
+use crate::Result;
+
+/// Sheet of the window and its buttons.
+pub const SHEET: &str = "message_p.akb";
+/// Top of the window on screen.
+pub const TOP: i32 = 467;
+/// The alpha mask that takes the window colour, and the texture over it.
+pub const BAND: (u32, u32, u32, u32) = (0, 253, 1280, 253);
+pub const TEXTURE: (u32, u32, u32, u32) = (0, 0, 1280, 253);
+
+/// Alpha the mask is drawn with at window opacity `opacity` (0..1): the
+/// executable subtracts the transparency setting, scaled to 255 and cut
+/// to a whole number, from 255.
+pub fn mask_alpha(opacity: f32) -> u8 {
+    255 - ((1.0 - opacity.clamp(0.0, 1.0)) * 255.0) as u8
+}
+
+/// The text box on the window layer is (264, 37) to (1020, 197): lines 40
+/// apart, so four of them; a character takes a 28 pixel cell (14 for a
+/// half-width one) and the glyph sits 12 pixels below the line top, drawn
+/// bold white inside a one pixel black edge, so that the first line's
+/// pen is at (265, 539).
+pub const TEXT_LEFT: f32 = 265.0;
+pub const TEXT_BASELINE: f32 = 539.0;
+pub const TEXT_CELL: f32 = 28.0;
+pub const TEXT_LINE: f32 = 40.0;
+pub const TEXT_COLUMNS: u32 = 27;
+pub const TEXT_WIDTH: f32 = TEXT_COLUMNS as f32 * TEXT_CELL;
+/// Closing marks that may hang past the right edge of a line, two at the
+/// most: when the pen has reached the edge, one of these is still set on
+/// the line, anything else starts the next line.
+pub const HANGING: &str = "）〕］｝〉》」』】。、・？！”’";
+pub const HANGING_MAX: usize = 2;
+
+/// Window portrait: a 1024 pixel square piece of the body picture
+/// (2048 square), left at 512 and top by the picture's first letter, on a
+/// layer with its top left at (-144, 360) shown at half size.
+pub const PORTRAIT_AT: (f32, f32) = (-144.0, 360.0);
+pub const PORTRAIT_SCALE: f32 = 0.5;
+
+/// The piece of a body picture the window portrait shows.
+pub fn portrait_window(body: &str) -> (u32, u32, u32, u32) {
+    let top = match body.bytes().next().map(|b| b.to_ascii_lowercase()) {
+        Some(b'a' | b'b' | b'd' | b'e' | b'g' | b'h' | b'i') => (512, 184),
+        Some(b'c') => (512, 274),
+        Some(b'f') => (512, 100),
+        _ => (0, 0),
+    };
+    (top.0, top.1, 1024, 1024)
+}
+
+/// The click-wait mark: a 70 x 69 layer at (1069, 160 below the window
+/// top), four frames down the sheet from (1300, 207), or from (1370, 207)
+/// while the auto mode runs; a frame lasts ten steps.
+pub const WAIT_AT: (i32, i32) = (1069, TOP + 160);
+const WAIT_SIZE: (u32, u32) = (70, 69);
+const WAIT_FRAMES: u64 = 4;
+const WAIT_FRAME_MS: u64 = 167;
+const WAIT_ORIGIN: [(u32, u32); 2] = [(1300, 207), (1370, 207)];
+
+/// Button cells: 55 x 48, four state rows from y = 551 (normal, hover,
+/// pressed, disabled). Buttons 0 to 10 sit in a row from x = 720; the
+/// title button (11) and the window move handle (12) are the last two
+/// columns, in that order. The hide cross (13) is a 31 x 32 cell from
+/// (1435, 551), rows 32 apart.
+const CELL: (u32, u32) = (55, 48);
+const ROW: u32 = 48;
+const SHEET_TOP: u32 = 551;
+const CROSS: (u32, u32) = (1435, SHEET_TOP);
+const CROSS_SIZE: (u32, u32) = (31, 32);
+
+/// The sheet column (left edge) of the button with area id `id`.
+fn column(id: i32) -> u32 {
+    match id {
+        0..=10 => 720 + 55 * id as u32,
+        11 => 1380,
+        _ => 1325,
+    }
+}
+
+/// The buttons of the bar over their click areas.
+pub struct Bar {
+    /// (bar id, click area on screen).
+    buttons: Vec<(i32, Area)>,
+}
+
+impl Bar {
+    pub fn load(assets: &Assets) -> Result<Self> {
+        let mut buttons = Vec::new();
+        for mut a in area::parse(&assets.data("mes_o.area")?)? {
+            match a.id {
+                0..=12 => {}
+                13 => {
+                    a.top += TOP;
+                    a.bottom += TOP;
+                }
+                _ => continue,
+            }
+            buttons.push((a.id, a));
+        }
+        Ok(Self { buttons })
+    }
+
+    pub fn hit(&self, _ui: &Ui, x: i32, y: i32) -> Option<Button> {
+        // The handle that drags the window is not done.
+        self.buttons
+            .iter()
+            .find(|(id, a)| *id != 12 && a.contains(x, y))
+            .map(|&(id, _)| Button::Bar(id))
+    }
+
+    pub fn draw(&self, canvas: &mut Canvas, assets: &mut Assets, ui: &Ui) -> Result<()> {
+        let sheet = assets.image(SHEET)?;
+        for &(id, a) in &self.buttons {
+            let b = Button::Bar(id);
+            let active = match id {
+                bar::AUTO => ui.auto,
+                bar::SKIP => ui.skip,
+                bar::VOICE => ui.loop_voice,
+                _ => false,
+            };
+            let state = ui.state(b, ui.enabled(b), active) as u32;
+            let part = if id == 13 {
+                let (w, h) = CROSS_SIZE;
+                (CROSS.0, CROSS.1 + h * state, w, h)
+            } else {
+                (column(id), SHEET_TOP + ROW * state, CELL.0, CELL.1)
+            };
+            canvas.draw_part(&sheet, part, a.left, a.top, false, 255);
+        }
+        if ui.waiting {
+            draw_wait(canvas, &sheet, ui);
+        }
+        Ok(())
+    }
+}
+
+fn draw_wait(canvas: &mut Canvas, sheet: &Arc<Image>, ui: &Ui) {
+    let frame = (ui.clock / WAIT_FRAME_MS % WAIT_FRAMES) as u32;
+    let (x, y) = WAIT_ORIGIN[usize::from(ui.auto)];
+    let (w, h) = WAIT_SIZE;
+    canvas.draw_part(
+        sheet,
+        (x, y + h * frame, w, h),
+        WAIT_AT.0,
+        WAIT_AT.1,
+        false,
+        255,
+    );
+}
+
+/// Breaks a paragraph into lines the way the executable does: a character
+/// is set while the pen is short of the right edge of the box; a closing
+/// mark may still hang past it, two at the most, and any other character
+/// starts the next line. `advance` is the width of one character.
+pub fn wrap(para: &str, advance: impl Fn(char) -> f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let (mut pen, mut hung) = (0.0, 0);
+    for c in para.chars() {
+        if pen >= TEXT_WIDTH - 0.01 {
+            if hung < HANGING_MAX && HANGING.contains(c) {
+                hung += 1;
+            } else {
+                lines.push(std::mem::take(&mut line));
+                pen = 0.0;
+                hung = 0;
+            }
+        }
+        line.push(c);
+        pen += advance(c);
+    }
+    lines.push(line);
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cell(c: char) -> f32 {
+        if c.is_ascii() {
+            TEXT_CELL / 2.0
+        } else {
+            TEXT_CELL
+        }
+    }
+
+    #[test]
+    fn a_line_holds_27_cells_and_two_hanging_marks() {
+        let text: String = "あ".repeat(27) + "。」" + "い";
+        let lines = wrap(&text, cell);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].chars().count(), 29);
+        assert_eq!(lines[1], "い");
+        // A third mark, or any other character, starts the next line.
+        let lines = wrap(&("あ".repeat(27) + "。。。"), cell);
+        assert_eq!(lines[1], "。");
+        let lines = wrap(&("あ".repeat(28)), cell);
+        assert_eq!(lines[1], "あ");
+        // Half-width letters take half a cell.
+        let lines = wrap(&("a".repeat(54) + "b"), cell);
+        assert_eq!(lines[0].len(), 54);
+    }
+
+    #[test]
+    fn portrait_pieces_by_first_letter() {
+        assert_eq!(portrait_window("c01b.akb"), (512, 274, 1024, 1024));
+        assert_eq!(portrait_window("D01.akb"), (512, 184, 1024, 1024));
+        assert_eq!(portrait_window("f01.akb"), (512, 100, 1024, 1024));
+    }
+
+    #[test]
+    fn mask_alpha_takes_the_transparency_off_255() {
+        assert_eq!(mask_alpha(0.5), 128);
+        assert_eq!(mask_alpha(1.0), 255);
+        assert_eq!(mask_alpha(0.0), 0);
+    }
+}
