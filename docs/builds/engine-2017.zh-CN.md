@@ -2,7 +2,7 @@
 
 [English](engine-2017.md) | 简体中文
 
-四个程序所用的引擎，都用 Visual Studio 2013 链接。除特别标注外，均从可执行文件读出。
+五个程序所用的引擎，都用 Visual Studio 2013 链接。除特别标注外，均从可执行文件读出。
 
 | 程序 | 版本 | 链接时间（UTC） | SHA-256 |
 | --- | --- | --- | --- |
@@ -10,12 +10,22 @@
 | `casablanca.exe`（景の海のアペイリア ～カサブランカの騎士～） | 1.0.0.0 | 2017-12-10 14:52:07 | `4865b23597087c03a4dd7017ced9e5c48e8d4479c923705cd41bd91b4246d716` |
 | `kimaten.exe`（きまぐれテンプテーション，带更新 1.04） | 1.0.4.0 | 2019-12-16 04:48:49 | `36148a0286bd9d31ceaec4323f4be987319bd759e68b5961c59c992b07b54700` |
 | `nanairo.exe`（なないろリンカネーション） | 1.0.0.2 | 2014-09-09 19:27:20 | 尚未记录 |
+| `ButterflySeeker.exe`（バタフライシーカー，更新 1.0.1.0） | 1.0.1.0 | 2018-03-27 03:54:10 | `4eb6b44c84917f37e7e50bf1892ff71b5d91213d8a108bc1851e49929786790a` |
+| `ButterflySeeker.exe`（购买者特典剧本补丁） | 1.0.2.0 | 2018-04-23 10:30:16 | `455c7ae5f9e335d1e7b27ccba1f55c05f701fc7fe6cfb8919c8d0c048e080956` |
 
-`casablanca.exe` 大小为 1,559,040 字节。它的引擎代码和 `apeiria.exe` 相同，所以下面的差异对两者都成立。trace 探针地址只给出 `apeiria.exe`、`casablanca.exe` 和 `nanairo.exe` 的。
+`casablanca.exe` 大小为 1,559,040 字节。它的引擎代码和 `apeiria.exe` 相同，所以下面的差异对两者都成立。trace 探针地址只给出 `apeiria.exe`、`casablanca.exe`、`nanairo.exe`、`kimaten.exe` 和 `ButterflySeeker.exe` 1.0.1.0 的。
 
 `kimaten.exe` 大小为 2,039,808 字节。在检查过的几处（图层 5 上的 `Sprite.1`、`BackLog`、`Movie.3`、`HEffect`），它的引擎调用与下表一致；它的 `Game` 命令见 [kimaten1.zh-CN.md](../games/kimaten1.zh-CN.md)。
 
 `nanairo.exe` 的文件大小尚未记录。它有返回值的引擎调用与下表一致；它的 `Game` 命令见 [nanairo.zh-CN.md](../games/nanairo.zh-CN.md)。
+
+`ButterflySeeker.exe` 在 1.0.1.0 中为 2,535,424 字节，1.0.2.0 中为 2,954,240 字节（后者未读取）。它的引擎调用与下表逐个调用一致：图层 5 上的 `Sprite.1` 作为按钮图集的存放处、`BackLog.3`、`BackLog.4` 到 `BackLog.7`、与 2017 相同的 `Movie.0` 到 `Movie.3`、`OneMes.5`、`Save.3`，以及与 `Effect` 相同的 `HEffect`。有三处不同，读自 1.0.1.0：
+
+- `Save.8` 在这里不返回值（游戏的脚本都不用它）。
+- `Sprite.12`（图层）在这里返回值（脚本没有用到）。
+- `START.MES` 用 `Sprite.0(4048, 2048, 5)` 创建图层 5，所以存放处宽 2048、高 4048，不是正方形。
+
+它的 `Game` 命令见 [butterflyseeker.zh-CN.md](../games/butterflyseeker.zh-CN.md)。
 
 ## 与 engine-2026 的不同
 
@@ -121,6 +131,35 @@
 }
 ```
 
+### ButterflySeeker.exe
+
+`ButterflySeeker.exe` 1.0.1.0 链接后的地址（映像基址 0x400000）。函数与上面相同，只是地址不同。值栈是执行对象中的一个 vector（begin 在 +0，end 在 +4）；一个值 0x20 字节，类型在 +0，数字在 +4，`std::string` 在 +8。尚未在 Wine 下运行。
+
+| 内容 | 位置 |
+| --- | --- |
+| 脚本操作码 switch | 0x4afa25（字节表 0x4afdc4，跳转表 0x4afd04） |
+| `native` 处理函数 | 0x49b010 |
+| 断点：类已弹出，语句还在栈上 | 0x49b073（`eax` = 类，`esi` = 执行对象） |
+| `message` 处理函数（在这里下断点可标出每条消息） | 0x49d1d0 |
+| `Game`（类 29）分发函数；命令在 0x48b29d 处的 `edi` 中 | 0x48b270 |
+
+这个版本的 spec：
+
+```json
+{
+  "name": "butterflyseeker 1.0.1.0 (2018)",
+  "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
+  "breakpoints": [
+    {"at": "0x49b073", "stack": true, "call": {"read": "eax", "names": {
+      "1": "Select", "2": "MesWnd", "3": "Shake", "10": "Font", "11": "Value", "12": "Mouse",
+      "13": "Anime", "14": "Flag", "15": "Music", "16": "Effect", "17": "HEffect", "18": "Voice",
+      "19": "Sprite", "20": "Screen", "21": "Script", "22": "BackLog", "23": "Movie", "24": "OneMes",
+      "25": "Xml", "26": "Ui", "27": "Save", "28": "Wait", "29": "Game"}}},
+    {"at": "0x49d1d0", "call": "message"}
+  ]
+}
+```
+
 ## 安装文件和存档
 
 `apeiria.exe` 从 `AppData\Roaming\SilkysPlus\apeiria` 读取 `apeiria_inst.xml`，其中 `InstallPath` 没有设置时立即停止；存档和设置在它旁边的 `Save` 文件夹中。`casablanca.exe` 同样从 `AppData\Roaming\SilkysPlus\casablanca` 读取 `casablanca_inst.xml`，它的设置和存档也在旁边的 `Save` 文件夹中（设置文件 `Save\casablanca.xml`）。把那里 `onemes.dat` 的每一位都设为 1 后，按住 Ctrl 就能把剧情快进到要记录的地方。
@@ -131,3 +170,4 @@
 - [景の海のアペイリア ～カサブランカの騎士～](../games/casablanca.zh-CN.md)
 - [きまぐれテンプテーション](../games/kimaten1.zh-CN.md)
 - [なないろリンカネーション](../games/nanairo.zh-CN.md)
+- [バタフライシーカー](../games/butterflyseeker.zh-CN.md)

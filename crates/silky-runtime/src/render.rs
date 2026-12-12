@@ -91,8 +91,9 @@ impl TextLayout {
             // two pixels to the lower right. A line holds at most 61
             // letters (854 pixels; the English text under Wine).
             // 同級生 Remake draws its text in bitmap fonts instead (see
-            // `games::doukyuusei::window`).
-            Title::Fuyukuru | Title::Unknown | Title::Doukyuusei => Self {
+            // `games::doukyuusei::window`). バタフライシーカー's text is
+            // not measured yet.
+            Title::Fuyukuru | Title::Unknown | Title::Doukyuusei | Title::ButterflySeeker => Self {
                 left: 282.0,
                 baseline: if language == Language::Japanese {
                     585.0

@@ -208,6 +208,24 @@ pub const BUILDS: &[Build] = &[
         sha256: "36148a0286bd9d31ceaec4323f4be987319bd759e68b5961c59c992b07b54700",
         profile: &ENGINE_2017,
     },
+    // バタフライシーカー with the official update.
+    Build {
+        exe: "butterflyseeker.exe",
+        version: "1.0.1.0",
+        linked: 1522122850, // 2018-03-27 03:54:10
+        size: 2535424,
+        sha256: "4eb6b44c84917f37e7e50bf1892ff71b5d91213d8a108bc1851e49929786790a",
+        profile: &ENGINE_2017,
+    },
+    // バタフライシーカー with the bonus scenario patch.
+    Build {
+        exe: "butterflyseeker.exe",
+        version: "1.0.2.0",
+        linked: 1524479416, // 2018-04-23 10:30:16
+        size: 2954240,
+        sha256: "455c7ae5f9e335d1e7b27ccba1f55c05f701fc7fe6cfb8919c8d0c048e080956",
+        profile: &ENGINE_2017,
+    },
     // 先輩が私の妄想にドージンする. Size and SHA-256 not recorded yet:
     // the copy read was not the file as shipped. The time stamp is that of
     // the program; the version is its version resource.

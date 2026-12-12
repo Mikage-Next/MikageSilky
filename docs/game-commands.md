@@ -192,3 +192,49 @@ Commands of ふゆから、くるる。 general enough to try on a game not know
 | `1009` | 1 while the message window is skipping, else 0 | Only asks; changes nothing. The scene skip loop of `LIBLARY.LIB` ends on it | Read |
 
 Accepted with nothing to do: `13.18`, `993` apart from `993.1`, `1003`, `961.1`, `12.7`, `10.4`, `10.5` and `10.16`. Movies (`do-jin*.dat`) are not played yet.
+
+## バタフライシーカー
+
+`games/butterflyseeker/commands.rs`. The handlers pop their own sub command, and these take none: 11, 14, 22, 25, 30 to 33, 110, 990, 1001, 1003, 1005, 1009, 1010, 1011, 10008 and 10009. The commands not listed here or in the common set are reported. Those that return a value were read from the executable: 30 to 33, 110, 990 and 1009 always, 20 (subs 1 and 4), 21 (sub 1), 23 (sub 1) and 1006 (sub 0) for those subs only. Commands 20 and 23 are not the common selection and text commands in this game. See [games/butterflyseeker.md](games/butterflyseeker.md).
+
+| Call | Returns | Does | Source |
+| --- | --- | --- | --- |
+| `10.6`, `10.7`, `10.9`, `10.11`, `10.14` | | Portrait, as the common set | Read |
+| `10.4`, `10.5` | | Scene skip point, setting off: nothing to do | Read |
+| `11(name)` | | Speaker name plate, as the common set | Read |
+| `12.0`, `12.1`, `12.2`, `12.3`, `12.11` | | Pictures, as the common set | Read |
+| `12.10(name)`, `12.12(slot, name)` | | Picture names for the CG mode only: counted as seen, nothing drawn | Read |
+| `12.13(n)` | | CG seen bit by number. Not carried out yet | Read |
+| `12.14(a, b, c, d, name)` | | Difference picture with four more ints; their meaning is not known. Not carried out yet | Read |
+| `13.0` to `13.4` | | Characters, as the common set: 0 loads through `LIBLARY.LIB`, 1 face, 2 apply, 3 remove, 4 remove all | Read |
+| `14` | | Auto save point | Read |
+| `16.0` to `16.3(n)` | | Animated background overlay: create, destroy (hides layer 6), start, update. Not carried out yet | Read |
+| `17.0` to `17.3(name)` | | Search view: create, destroy, load and show, change. Not carried out yet | Read |
+| `18.0` to `18.5` | | Monitor overlay. Only used in one script. Not carried out yet | Read |
+| `19.0(name)` to `19.5(name)` | | Picture centred in the 1280 x 480 band: load, delete, zoom in, zoom out, hide, a second picture over it. Not carried out yet | Read |
+| `20.0`, `20.3`, `20.2`, `20.5` | | Search select screens: create the first or second, destroy it. Not carried out yet | Read |
+| `20.1(file)`, `20.4(file)` | The answer (0 is wrong) | Run the screen. Not carried out yet: the runtime returns 0 | Read |
+| `21.0(a, b, c)`, `21.2` | | Fill-in-the-blank puzzle: set up, destroy. Not carried out yet | Read |
+| `21.1(n)` | Result | Run the puzzle. Not carried out yet: the runtime returns 0 | Read |
+| `22(a, b, c)` | | A modal screen; what it is is not known. Not carried out yet | Read |
+| `23.0`, `23.2` | | Case allocation puzzle: set up, destroy. Not carried out yet | Read |
+| `23.1` | Result | Run the puzzle. Not carried out yet; the runtime returns 0 | Read |
+| `24.0(name)`, `24.1`, `24.2(name)`, `24.3` | | Picture on layer 6: load with a fade, fade, load without, hide. Not carried out yet | Read |
+| `25(n)` | | Tutorial screen n (0 to 3). Not carried out yet | Read |
+| `30`, `31`, `32` | -1, or the scene number | CG, scene and music modes; -1 when left | Read |
+| `33` | | Ending mode. Not carried out yet | Read |
+| `110(state)` | item picked | Title menu, as the common set | Read |
+| `990(n)` | result | Staff roll. Not carried out yet | Read |
+| `993.1` | | Stop the shake | Read |
+| `1001(value)` | | Reads a value and drops it | Read |
+| `1002.1(a, b, c)`, `1002.2` | | Screen effect. Not carried out yet | Read |
+| `1003` | | Calls an object that no script of the game makes. Not carried out yet | Read |
+| `1005` | | Zoom and white flash, as in 景の海のアペイリア | Read |
+| `1006.0(a, b, file)` | Slot | Make an animation. No script uses it | Read |
+| `1006.11` | | Clear the list | Read |
+| `1007.0(file)`, `1007.1` | | Pictures that change with the voice line (`.vo`), end | Read |
+| `1009` | 1 or 0 | Asks whether the window is skipping | Read |
+| `1010(a, b, c)` | | Writes a zero-filled file. Not carried out yet | Read |
+| `10008` | | Redraw: nothing to do, the runtime draws every frame | Read |
+
+Engine calls the runtime does not carry out for this game yet, reported on the way: `BackLog.0` to `BackLog.2`, `Select.0`, `Save.4` to `Save.6`, `Ui.2` to `Ui.4`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0` and `OneMes.2`.
