@@ -1062,6 +1062,12 @@ impl Renderer {
         if let Some(fb) = &scene.fill_blank {
             fb.draw(&mut canvas, assets, self.text.as_ref())?;
         }
+        if let Some(ca) = &scene.case_allocation {
+            ca.draw(&mut canvas, assets, self.text.as_ref())?;
+        }
+        if let Some(nb) = &scene.notebook {
+            nb.draw(&mut canvas, assets)?;
+        }
         if scene.text.is_some() && window && self.title == Title::Doukyuusei {
             let (color, opacity) = self.window;
             let rgb = color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);

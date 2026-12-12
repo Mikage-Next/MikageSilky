@@ -6,7 +6,10 @@
 //!
 //! See `docs/games/butterflyseeker.md`.
 
+pub mod caseallocation;
 pub(crate) mod commands;
 pub mod fillblank;
 pub mod fillblank_data;
+pub mod notebook;
+pub mod notebook_data;
 pub mod search;

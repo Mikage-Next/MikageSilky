@@ -216,9 +216,9 @@ Accepted with nothing to do: `13.18`, `993` apart from `993.1`, `1003`, `961.1`,
 | `20.1(question)`, `20.4(question)` | The answer: 1 right or 解決, 0 wrong, 2 skip | Run the screen over the options the script registered (`Select.0(-1)` clears the list). Picks as many as the key in bytes 0 to 5 holds, 確定 checks them and writes bytes 10 to 15 and 20 to 25. Skip is never enabled: its flag is not known. Option positions are not measured | Read, `Select.0(-1)` from the scripts |
 | `21.0(a, b, c)`, `21.2` | | Fill-in-the-blank puzzle: set up puzzle c (0 to 20) in way a (0 and 3 blank by blank, 1 all blanks then 確定, 2 drag out the unneeded condition), destroy. The screen lives from `21.0` to `21.2`; b is not used | Read, Scripts |
 | `21.1(n)` | The answer: 1 right or 解決, 0 wrong, 2 skip | Run the puzzle. Judges against the executable's table (way 0 and 3), against the key in bytes 0 to 5 (way 1) or against bytes 10 and up (way 2), and writes bytes 10 and up, 30 and up, 40 and up, 60 and 70 and up as the executable does. Skip is never enabled: its flag is not known. Positions of the sentence and the clouds are not measured | Read |
-| `22(a, b, c)` | | A modal screen; what it is is not known. Not carried out yet | Read |
-| `23.0`, `23.2` | | Case allocation puzzle: set up, destroy. Not carried out yet | Read |
-| `23.1` | Result | Run the puzzle. Not carried out yet; the runtime returns 0 | Read |
+| `22(a, b, c)` | | The notebook: chapter c (0 to 4, or the byte 899 value), tab b (0 overview, 1 victims, 2 notes), page a. Opens over the scene and waits until closed. Layout from tables in code, driven by flags in bytes 800 and up. Some details provisional | Read |
+| `23.0`, `23.2` | | Case allocation puzzle: set up, destroy. Nothing to do: the screen lives while `23.1` runs | Read |
+| `23.1` | Result: 1 right or 解決, 0 wrong, 2 skip | Eight pictures dragged to the left or right by the key in bytes 0 to 7; 確定 checks them and writes bytes 10 to 17 (1 left, 2 right). Skip is never enabled: its flag is not known | Read |
 | `24.0(name)`, `24.1`, `24.2(name)`, `24.3` | | Picture on layer 6: load with a fade, fade, load without, hide. Not carried out yet | Read |
 | `25(n)` | | Tutorial screen n (0 to 3). Not carried out yet | Read |
 | `30`, `31`, `32` | -1, or the scene number | CG, scene and music modes; -1 when left | Read |

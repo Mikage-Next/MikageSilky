@@ -37,17 +37,17 @@ const HIDDEN: usize = 0x46;
 const HIDDEN_COUNT: usize = 10;
 
 /// Rectangle (x, y, w, h).
-type Rect = (i32, i32, i32, i32);
+pub(super) type Rect = (i32, i32, i32, i32);
 
-const OK_RECT: Rect = (1110, 647, 150, 62);
-const OK_SRC: (u32, u32) = (558, 624);
-const SOLVE_RECT: Rect = (942, 679, 72, 30);
-const SOLVE_SRC: (u32, u32) = (708, 624);
-const SKIP_RECT: Rect = (1026, 679, 72, 30);
-const SKIP_SRC: (u32, u32) = (780, 624);
-const SYSTEM_Y: i32 = 661;
-const SYSTEM_SIZE: (u32, u32) = (55, 48);
-const SYSTEM_COUNT: usize = 6;
+pub(super) const OK_RECT: Rect = (1110, 647, 150, 62);
+pub(super) const OK_SRC: (u32, u32) = (558, 624);
+pub(super) const SOLVE_RECT: Rect = (942, 679, 72, 30);
+pub(super) const SOLVE_SRC: (u32, u32) = (708, 624);
+pub(super) const SKIP_RECT: Rect = (1026, 679, 72, 30);
+pub(super) const SKIP_SRC: (u32, u32) = (780, 624);
+pub(super) const SYSTEM_Y: i32 = 661;
+pub(super) const SYSTEM_SIZE: (u32, u32) = (55, 48);
+pub(super) const SYSTEM_COUNT: usize = 6;
 
 /// Text box of the sentence.
 const TEXT_LEFT: i32 = 300;
@@ -97,8 +97,8 @@ const PLACES: [(i32, i32); 20] = [
     (67, 229),
     (662, 363),
 ];
-const TIP_POS: (i32, i32) = (501, 687);
-const TIP_SIZE: f32 = 16.0;
+pub(super) const TIP_POS: (i32, i32) = (501, 687);
+pub(super) const TIP_SIZE: f32 = 16.0;
 
 /// One puzzle of the table.
 #[derive(Debug)]
@@ -213,7 +213,7 @@ fn advance(c: char, size: i32) -> i32 {
 }
 
 /// Draws text one character per cell, as the game lays it out.
-fn draw_cells(
+pub(super) fn draw_cells(
     canvas: &mut Canvas,
     t: &TextRenderer,
     text: &str,
@@ -1130,7 +1130,7 @@ impl FillBlank {
     }
 }
 
-fn system_rect(i: usize) -> Rect {
+pub(super) fn system_rect(i: usize) -> Rect {
     (60 * i as i32 + 22, SYSTEM_Y, 55, 48)
 }
 

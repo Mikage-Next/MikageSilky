@@ -683,6 +683,15 @@ impl Runtime {
             self.answer_fill_blank(vm);
             return;
         }
+        if self.case_allocation_up() {
+            self.answer_case_allocation(vm);
+            return;
+        }
+        // The notebook returns nothing: a player looked and closed it.
+        if self.notebook_up() {
+            self.close_notebook();
+            return;
+        }
         // The mail forward screen answers with the mail picked.
         if let Some(ms) = self.scene.mail_select.as_mut().filter(|m| m.shown) {
             let result = ms.answer(index);

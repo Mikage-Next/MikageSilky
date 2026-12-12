@@ -19,6 +19,8 @@ const SEARCH_SELECT: i32 = 20;
 /// Fill-in-the-blank puzzle: 0 (a, b, c) sets it up, 1 (n) runs it and
 /// returns the result, 2 drops it.
 const FILL_BLANK: i32 = 21;
+/// The notebook (a, b, c): modal, returns nothing.
+const NOTEBOOK: i32 = 22;
 /// Case allocation puzzle: 0 sets it up, 1 runs it and returns the
 /// result, 2 drops it.
 const CASE_ALLOCATION: i32 = 23;
@@ -39,8 +41,8 @@ const REDRAW: i32 = 10008;
 
 /// Commands whose handlers pop no sub command.
 const NO_SUB: &[i32] = &[
-    SPEAKER, AUTO_SAVE, 22, 25, 30, 31, 32, 33, TITLE, STAFF, NOTHING, 1003, FLUSH, 1009, 1010,
-    1011, REDRAW, 10009,
+    SPEAKER, AUTO_SAVE, NOTEBOOK, 25, 30, 31, 32, 33, TITLE, STAFF, NOTHING, 1003, FLUSH, 1009,
+    1010, 1011, REDRAW, 10009,
 ];
 
 /// Commands left to the common set, which handles them as this game's
@@ -117,6 +119,17 @@ impl Runtime {
             (FILL_BLANK, 1, 1) => self.run_fill_blank(vm),
             (FILL_BLANK, 2, 0) => {
                 self.scene.fill_blank = None;
+                self.done()
+            }
+            // (page, mode, chapter): the notebook, until it is closed.
+            (NOTEBOOK, -1, 3) => {
+                let (page, mode, chapter) = (c.int(0), c.int(1), c.int(2));
+                self.open_notebook(vm, chapter, mode, page)
+            }
+            (CASE_ALLOCATION, 0, _) => self.open_case_allocation(vm),
+            (CASE_ALLOCATION, 1, _) => self.run_case_allocation(vm),
+            (CASE_ALLOCATION, 2, _) => {
+                self.scene.case_allocation = None;
                 self.done()
             }
             // 4 ends the scene skip, 5 turns the setting off; nothing to do
@@ -379,6 +392,191 @@ impl Runtime {
     pub fn answer_fill_blank(&mut self, vm: &mut Vm) {
         if let Some(out) = self.fill_blank_mut().map(|s| s.answer_known()) {
             self.apply_fill_blank(vm, out);
+        }
+    }
+
+    /// Opens the notebook and waits until it is closed.
+    fn open_notebook(
+        &mut self,
+        vm: &mut Vm,
+        chapter: i32,
+        mode: i32,
+        page: i32,
+    ) -> Option<silky_vm::Result<Flow>> {
+        use super::notebook::{self, Notebook};
+        self.scene.notebook = Some(Notebook::open(chapter, mode, page, |i| vm.var_b(i)));
+        let _ = self.play(
+            crate::audio::Bus::Effect,
+            silky_format::game::Kind::Effect,
+            notebook::SOUND_CHANNEL,
+            notebook::SOUND_OPEN,
+        );
+        self.choices.clear();
+        self.choice_status.clear();
+        self.wait_for(crate::host::Pause::Choice)
+    }
+
+    /// The notebook is up.
+    pub fn notebook_up(&self) -> bool {
+        self.scene.notebook.as_ref().is_some_and(|n| n.shown)
+    }
+
+    fn notebook_mut(&mut self) -> Option<&mut super::notebook::Notebook> {
+        self.scene.notebook.as_mut().filter(|n| n.shown)
+    }
+
+    /// Acts on what the notebook did: whether it closed (the script goes
+    /// on).
+    fn apply_notebook(&mut self, event: super::notebook::Event) -> bool {
+        use super::notebook::{self, Event};
+        if event != Event::Close {
+            return false;
+        }
+        if let Some(n) = &mut self.scene.notebook {
+            n.shown = false;
+            n.viewer = None;
+        }
+        let _ = self.play(
+            crate::audio::Bus::Effect,
+            silky_format::game::Kind::Effect,
+            notebook::SOUND_CHANNEL,
+            notebook::SOUND_CLOSE,
+        );
+        self.choices.clear();
+        self.choice_status.clear();
+        true
+    }
+
+    /// Left click on the notebook: whether it closed.
+    pub fn notebook_click(&mut self, x: i32, y: i32) -> bool {
+        let Some(e) = self.notebook_mut().map(|n| n.click_at(x, y)) else {
+            return false;
+        };
+        self.apply_notebook(e)
+    }
+
+    /// Enter on the notebook: whether it closed.
+    pub fn notebook_enter(&mut self) -> bool {
+        let Some(e) = self.notebook_mut().map(|n| n.click_hover()) else {
+            return false;
+        };
+        self.apply_notebook(e)
+    }
+
+    /// Escape or the right button on the notebook: whether it closed.
+    pub fn notebook_cancel(&mut self) -> bool {
+        let Some(e) = self.notebook_mut().map(|n| n.cancel()) else {
+            return false;
+        };
+        self.apply_notebook(e)
+    }
+
+    /// The pointer moved over the notebook: whether its look changed.
+    pub fn notebook_hover(&mut self, x: i32, y: i32) -> bool {
+        self.notebook_mut().is_some_and(|n| n.hover_at(x, y))
+    }
+
+    /// Closes the notebook at once, as a player who looked and left
+    /// (headless).
+    pub fn close_notebook(&mut self) {
+        self.apply_notebook(super::notebook::Event::Close);
+    }
+
+    /// Sets the case allocation up from the bytes of this moment.
+    fn open_case_allocation(&mut self, vm: &mut Vm) -> Option<silky_vm::Result<Flow>> {
+        use super::caseallocation::CaseAllocation;
+        self.scene.case_allocation = Some(CaseAllocation::open(|i| vm.var_b(i)));
+        self.done()
+    }
+
+    /// Runs the case allocation: the script goes on when it answers.
+    fn run_case_allocation(&mut self, vm: &mut Vm) -> Option<silky_vm::Result<Flow>> {
+        let Some(s) = self.scene.case_allocation.as_mut() else {
+            vm.push(0);
+            return Some(Ok(Flow::Continue));
+        };
+        s.shown = true;
+        self.choices.clear();
+        self.choice_status.clear();
+        self.wait_for(crate::host::Pause::Choice)
+    }
+
+    /// Ends or goes on with the case allocation after `outcome`: writes
+    /// the bytes, plays the sound and, when it ends, returns the result to
+    /// the script. Whether it ended.
+    pub(crate) fn apply_case_allocation(
+        &mut self,
+        vm: &mut Vm,
+        outcome: super::fillblank::Outcome,
+    ) -> bool {
+        for (i, v) in outcome.writes {
+            vm.set_var_b(i, v);
+        }
+        if let Some(sound) = outcome.sound {
+            let _ = self.play(
+                crate::audio::Bus::Effect,
+                silky_format::game::Kind::Effect,
+                super::caseallocation::SOUND_CHANNEL,
+                sound,
+            );
+        }
+        let Some(result) = outcome.result else {
+            return false;
+        };
+        if let Some(s) = &mut self.scene.case_allocation {
+            s.shown = false;
+            s.drag = None;
+        }
+        self.choices.clear();
+        self.choice_status.clear();
+        vm.push(result);
+        true
+    }
+
+    fn case_allocation_mut(&mut self) -> Option<&mut super::caseallocation::CaseAllocation> {
+        self.scene.case_allocation.as_mut().filter(|s| s.shown)
+    }
+
+    /// The case allocation is up.
+    pub fn case_allocation_up(&self) -> bool {
+        self.scene.case_allocation.as_ref().is_some_and(|s| s.shown)
+    }
+
+    /// Left button down on the case allocation: whether it ended.
+    pub fn case_allocation_press(&mut self, vm: &mut Vm, x: i32, y: i32) -> bool {
+        let Some(out) = self.case_allocation_mut().map(|s| s.press_at(x, y)) else {
+            return false;
+        };
+        out.is_some_and(|o| self.apply_case_allocation(vm, o))
+    }
+
+    /// Left button up on the case allocation: whether it ended.
+    pub fn case_allocation_release(&mut self, vm: &mut Vm, x: i32, y: i32) -> bool {
+        let Some(out) = self.case_allocation_mut().map(|s| s.release_at(x, y)) else {
+            return false;
+        };
+        out.is_some_and(|o| self.apply_case_allocation(vm, o))
+    }
+
+    /// Enter on the case allocation: whether it ended.
+    pub fn case_allocation_enter(&mut self, vm: &mut Vm) -> bool {
+        let Some(out) = self.case_allocation_mut().map(|s| s.click_hover()) else {
+            return false;
+        };
+        out.is_some_and(|o| self.apply_case_allocation(vm, o))
+    }
+
+    /// The pointer moved over the case allocation: whether its look
+    /// changed.
+    pub fn case_allocation_hover(&mut self, x: i32, y: i32) -> bool {
+        self.case_allocation_mut().is_some_and(|s| s.hover_at(x, y))
+    }
+
+    /// Answers the case allocation as a player who knows the answer
+    /// (headless).
+    pub fn answer_case_allocation(&mut self, vm: &mut Vm) {
+        if let Some(out) = self.case_allocation_mut().map(|s| s.answer_known()) {
+            self.apply_case_allocation(vm, out);
         }
     }
 

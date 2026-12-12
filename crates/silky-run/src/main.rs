@@ -542,6 +542,8 @@ fn snap(
     let mut mail_selects = 0usize;
     let mut search_selects = 0usize;
     let mut fill_blanks = 0usize;
+    let mut notebooks = 0usize;
+    let mut allocations = 0usize;
     let mut action_menus = 0usize;
     let mut maps = 0usize;
     let mut k1_screens = 0usize;
@@ -756,6 +758,51 @@ fn snap(
                 Some(Pause::Costume(_)) => {
                     println!("costume screen -> next");
                     rt.answer_action(vm, 2);
+                }
+                Some(Pause::Choice) if rt.notebook_up() => {
+                    // バタフライシーカー's notebook: opened by the script
+                    // and closed at once, as a player who looked would.
+                    notebooks += 1;
+                    if notebooks > 200 {
+                        println!("the notebook keeps coming back; stopped");
+                        break;
+                    }
+                    if notebooks <= 2 {
+                        let scene = settled(&rt.scene, picks.settle);
+                        let frame = renderer.render(&scene, &mut rt.assets)?;
+                        let path = out.join(format!("notebook{notebooks}.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                    }
+                    rt.close_notebook();
+                    println!("notebook {notebooks}: closed");
+                }
+                Some(Pause::Choice) if rt.case_allocation_up() => {
+                    // バタフライシーカー's case allocation: answered as a
+                    // player who knows the answer, every card on its side.
+                    allocations += 1;
+                    if allocations > 20 {
+                        println!("the case allocation keeps coming back; stopped");
+                        break;
+                    }
+                    if allocations <= 2 {
+                        let scene = settled(&rt.scene, picks.settle);
+                        let frame = renderer.render(&scene, &mut rt.assets)?;
+                        let path = out.join(format!("casealloc{allocations}a.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                        let mut shown = rt.scene.clone();
+                        if let Some(s) = shown.case_allocation.as_mut() {
+                            s.show_answer();
+                        }
+                        let scene = settled(&shown, picks.settle);
+                        let frame = renderer.render(&scene, &mut rt.assets)?;
+                        let path = out.join(format!("casealloc{allocations}b.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                    }
+                    rt.answer_case_allocation(vm);
+                    println!("case allocation {allocations}: answered");
                 }
                 Some(Pause::Choice) if rt.fill_blank_up() => {
                     // バタフライシーカー's fill-in-the-blank puzzle: answered
