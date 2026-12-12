@@ -204,14 +204,14 @@ Accepted with nothing to do: `13.18`, `993` apart from `993.1`, `1003`, `961.1`,
 | `11(name)` | | Speaker name plate, as the common set | Read |
 | `12.0`, `12.1`, `12.2`, `12.3`, `12.11` | | Pictures, as the common set | Read |
 | `12.10(name)`, `12.12(slot, name)` | | Picture names for the CG mode only: counted as seen, nothing drawn | Read |
-| `12.13(n)` | | CG seen bit by number. Not carried out yet | Read |
-| `12.14(a, b, c, d, name)` | | Difference picture with four more ints; their meaning is not known. Not carried out yet | Read |
+| `12.13(n)` | | CG seen bit by number: sets bit n % 8 of byte 3300 + n / 8, and bytes 3001 and 3002 | Read |
+| `12.14(a, b, c, d, name)` | | Difference picture as `12.1`; the first two ints (0, and 200 or 230) are read and not used, their meaning is not known | Read |
 | `13.0` to `13.4` | | Characters, as the common set: 0 loads through `LIBLARY.LIB`, 1 face, 2 apply, 3 remove, 4 remove all | Read |
 | `14` | | Auto save point | Read |
-| `16.0` to `16.3(n)` | | Animated background overlay: create, destroy (hides layer 6), start, update. Not carried out yet | Read |
-| `17.0` to `17.3(name)` | | Search view: create, destroy, load and show, change. Not carried out yet | Read |
-| `18.0` to `18.5` | | Monitor overlay. Only used in one script. Not carried out yet | Read |
-| `19.0(name)` to `19.5(name)` | | Picture centred in the 1280 x 480 band: load, delete, zoom in, zoom out, hide, a second picture over it. Not carried out yet | Read |
+| `16.0` to `16.3(n)` | | Animated background overlay: create, destroy, start with mode n, change mode. Scrolling web plus butterflies; does not wait. Skipped when scene skip is on | Read, partly provisional |
+| `17.0` to `17.3(name)` | | Search view: create, destroy, load and show, change. A slow pan over a 4x picture with flicker and a vignette; does not wait. 17.2 and 17.3 skipped when scene skip is on | Read, partly provisional |
+| `18.0` to `18.5` | | Monitor overlay with rolling scan lines. 18.3 and 18.5 grow and shrink it in 4 frames and wait; 18.4 shows it, no wait. Skipped when scene skip is on (not 18.0, 18.1) | Read, partly provisional |
+| `19.0(name)` to `19.5(name)` | | Picture centred in the 1280 x 480 band: load, delete, zoom in (4 frames, waits), zoom out (4 frames, waits), show, a second picture over it (32 frames, waits). 19.2, 19.3 and 19.5 skipped when scene skip is on | Read, partly provisional |
 | `20.0`, `20.3`, `20.2`, `20.5` | | Search select screens: create the first or second, destroy it. Nothing to do: the screen lives while `20.1` or `20.4` runs | Read |
 | `20.1(question)`, `20.4(question)` | The answer: 1 right or 解決, 0 wrong, 2 skip | Run the screen over the options the script registered (`Select.0(-1)` clears the list). Picks as many as the key in bytes 0 to 5 holds, 確定 checks them and writes bytes 10 to 15 and 20 to 25. Skip works when raw byte 7600 of the script variables is not zero. Option positions are not measured | Read, `Select.0(-1)` from the scripts |
 | `21.0(a, b, c)`, `21.2` | | Fill-in-the-blank puzzle: set up puzzle c (0 to 20) in way a (0 and 3 blank by blank, 1 all blanks then 確定, 2 drag out the unneeded condition), destroy. The screen lives from `21.0` to `21.2`; b is not used | Read, Scripts |
@@ -219,15 +219,15 @@ Accepted with nothing to do: `13.18`, `993` apart from `993.1`, `1003`, `961.1`,
 | `22(a, b, c)` | | The notebook: chapter c (0 to 4, or the byte 899 value), tab b (0 overview, 1 victims, 2 notes), page a. Opens over the scene and waits until closed. Layout from tables in code, driven by flags in bytes 800 and up. Some details provisional | Read |
 | `23.0`, `23.2` | | Case allocation puzzle: set up, destroy. Nothing to do: the screen lives while `23.1` runs | Read |
 | `23.1` | Result: 1 right or 解決, 0 wrong, 2 skip | Eight pictures dragged to the left or right by the key in bytes 0 to 7; 確定 checks them and writes bytes 10 to 17 (1 left, 2 right). Skip works when raw byte 7600 is not zero | Read |
-| `24.0(name)`, `24.1`, `24.2(name)`, `24.3` | | Picture on layer 6: load with a fade, fade, load without, hide. Not carried out yet | Read |
-| `25(n)` | | Tutorial screen n (0 to 3). Not carried out yet | Read |
+| `24.0(name)`, `24.1`, `24.2(name)`, `24.3` | | Picture on layer 6: load and wipe in (rule 19, 12 frames, waits), wipe out (waits), load and show at once, hide. Nothing drawn when scene skip is on | Read |
+| `25(n)` | | Tutorial screen n (0 to 3) with an OK button. Modal: waits for a click on OK or Enter; fades 8 frames each way. Headless `snap` closes it at once | Read, click and cancel provisional |
 | `30`, `31`, `32` | -1, or the scene number | CG, scene and music modes; -1 when left | Read |
 | `33` | | Ending mode. Not carried out yet | Read |
 | `110(state)` | item picked | Title menu, as the common set | Read |
 | `990(n)` | result | Staff roll. Not carried out yet | Read |
 | `993.1` | | Stop the shake | Read |
 | `1001(value)` | | Reads a value and drops it | Read |
-| `1002.1(a, b, c)`, `1002.2` | | Screen effect. Not carried out yet | Read |
+| `1002.1(frames, to, from)`, `1002.2` | | Screen effect. 1.: mosaic from block size `from` to `to` over `frames` with a black cover (64, 2, 32 in; 64, 32, 2 out); waits. 2: one picture (`slush`) fades in and out, 4 frames each, waits. Not done when scene skip is on | Read, 1002.2 provisional |
 | `1003` | | Calls an object that no script of the game makes. Not carried out yet | Read |
 | `1005` | | Zoom and white flash, as in 景の海のアペイリア | Read |
 | `1006.0(a, b, file)` | Slot | Make an animation. No script uses it | Read |

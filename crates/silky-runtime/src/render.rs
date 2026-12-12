@@ -1056,6 +1056,7 @@ impl Renderer {
         if let Some(ms) = &scene.mail_select {
             ms.draw(&mut canvas, assets)?;
         }
+        self.draw_butterflyseeker_overlays(&mut canvas, scene, assets)?;
         if let Some(ss) = &scene.search_select {
             ss.draw(&mut canvas, assets, self.text.as_ref())?;
         }

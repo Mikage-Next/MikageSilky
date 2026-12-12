@@ -12,6 +12,7 @@ pub mod fillblank;
 pub mod fillblank_data;
 pub mod notebook;
 pub mod notebook_data;
+pub mod overlay;
 pub mod search;
 
 /// Raw byte that tells the deduction screens whether skip works. The scripts

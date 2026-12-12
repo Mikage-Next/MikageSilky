@@ -254,6 +254,9 @@ pub struct Scene {
     /// The case allocation (バタフライシーカー, command 23).
     #[serde(default)]
     pub case_allocation: Option<crate::games::butterflyseeker::caseallocation::CaseAllocation>,
+    /// The overlays of バタフライシーカー (commands 16 to 19, 24, 25, 1002).
+    #[serde(default)]
+    pub bsfx: crate::games::butterflyseeker::overlay::Overlays,
     /// Apeiria on the hologram panel (景の海のアペイリア, command 1013).
     #[serde(default)]
     pub holo: Option<crate::games::apeiria::holo::Holo>,

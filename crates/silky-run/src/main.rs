@@ -396,6 +396,7 @@ fn settled(scene: &silky_runtime::Scene, ms: u64) -> silky_runtime::Scene {
             }
         }
         scene.panels.advance(step);
+        scene.bsfx.advance(step);
     }
     scene
 }
@@ -563,6 +564,7 @@ fn snap(
     let mut titles = 0usize;
     let mut fill_blanks = 0usize;
     let mut notebooks = 0usize;
+    let mut tutorials = 0usize;
     let mut allocations = 0usize;
     let mut action_menus = 0usize;
     let mut maps = 0usize;
@@ -781,6 +783,26 @@ fn snap(
                 Some(Pause::Costume(_)) => {
                     println!("costume screen -> next");
                     rt.answer_action(vm, 2);
+                }
+                Some(Pause::Choice) if rt.tutorial_up() => {
+                    // バタフライシーカー's tutorial: shown, then closed at
+                    // once.
+                    tutorials += 1;
+                    if tutorials > 50 {
+                        println!("the tutorial keeps coming back; stopped");
+                        break;
+                    }
+                    if tutorials <= 2 {
+                        let mut shown = rt.scene.clone();
+                        shown.bsfx.advance(1000);
+                        let scene = settled(&shown, picks.settle);
+                        let frame = renderer.render(&scene, &mut rt.assets)?;
+                        let path = out.join(format!("tutorial{tutorials}.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                    }
+                    rt.close_notebook();
+                    println!("tutorial {tutorials}: closed");
                 }
                 Some(Pause::Choice) if rt.notebook_up() => {
                     // バタフライシーカー's notebook: opened by the script

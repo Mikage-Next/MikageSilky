@@ -13,6 +13,25 @@ use crate::host::Runtime;
 
 /// Auto save point.
 const AUTO_SAVE: i32 = 14;
+/// The web background with butterflies: 0 sets it up, 2 (n) starts a
+/// mode, 3 (n) switches mode, 1 drops it.
+const WEB: i32 = 16;
+/// The search view: 0 sets it up, 2 (picture) shows it, 3 (picture)
+/// changes the picture, 1 drops it.
+const SEARCH_VIEW: i32 = 17;
+/// The monitor: 0 sets it up, 2 (picture), 3 turns it on, 4 starts the
+/// scan lines, 5 turns it off, 1 drops it.
+const MONITOR: i32 = 18;
+/// A picture in the band: 0 (picture), 2 opens it, 3 closes it, 5
+/// (picture) crossfades to a second, 4 shows it, 1 drops it.
+const BAND: i32 = 19;
+/// A picture on layer 6: 0 (picture) wipes it in, 1 wipes it out, 2
+/// (picture) shows it, 3 hides it.
+const PLATE: i32 = 24;
+/// A tutorial screen (n), modal.
+const TUTORIAL: i32 = 25;
+/// 1 (frames, to, from): mosaic; 2: slush flash.
+const SCREEN_EFFECT: i32 = 1002;
 /// Search select screens: 0 and 3 create one, 1 and 4 run it with a file
 /// and return the answer, 2 and 5 drop it.
 const SEARCH_SELECT: i32 = 20;
@@ -38,6 +57,10 @@ const ANIMATIONS: i32 = 1006;
 const VOICE_PICTURE: i32 = 1007;
 /// Redraws the screen at once.
 const REDRAW: i32 = 10008;
+/// Byte of the first bit of the pictures seen in the CG mode, and the
+/// bytes the game sets when one is added.
+const CG_SEEN: usize = 3300;
+const CG_CHANGED: usize = 3002;
 
 /// Commands whose handlers pop no sub command.
 const NO_SUB: &[i32] = &[
@@ -99,6 +122,9 @@ impl Runtime {
     }
 
     fn butterflyseeker_own(&mut self, vm: &mut Vm, c: &Call) -> Option<silky_vm::Result<Flow>> {
+        if let Some(flow) = self.butterflyseeker_overlay(vm, c) {
+            return Some(flow);
+        }
         match (c.command, c.sub, c.args.len()) {
             // 0 and 3 create the screen, 2 and 5 drop it: it lives while
             // it runs.
@@ -421,9 +447,15 @@ impl Runtime {
         self.wait_for(crate::host::Pause::Choice)
     }
 
-    /// The notebook is up.
+    /// The notebook is up. A tutorial screen is a modal screen that is
+    /// closed the same way, so the front end treats it as the notebook.
     pub fn notebook_up(&self) -> bool {
-        self.scene.notebook.as_ref().is_some_and(|n| n.shown)
+        self.scene.notebook.as_ref().is_some_and(|n| n.shown) || self.tutorial_up()
+    }
+
+    /// A tutorial screen is up.
+    pub fn tutorial_up(&self) -> bool {
+        self.scene.bsfx.tutorial.as_ref().is_some_and(|t| t.up())
     }
 
     fn notebook_mut(&mut self) -> Option<&mut super::notebook::Notebook> {
@@ -454,6 +486,9 @@ impl Runtime {
 
     /// Left click on the notebook: whether it closed.
     pub fn notebook_click(&mut self, x: i32, y: i32) -> bool {
+        if self.tutorial_up() {
+            return self.tutorial_click(x, y);
+        }
         let Some(e) = self.notebook_mut().map(|n| n.click_at(x, y)) else {
             return false;
         };
@@ -462,6 +497,9 @@ impl Runtime {
 
     /// Enter on the notebook: whether it closed.
     pub fn notebook_enter(&mut self) -> bool {
+        if self.tutorial_up() {
+            return self.tutorial_enter();
+        }
         let Some(e) = self.notebook_mut().map(|n| n.click_hover()) else {
             return false;
         };
@@ -470,6 +508,9 @@ impl Runtime {
 
     /// Escape or the right button on the notebook: whether it closed.
     pub fn notebook_cancel(&mut self) -> bool {
+        if self.tutorial_up() {
+            return false;
+        }
         let Some(e) = self.notebook_mut().map(|n| n.cancel()) else {
             return false;
         };
@@ -478,13 +519,59 @@ impl Runtime {
 
     /// The pointer moved over the notebook: whether its look changed.
     pub fn notebook_hover(&mut self, x: i32, y: i32) -> bool {
+        if self.tutorial_up() {
+            return self.tutorial_hover(x, y);
+        }
         self.notebook_mut().is_some_and(|n| n.hover_at(x, y))
     }
 
     /// Closes the notebook at once, as a player who looked and left
     /// (headless).
     pub fn close_notebook(&mut self) {
+        if self.tutorial_up() {
+            self.scene.bsfx.tutorial = None;
+            self.choices.clear();
+            self.choice_status.clear();
+            return;
+        }
         self.apply_notebook(super::notebook::Event::Close);
+    }
+
+    /// The pointer moved over the tutorial: whether the button's look
+    /// changed.
+    fn tutorial_hover(&mut self, x: i32, y: i32) -> bool {
+        let Some(t) = self.scene.bsfx.tutorial.as_mut() else {
+            return false;
+        };
+        let on = super::overlay::Tutorial::on_button(x, y);
+        std::mem::replace(&mut t.hover, on) != on
+    }
+
+    /// A click on the tutorial: the OK button closes it (the picture fades
+    /// out while the script goes on). Whether it closed.
+    fn tutorial_click(&mut self, x: i32, y: i32) -> bool {
+        if !super::overlay::Tutorial::on_button(x, y) {
+            return false;
+        }
+        self.end_tutorial()
+    }
+
+    /// Enter on the tutorial: clicks the button when the pointer is on it.
+    fn tutorial_enter(&mut self) -> bool {
+        if self.scene.bsfx.tutorial.as_ref().is_some_and(|t| t.hover) {
+            return self.end_tutorial();
+        }
+        false
+    }
+
+    fn end_tutorial(&mut self) -> bool {
+        if let Some(t) = &mut self.scene.bsfx.tutorial {
+            t.closing = Some(0);
+            t.hover = false;
+        }
+        self.choices.clear();
+        self.choice_status.clear();
+        true
     }
 
     /// Sets the case allocation up from the bytes of this moment.
@@ -627,6 +714,246 @@ impl Runtime {
             || s.case_allocation
                 .as_ref()
                 .is_some_and(|s| s.shown && s.skip_enabled)
+    }
+
+    /// The overlays: commands 16 to 19, 24, 25 and 1002, and the picture
+    /// calls 12.13 and 12.14. They draw nothing while the scene skip
+    /// setting is on (the arguments are read anyway).
+    fn butterflyseeker_overlay(&mut self, vm: &mut Vm, c: &Call) -> Option<silky_vm::Result<Flow>> {
+        use super::overlay::{
+            Band, BandAnim, BandKind, Bg30, Monitor, Mosaic, Plate, Tutorial, View,
+            BAND_FADE_FRAMES, PLATE_FRAMES, SLUSH_FRAMES, SQUASH_FRAMES,
+        };
+        let skip = self.scene_skip();
+        let o = &mut self.scene.bsfx;
+        match (c.command, c.sub, c.args.len()) {
+            (WEB, 0, 0) => o.bg30 = Some(Bg30::new()),
+            (WEB, 1, 0) => o.bg30 = None,
+            (WEB, 2 | 3, 1) => {
+                if skip {
+                    return self.done();
+                }
+                if let Some(b) = &mut o.bg30 {
+                    b.set_mode(c.int(0), c.sub == 2);
+                    if c.sub == 2 {
+                        b.shown = true;
+                    }
+                }
+            }
+            (SEARCH_VIEW, 0, 0) => o.view = Some(View::default()),
+            (SEARCH_VIEW, 1, 0) => o.view = None,
+            (SEARCH_VIEW, 2, 1) => {
+                if skip {
+                    return self.done();
+                }
+                let name = c.str(0)?;
+                if let Some(v) = &mut o.view {
+                    v.load(&name);
+                }
+            }
+            (SEARCH_VIEW, 3, 1) => {
+                if skip {
+                    return self.done();
+                }
+                let name = c.str(0)?;
+                if let Some(v) = &mut o.view {
+                    v.change = Some((name, 0));
+                }
+            }
+            (MONITOR, 0, 0) => o.monitor = Some(Monitor::default()),
+            (MONITOR, 1, 0) => o.monitor = None,
+            (MONITOR, 2, 1) => {
+                if skip {
+                    return self.done();
+                }
+                let name = c.str(0)?;
+                if let Some(m) = &mut o.monitor {
+                    m.name = name;
+                    m.loaded = true;
+                    m.ticks = 0;
+                }
+            }
+            (MONITOR, 3, 0) => {
+                if skip {
+                    return self.done();
+                }
+                if let Some(m) = &mut o.monitor {
+                    m.shown = true;
+                    m.anim = Some((true, 0));
+                    return self.overlay_wait(SQUASH_FRAMES);
+                }
+            }
+            (MONITOR, 4, 0) => {
+                if skip {
+                    return self.done();
+                }
+                if let Some(m) = &mut o.monitor {
+                    m.shown = true;
+                    m.running = true;
+                }
+            }
+            (MONITOR, 5, 0) => {
+                if skip {
+                    return self.done();
+                }
+                if let Some(m) = &mut o.monitor {
+                    m.anim = Some((false, 0));
+                    return self.overlay_wait(SQUASH_FRAMES);
+                }
+            }
+            (BAND, 0, 1) => {
+                let name = c.str(0)?;
+                o.band = Some(Band {
+                    name,
+                    shown: false,
+                    anim: None,
+                });
+            }
+            (BAND, 1, 0) => o.band = None,
+            (BAND, 2 | 3, 0) => {
+                if skip {
+                    return self.done();
+                }
+                if let Some(b) = &mut o.band {
+                    let kind = if c.sub == 2 {
+                        BandKind::In
+                    } else {
+                        BandKind::Out
+                    };
+                    b.shown = true;
+                    b.anim = Some(BandAnim {
+                        kind,
+                        at: 0,
+                        next: None,
+                    });
+                    return self.overlay_wait(SQUASH_FRAMES);
+                }
+            }
+            (BAND, 4, 0) => {
+                if skip {
+                    return self.done();
+                }
+                if let Some(b) = &mut o.band {
+                    b.shown = true;
+                }
+            }
+            (BAND, 5, 1) => {
+                if skip {
+                    return self.done();
+                }
+                let name = c.str(0)?;
+                if let Some(b) = &mut o.band {
+                    b.anim = Some(BandAnim {
+                        kind: BandKind::In,
+                        at: 0,
+                        next: Some(name),
+                    });
+                    return self.overlay_wait(BAND_FADE_FRAMES);
+                }
+            }
+            (PLATE, 0 | 2, 1) => {
+                let name = c.str(0)?;
+                if !skip {
+                    let coming = c.sub == 0;
+                    o.plate = Some(Plate {
+                        name,
+                        shown: !coming,
+                        wipe: coming.then_some((true, 0)),
+                    });
+                    if coming {
+                        return self.overlay_wait(PLATE_FRAMES);
+                    }
+                }
+            }
+            (PLATE, 1, 0) => {
+                if skip {
+                    return self.done();
+                }
+                if let Some(p) = &mut o.plate {
+                    p.wipe = Some((false, 0));
+                    return self.overlay_wait(PLATE_FRAMES);
+                }
+            }
+            (PLATE, 3, 0) => {
+                if skip {
+                    return self.done();
+                }
+                if let Some(p) = &mut o.plate {
+                    p.shown = false;
+                    p.wipe = None;
+                }
+            }
+            // (n): the tutorial screen, until its button is clicked.
+            (TUTORIAL, -1, 1) => {
+                o.tutorial = Some(Tutorial::new(c.int(0)));
+                let _ = self.play(
+                    crate::audio::Bus::Effect,
+                    silky_format::game::Kind::Effect,
+                    super::overlay::SOUND_CHANNEL,
+                    super::overlay::SOUND_OPEN,
+                );
+                self.choices.clear();
+                self.choice_status.clear();
+                return self.wait_for(crate::host::Pause::Choice);
+            }
+            // (frames, to, from): the picture turns into blocks of `from`
+            // pixels, then of `to`, while a black cover fades.
+            (SCREEN_EFFECT, 1, 3) => {
+                if skip {
+                    return self.done();
+                }
+                o.mosaic = Some(Mosaic::new(c.int(2), c.int(1), c.int(0)));
+                let frames = c.int(0);
+                return self.overlay_wait(frames);
+            }
+            (SCREEN_EFFECT, 2, 0) => {
+                if skip {
+                    return self.done();
+                }
+                o.slush = Some(0);
+                return self.overlay_wait(2 * SLUSH_FRAMES);
+            }
+            // (n): the picture counts as seen in the CG mode.
+            (PICTURE, 13, 1) => {
+                let n = c.int(0).max(0) as usize;
+                let at = CG_SEEN + n / 8;
+                vm.set_var_b(at, vm.var_b(at) | 1 << (n % 8));
+                vm.set_var_b(CG_CHANGED, 1);
+                vm.set_var_b(CG_CHANGED - 1, 1);
+                return self.done();
+            }
+            // (_, _, slot, parameter, name): a difference picture in a
+            // slot, as 12.1 has it; the first two numbers are stored with
+            // it (meaning not known).
+            (PICTURE, 14, 5) => {
+                let name = c.str(4)?;
+                let slot = c.int(2);
+                if !name.is_empty() {
+                    self.mark_seen(&name);
+                }
+                if slot >= 0 {
+                    if name.is_empty() {
+                        self.scene.overlays.remove(&slot);
+                    } else {
+                        self.scene.overlays.insert(slot, name);
+                    }
+                }
+                return self.done();
+            }
+            _ => return None,
+        }
+        self.done()
+    }
+
+    /// Waits `frames` frames while the overlays play on.
+    fn overlay_wait(&mut self, frames: i32) -> Option<silky_vm::Result<Flow>> {
+        let ms = (frames.max(0) as u32 + 1) * 1000 / 60;
+        self.wait_for(crate::host::Pause::Transition(crate::host::Transition {
+            ms,
+            rule: None,
+            spin: None,
+            live: true,
+        }))
     }
 
     /// Counts a picture as seen for the CG mode.
