@@ -411,6 +411,7 @@ impl CaseAllocation {
             return Ok(());
         }
         let sheet = assets.image(SHEET)?;
+        super::fillblank::draw_panel(canvas, assets, &sheet, 255)?;
         // The side the held card is over shows lighter.
         if let Some(d) = &self.drag {
             let name = if Self::side_of(d) == 0 {

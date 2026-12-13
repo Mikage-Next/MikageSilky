@@ -401,6 +401,7 @@ impl SearchSelect {
         let sheet = assets.image(SHEET)?;
         // Every layer fades in together, over 15 frames.
         let a = (self.age.min(FADE_MS) * 255 / FADE_MS) as u8;
+        super::fillblank::draw_panel(canvas, assets, &sheet, a)?;
         let white = [255, 255, 255, a];
         // The question in its bar, wide enough for the characters.
         let chars = self.question.chars().count() as i32;
