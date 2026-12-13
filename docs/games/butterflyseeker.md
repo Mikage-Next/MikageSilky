@@ -33,14 +33,14 @@ Carried out:
 - 1001: reads a value and drops it.
 - 1005: zoom and white flash, as in 景の海のアペイリア.
 - 12.13 (CG seen bit) and 12.14 (difference picture; the two extra ints are read and not used).
-- 16 (animated background overlay): a scrolling web (`bg30.akb`) with up to 30 butterflies (`bg30_1.akb`). Modes 0 to 2 differ in how the scroll starts. It runs on its own, 60 steps a second, and the script does not wait.
+- 16 (animated background overlay): a scrolling web (`bg30.akb`) with up to 30 butterflies (`bg30_1.akb`). Modes 0 to 2 differ in how the scroll starts (mode 1 slides the old picture of the layer down under the web; mode 2 started during the slide freezes it and fades it out). The butterflies fly a straight line from the lower middle to a spot above the screen, shrinking as they go, then drift down. It runs on its own, 60 steps a second, and the script does not wait.
 - 17 (search view): a 640 x 360 picture at 4x, panned slowly along a fixed curve, with a short horizontal glitch now and then and the `search_eye.akb` vignette. 17.3 blends the next picture in. No wait.
-- 18 (monitor overlay): the picture in a framed 640 x 360 layer under rolling scan lines (`monitor_line.akb`). 18.3 and 18.5 open and close it in 4 frames and wait.
+- 18 (monitor overlay): the picture in a framed 640 x 360 layer under rolling scan lines (`monitor_line.akb`; the lines dim the picture inside the border, which stays opaque). 18.3 and 18.5 open and close it in 4 frames and wait.
 - 19 (picture in the 1280 x 480 band): centred; zoom in and out take 4 frames, the crossfade to a second picture 32, and the script waits for each.
 - 24 (picture on layer 6): wiped in and out with rule 19 over 12 frames, and the script waits.
-- 25 (tutorial screen n): `tutorial01.akb` to `tutorial04.akb` with the OK button, `ses_009.wav` on effect channel 4, 8 frames fade each way. The script waits for a click on OK or Enter. Headless, `snap` closes it at once and saves `tutorial1.png` and `tutorial2.png`.
-- 1002 (screen effect): 1002.1 is a mosaic transition (the script's three ints are the frames, the end block size and the start block size; "out" ends black, the scripts follow it with "in"); 1002.2 shows `slush.akb` for 4 frames in and 4 out. Both wait. All of these skip their drawing and waiting when scene skip is on.
-- Provisional: the butterflies' flight path and turning, the slide-away of the old screen in 16 modes 1 and 2 (not drawn), the scan-line blending in 18, the hidden state of 19 before it is shown, the mosaic source layer, the way 1002.2 fades (a plain fade here), and how the tutorial answers a click away from OK and Esc (it ignores them).
+- 25 (tutorial screen n): `tutorial01.akb` to `tutorial04.akb` with the OK button, `ses_009.wav` on effect channel 4, 8 frames fade each way. The script waits for a click on OK or Enter on it; a click elsewhere does nothing, and Esc, the right button, keypad 0 and Delete close it without the button's press. Headless, `snap` closes it at once and saves `tutorial1.png` and `tutorial2.png`.
+- 1002 (screen effect): 1002.1 is a mosaic transition (the script's three ints are the frames, the end block size and the start block size; "out" ends black, the scripts follow it with "in"); 1002.2 wipes `slush.akb` in and out through rule 0 over 4 frames each. Both wait. All of these skip their drawing and waiting when scene skip is on.
+- Provisional: the picture of 19 before `19.2` (it is hidden here), which layers the mosaic covers (the scene under the message window here), and what the screen shows between a mosaic out and the next in when the script waits in between (black here).
 - 1006.11: clears a list.
 - 30 to 33 (the extras): four modes on one screen, switched by the tabs on the left; each tab works once the story has unlocked it (bytes 3002 to 3005). The back button, Esc and the right button leave (the script gets -1); the scene mode and the ending list return the entry picked (scene 0 to 7, ending 0 to 8) and the script plays it. Music starts with `bata_01.wav` whenever a mode begins with no music playing.
   - CG mode (30): 83 entries, twelve to a page on seven pages, 675 pictures in all (a background and up to four layers over it). Each entry shows the first picture seen and how many of its pictures are seen. A press on an entry opens a grid of its pictures over the dimmed pages; a press on a picture seen shows it full screen, and every press after that shows the next picture seen, on through the entries after it, until none is left and the grid comes back. Esc and the right button do nothing in the grid and the picture, and the back button of the grid returns to the pages. The picture is registered as seen when it is shown in the story (not while scene skip is on): the background and every layer must be the ones of one of the 675 rows.
@@ -117,6 +117,7 @@ Addresses in `ButterflySeeker.exe` 1.0.1.0 as linked (image base 0x400000). The 
 | Fill-in-the-blank: table of the 21 puzzles (0xb4c0 bytes each) | 0x525860 |
 | `Game.24`, picture on layer 6 | 0x48d430 |
 | `Game.25`, tutorial screen | 0x48fae0 |
+| `Game.1002`, mosaic and slush flash | 0x48a100, 0x48a870 |
 | `Game.30` to `Game.33`, extras | 0x48e7f0 |
 | `Game.110`, title menu | 0x48d7e0 |
 | `Game.990`, staff roll | 0x48e6d0 |

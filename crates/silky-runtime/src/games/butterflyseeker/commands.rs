@@ -608,10 +608,12 @@ impl Runtime {
         self.apply_notebook(e)
     }
 
-    /// Escape or the right button on the notebook: whether it closed.
+    /// Escape or the right button on the notebook: whether it closed. The
+    /// tutorial closes the same way (silently, without the button's
+    /// press).
     pub fn notebook_cancel(&mut self) -> bool {
         if self.tutorial_up() {
-            return false;
+            return self.end_tutorial();
         }
         let Some(e) = self.notebook_mut().map(|n| n.cancel()) else {
             return false;
@@ -830,7 +832,14 @@ impl Runtime {
         let o = &mut self.scene.bsfx;
         match (c.command, c.sub, c.args.len()) {
             (WEB, 0, 0) => o.bg30 = Some(Bg30::new()),
-            (WEB, 1, 0) => o.bg30 = None,
+            // Takes the web away and hides layer 6 (the picture of 24).
+            (WEB, 1, 0) => {
+                o.bg30 = None;
+                if let Some(p) = &mut o.plate {
+                    p.shown = false;
+                    p.wipe = None;
+                }
+            }
             (WEB, 2 | 3, 1) => {
                 if skip {
                     return self.done();

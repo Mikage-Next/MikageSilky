@@ -30,6 +30,8 @@ pub const PLATE_RULE: u32 = 19;
 pub const TUTORIAL_FADE: i32 = 8;
 /// Frames of each half of the slush flash.
 pub const SLUSH_FRAMES: i32 = 4;
+/// The rule picture (`00.BIN`) of its wipe in and wipe out.
+pub const SLUSH_RULE: u32 = 0;
 
 /// Everything the commands put on screen apart from the deduction screens.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -150,7 +152,12 @@ const FLY_FROM: (i32, i32) = (384, 976);
 
 /// `bg30.akb` scrolls over the scene, with butterflies of `bg30_1.akb`
 /// flying up and drifting down. The web steps every other frame.
+///
+/// The layer keeps a picture of its own, one row of `bg30.akb` (or the
+/// opaque black it starts with) for each of its 720 rows; every step
+/// copies rows into it and nothing else draws on it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Bg30 {
     /// The layer is shown (the animation runs).
     pub shown: bool,
@@ -163,7 +170,25 @@ pub struct Bg30 {
     /// Frame parity: the web steps on the even ones.
     pub parity: i32,
     pub flies: Vec<Fly>,
+    /// The layer's picture: the row of the web in each of its rows, -1
+    /// for black.
+    surface: Vec<i16>,
+    /// What the layer showed when mode 1 began; the slide of mode 1 moves
+    /// it down.
+    keep: Vec<i16>,
+    /// Mode 2 began while the slide ran and its picture was put on
+    /// layer 6 (it fades there).
+    kept: bool,
+    /// That picture's rows and opacity.
+    veil: Option<(Vec<i16>, i32)>,
 }
+
+/// Opacity the frozen slide loses a frame.
+const VEIL_STEP: i32 = 4;
+/// Row of `bg30.akb` where the intro's loop begins, and the counter
+/// where the cyclic scroll of mode 2 begins.
+const LOOP_FROM: i32 = 1440;
+const BLACK: i16 = -1;
 
 /// One butterfly.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -198,6 +223,10 @@ impl Bg30 {
             spin: 0,
             parity: 0,
             flies: Vec::new(),
+            surface: vec![BLACK; H as usize],
+            keep: vec![BLACK; H as usize],
+            kept: false,
+            veil: None,
         }
     }
 
@@ -215,8 +244,9 @@ impl Bg30 {
             }
             2 => {
                 if start {
-                    self.counter = 1440;
+                    self.counter = LOOP_FROM;
                 }
+                self.kept = false;
                 self.mode = 2;
             }
             _ => self.mode = n,
@@ -224,46 +254,86 @@ impl Bg30 {
     }
 
     /// The pieces of the web picture drawn this frame: (destination y,
-    /// source y, height), all the full width.
+    /// source y, height), all the full width; a source y of -1 is black.
     pub fn rows(&self) -> Vec<(i32, i32, i32)> {
+        pieces(&self.surface)
+    }
+
+    /// The picture frozen on layer 6 and its opacity, while it fades.
+    pub fn veil(&self) -> Option<(Vec<(i32, i32, i32)>, i32)> {
+        self.veil.as_ref().map(|(r, a)| (pieces(r), *a))
+    }
+
+    /// Copies `h` rows of the source (a list of web rows) into the
+    /// surface from row `dy`.
+    fn put(&mut self, dy: i32, rows: &[i16]) {
+        for (i, r) in rows.iter().enumerate() {
+            if let Some(d) = self.surface.get_mut(dy as usize + i) {
+                *d = *r;
+            }
+        }
+    }
+
+    /// Copies web rows `from..from + h` into the surface from row `dy`.
+    fn put_web(&mut self, dy: i32, from: i32, h: i32) {
+        let rows: Vec<i16> = (0..h).map(|i| (from + i) as i16).collect();
+        self.put(dy, &rows);
+    }
+
+    /// The scroll's step: what the layer's picture gets this time.
+    fn scroll(&mut self) {
         if self.mode == 0 {
             if self.head > 730 {
                 let s = self.spin % H;
-                let mut v = vec![(s, 1440, H - s)];
+                self.put_web(s, LOOP_FROM, H - s);
                 if s != 0 {
-                    v.push((0, 2160 - s, s));
+                    self.put_web(0, LOOP_FROM + H - s, s);
                 }
-                return v;
+                self.spin += 1;
+            } else {
+                self.put_web(0, 2171 - self.head, self.head.min(H));
             }
-            return vec![(0, 2171 - self.head, self.head.min(H))];
+            self.head += 1;
+            return;
+        }
+        if self.counter == 0 {
+            self.keep = self.surface.clone();
+            self.counter = 1;
         }
         let c = self.counter;
         if c < H {
-            // The old screen slides away; not drawn.
-            Vec::new()
-        } else if c < 1440 {
-            vec![(0, 1440 - c, H)]
+            // The old picture slides down, the web comes in above it.
+            let old: Vec<i16> = self.keep[..(H - c) as usize].to_vec();
+            self.put(c, &old);
+            self.put_web(0, LOOP_FROM - c, c);
+        } else if c < LOOP_FROM {
+            self.put_web(0, LOOP_FROM - c, H);
         } else {
             let s = c % H;
-            let mut v = vec![(s, 0, H - s)];
+            self.put_web(s, 0, H - s);
             if s != 0 {
-                v.push((0, H - s, s));
+                self.put_web(0, H - s, s);
             }
-            v
         }
+        self.counter += 1;
     }
 
     fn step(&mut self, o: &mut Overlays) {
         // The butterflies that went past the bottom leave.
         self.flies.retain(|f| !(f.state == 1 && f.pos.1 >= H));
         if self.parity == 0 {
-            if self.mode == 0 {
-                if self.head > 730 {
-                    self.spin += 1;
-                }
-                self.head += 1;
-            } else {
-                self.counter += 1;
+            self.scroll();
+        }
+        // Mode 2 reached while the slide still runs: the picture so far
+        // is put on layer 6 and fades out over the new web.
+        if self.mode == 2 && !self.kept && self.counter < H {
+            self.veil = Some((self.surface.clone(), 255));
+            self.counter = LOOP_FROM;
+            self.kept = true;
+        } else if let Some((_, a)) = &mut self.veil {
+            *a = (*a - VEIL_STEP).max(0);
+            if *a == 0 {
+                self.veil = None;
             }
         }
         for f in &mut self.flies {
@@ -279,7 +349,8 @@ impl Bg30 {
         if self.flies.len() >= MAX_FLIES {
             return;
         }
-        let group = (self.flies.len() / 3) as i32;
+        // The row of the goal counts the new butterfly too.
+        let group = ((self.flies.len() + 1) / 3) as i32;
         let col = (o.random() % 10) as i32;
         let frames = (o.random() % 64) as i32 + 64;
         let delay = if group == 0 {
@@ -309,6 +380,21 @@ impl Default for Bg30 {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Runs of the rows as (destination y, source y, height).
+fn pieces(rows: &[i16]) -> Vec<(i32, i32, i32)> {
+    let mut out: Vec<(i32, i32, i32)> = Vec::new();
+    for (y, &r) in rows.iter().enumerate() {
+        let (y, r) = (y as i32, r as i32);
+        match out.last_mut() {
+            Some((_, sy, h)) if (r == BLACK as i32 && *sy < 0) || (r >= 0 && r == *sy + *h) => {
+                *h += 1;
+            }
+            _ => out.push((y, r, 1)),
+        }
+    }
+    out
 }
 
 /// How far a butterfly leans for the column it flies to.
@@ -832,6 +918,36 @@ fn draw_flies(canvas: &mut Canvas, b: &Bg30, sheet: &Arc<Image>) {
     }
 }
 
+/// The web's rows over black, as layer 6 holds them when the slide of
+/// the web is frozen there.
+fn veil_image(web: &Image, rows: &[(i32, i32, i32)]) -> Image {
+    let mut rgba = vec![0u8; (W * H * 4) as usize];
+    for px in rgba.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    for &(dy, sy, h) in rows.iter().filter(|r| r.1 >= 0) {
+        for y in 0..h {
+            for x in 0..W {
+                let (Some(src), d) = (
+                    web.rgba.get((((sy + y) * W + x) * 4) as usize..),
+                    (((dy + y) * W + x) * 4) as usize,
+                ) else {
+                    continue;
+                };
+                let a = src[3] as u32;
+                for c in 0..3 {
+                    rgba[d + c] = (src[c] as u32 * a / 255) as u8;
+                }
+            }
+        }
+    }
+    Image {
+        width: W as u32,
+        height: H as u32,
+        rgba,
+    }
+}
+
 fn draw_view(canvas: &mut Canvas, v: &View, assets: &mut Assets) {
     let corners = |h: f32| {
         let (x, y) = (-v.pos.0 as f32, -v.pos.1 as f32);
@@ -866,30 +982,35 @@ fn draw_view(canvas: &mut Canvas, v: &View, assets: &mut Assets) {
     }
 }
 
-/// The monitor picture: the picture's colours with the scan lines'
-/// opacity, the lines rolling by `phase` rows.
+/// The monitor picture: the picture itself in its 3 pixel border; inside
+/// it, the picture's colours dimmed to the scan lines' opacity over black
+/// (the lines roll by `phase` rows). The layer stays as opaque as the
+/// picture.
 fn monitor_image(pic: &Image, lines: &Image, phase: i32) -> Image {
     let (w, h) = (VIEW_W, VIEW_H);
     let mut rgba = vec![0u8; (w * h * 4) as usize];
     let b = MONITOR_BORDER;
-    for y in b..h - b {
-        for x in b..w - b {
-            let sy = (y + phase).min(lines.height as i32 - 1);
-            let (Some(p), Some(l)) = (
-                pic.rgba.get(((y * pic.width as i32 + x) * 4) as usize..),
-                lines
-                    .rgba
-                    .get(((sy * lines.width as i32 + x) * 4) as usize..),
-            ) else {
-                continue;
-            };
-            if x >= pic.width as i32 || y >= pic.height as i32 || x >= lines.width as i32 {
+    for y in 0..h.min(pic.height as i32) {
+        for x in 0..w.min(pic.width as i32) {
+            let k = ((y * w + x) * 4) as usize;
+            let p = &pic.rgba[((y * pic.width as i32 + x) * 4) as usize..][..4];
+            rgba[k..k + 4].copy_from_slice(p);
+            if x < b || y < b || x >= w - b || y >= h - b {
                 continue;
             }
-            let k = ((y * w + x) * 4) as usize;
-            let alpha = (l[3] as u32 * p[3] as u32 + 127) / 255;
-            rgba[k..k + 3].copy_from_slice(&p[..3]);
-            rgba[k + 3] = alpha as u8;
+            let sy = (y + phase).min(lines.height as i32 - 1);
+            let la = lines
+                .rgba
+                .get(((sy * lines.width as i32 + x) * 4 + 3) as usize)
+                .copied()
+                .unwrap_or(0) as u32;
+            for c in 0..3 {
+                rgba[k + c] = match la {
+                    0 => 0,
+                    255 => p[c],
+                    _ => (p[c] as u32 * la / 255) as u8,
+                };
+            }
         }
     }
     Image {
@@ -909,21 +1030,27 @@ impl Renderer {
         assets: &mut Assets,
     ) -> Result<()> {
         let o = &scene.bsfx;
+        // What the scene looks like without the overlays: the picture the
+        // mosaic works on.
+        let base = o.mosaic.is_some().then(|| canvas.clone());
         if let Some(b) = o.bg30.as_ref().filter(|b| b.shown) {
-            if let Ok(web) = assets.image("bg30.akb") {
-                for (dy, sy, h) in b.rows() {
-                    canvas.draw_part(
-                        &web,
-                        (0, sy.max(0) as u32, W as u32, h as u32),
-                        0,
-                        dy,
-                        false,
-                        255,
-                    );
-                }
-            }
+            // The butterflies are under the web's layer.
             if let Ok(sheet) = assets.image("bg30_1.akb") {
                 draw_flies(canvas, b, &sheet);
+            }
+            if let Ok(web) = assets.image("bg30.akb") {
+                for (dy, sy, h) in b.rows() {
+                    if sy < 0 {
+                        canvas.fill(0, dy, W as u32, h as u32, [0, 0, 0, 255]);
+                    } else {
+                        let part = (0, sy as u32, W as u32, h as u32);
+                        canvas.draw_part(&web, part, 0, dy, false, 255);
+                    }
+                }
+                if let Some((rows, a)) = b.veil() {
+                    let img = Arc::new(veil_image(&web, &rows));
+                    canvas.draw_part(&img, (0, 0, img.width, img.height), 0, 0, false, a as u8);
+                }
             }
         }
         if let Some(v) = o.view.as_ref().filter(|v| v.shown) {
@@ -973,32 +1100,23 @@ impl Renderer {
         }
         if let Some(p) = o.plate.as_ref().filter(|p| p.shown || p.wipe.is_some()) {
             if let Ok(img) = assets.image(&p.name) {
-                let draw = |c: &mut Canvas| -> Result<()> {
-                    c.draw_part(&img, (0, 0, img.width, img.height), 0, 0, false, 255);
-                    Ok(())
-                };
                 match p.wipe {
-                    None => draw(canvas)?,
-                    Some((coming, f)) => {
-                        let (w, h) = (canvas.width, canvas.height);
-                        let level = wipe_level(f.max(0) as u64, PLATE_FRAMES);
-                        let without = canvas.clone();
-                        let mut with = canvas.clone();
-                        draw(&mut with)?;
-                        let mask = self.rule_mask(assets, PLATE_RULE, (0, 0), (1280, 720), canvas);
-                        let own = Self::own_opacity(w, h, |c| draw(c))?;
-                        let rule = mask.as_deref().map(Vec::as_slice);
-                        *canvas = if coming {
-                            Canvas::blend_capped(&without, &with, level, rule, &own)
-                        } else {
-                            let full = vec![255u8; own.len()];
-                            Canvas::blend_capped(&with, &without, level, rule, &full)
-                        };
-                    }
+                    None => canvas.draw_part(&img, (0, 0, img.width, img.height), 0, 0, false, 255),
+                    Some((coming, f)) => self.wipe_picture(
+                        canvas,
+                        assets,
+                        &img,
+                        PLATE_RULE,
+                        (coming, f),
+                        PLATE_FRAMES,
+                    )?,
                 }
             }
         }
-        if let Some(m) = &o.mosaic {
+        if let (Some(m), Some(base)) = (&o.mosaic, base) {
+            // Layer 6 holds the mosaic of the picture under it, opaque, and
+            // covers everything the overlays drew.
+            *canvas = base;
             mosaic(canvas, m.block());
             let a = m.black();
             if a > 0 {
@@ -1009,13 +1127,12 @@ impl Renderer {
         }
         if let Some(s) = o.slush {
             if let Ok(img) = assets.image("slush.akb") {
-                let f = if s < SLUSH_FRAMES {
-                    s
+                let step = if s < SLUSH_FRAMES {
+                    (true, s)
                 } else {
-                    2 * SLUSH_FRAMES - s
+                    (false, s - SLUSH_FRAMES)
                 };
-                let a = (f.clamp(0, SLUSH_FRAMES) * 255 / SLUSH_FRAMES) as u8;
-                canvas.draw_part(&img, (0, 0, img.width, img.height), 0, 0, false, a);
+                self.wipe_picture(canvas, assets, &img, SLUSH_RULE, step, SLUSH_FRAMES)?;
             }
         }
         if let Some(t) = &o.tutorial {
@@ -1034,6 +1151,41 @@ impl Renderer {
                 canvas.draw_part(&sheet, (0, row * h, w, h), l, top, false, t.alpha());
             }
         }
+        Ok(())
+    }
+}
+
+impl Renderer {
+    /// A picture of the full screen wiped in (`coming`) or out through a
+    /// rule picture, `frame` frames into the wipe of `frames` frames, as
+    /// every sprite rule wipe goes.
+    fn wipe_picture(
+        &mut self,
+        canvas: &mut Canvas,
+        assets: &mut Assets,
+        img: &Arc<Image>,
+        rule: u32,
+        (coming, frame): (bool, i32),
+        frames: i32,
+    ) -> Result<()> {
+        let draw = |c: &mut Canvas| -> Result<()> {
+            c.draw_part(img, (0, 0, img.width, img.height), 0, 0, false, 255);
+            Ok(())
+        };
+        let (w, h) = (canvas.width, canvas.height);
+        let level = wipe_level(frame.max(0) as u64, frames);
+        let without = canvas.clone();
+        let mut with = canvas.clone();
+        draw(&mut with)?;
+        let mask = self.rule_mask(assets, rule, (0, 0), (1280, 720), canvas);
+        let own = Self::own_opacity(w, h, |c| draw(c))?;
+        let rule = mask.as_deref().map(Vec::as_slice);
+        *canvas = if coming {
+            Canvas::blend_capped(&without, &with, level, rule, &own)
+        } else {
+            let full = vec![255u8; own.len()];
+            Canvas::blend_capped(&with, &without, level, rule, &full)
+        };
         Ok(())
     }
 }
@@ -1088,16 +1240,116 @@ mod tests {
 
     #[test]
     fn the_web_scroll_wraps_over_the_top_rows() {
+        let mut o = Overlays::default();
         let mut b = Bg30::new();
+        // The layer starts black.
+        assert_eq!(b.rows(), vec![(0, -1, 720)]);
         b.set_mode(2, true);
+        b.step(&mut o);
         assert_eq!(b.rows(), vec![(0, 0, 720)]);
+        // The picture drawn is the one of the counter before the step.
         b.counter = 1440 + 100;
-        assert_eq!(b.rows(), vec![(100, 0, 620), (0, 620, 100)]);
+        b.parity = 0;
+        b.step(&mut o);
+        assert_eq!(b.rows(), vec![(0, 620, 100), (100, 0, 620)]);
         b.counter = 1000;
+        b.parity = 0;
+        b.step(&mut o);
         assert_eq!(b.rows(), vec![(0, 440, 720)]);
+        // The web steps on every other frame.
+        b.step(&mut o);
+        assert_eq!(b.counter, 1001);
+    }
+
+    #[test]
+    fn the_intro_drops_the_web_over_black() {
+        let mut o = Overlays::default();
         let mut b = Bg30::new();
         b.set_mode(0, true);
-        assert_eq!(b.rows(), vec![(0, 2170, 1)]);
+        b.step(&mut o);
+        assert_eq!(b.rows(), vec![(0, 2170, 1), (1, -1, 719)]);
+        for _ in 0..2 * 719 {
+            b.step(&mut o);
+        }
+        assert_eq!(b.rows(), vec![(0, 1451, 720)]);
+    }
+
+    #[test]
+    fn mode_one_slides_the_old_picture_down() {
+        let mut o = Overlays::default();
+        let mut b = Bg30::new();
+        b.set_mode(2, true);
+        b.step(&mut o);
+        b.set_mode(1, false);
+        b.parity = 0;
+        b.step(&mut o);
+        // Row 0 is the web's row 1439; the old picture (web rows 0 to 718)
+        // begins at row 1.
+        assert_eq!(b.rows(), vec![(0, 1439, 1), (1, 0, 719)]);
+        b.step(&mut o);
+        b.step(&mut o);
+        assert_eq!(b.rows(), vec![(0, 1438, 2), (2, 0, 718)]);
+    }
+
+    #[test]
+    fn mode_two_during_the_slide_freezes_it_and_fades_it_out() {
+        let mut o = Overlays::default();
+        let mut b = Bg30::new();
+        b.set_mode(1, false);
+        b.step(&mut o);
+        b.set_mode(2, false);
+        b.step(&mut o);
+        assert_eq!(b.counter, LOOP_FROM);
+        assert_eq!(b.veil().map(|v| v.1), Some(255));
+        for _ in 0..63 {
+            b.step(&mut o);
+        }
+        assert_eq!(b.veil().map(|v| v.1), Some(3));
+        b.step(&mut o);
+        assert!(b.veil().is_none());
+    }
+
+    #[test]
+    fn the_third_butterfly_is_the_first_of_the_second_row() {
+        let mut o = Overlays::default();
+        let mut b = Bg30::new();
+        b.set_mode(2, true);
+        for _ in 0..4 {
+            b.step(&mut o);
+        }
+        let rows: Vec<i32> = b.flies.iter().map(|f| f.goal.1).collect();
+        assert_eq!(rows, vec![-128, -128, -256, -256]);
+        assert_eq!(b.flies[0].delay + b.flies[1].delay, 0);
+        assert!(b.flies[2].delay >= 32);
+    }
+
+    #[test]
+    fn the_monitor_dims_the_picture_to_the_lines_and_stays_opaque() {
+        let pic = Image {
+            width: 640,
+            height: 360,
+            rgba: [200, 100, 50, 255].repeat(640 * 360),
+        };
+        let mut lines = vec![0u8; 640 * 360 * 4];
+        for (i, px) in lines.chunks_exact_mut(4).enumerate() {
+            let y = i / 640;
+            px.copy_from_slice(&[255, 255, 255, if y % 2 == 0 { 255 } else { 200 }]);
+        }
+        let lines = Image {
+            width: 640,
+            height: 360,
+            rgba: lines,
+        };
+        let m = monitor_image(&pic, &lines, 0);
+        let at = |x: usize, y: usize| m.rgba[(y * 640 + x) * 4..][..4].to_vec();
+        // The border is the picture.
+        assert_eq!(at(1, 100), vec![200, 100, 50, 255]);
+        // Bright line row, dim line row.
+        assert_eq!(at(100, 100), vec![200, 100, 50, 255]);
+        assert_eq!(at(100, 101), vec![156, 78, 39, 255]);
+        // Rolled by a row.
+        let m = monitor_image(&pic, &lines, 1);
+        assert_eq!(m.rgba[(100 * 640 + 100) * 4], 156);
     }
 
     #[test]

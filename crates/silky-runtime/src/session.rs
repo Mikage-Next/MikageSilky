@@ -2066,6 +2066,10 @@ impl Session {
     /// Keypad 0: a cancel on a dialog or notice of 同級生 Remake, as
     /// Escape and Delete are; nothing else.
     pub fn numpad0(&mut self) -> Result<()> {
+        // Butterfly Seeker's tutorial: a cancel key, as Escape is.
+        if self.rt.tutorial_up() {
+            return self.secondary_click();
+        }
         if self.roll_cancel() {
             return Ok(());
         }
@@ -2235,6 +2239,10 @@ impl Session {
     }
 
     pub fn delete_key(&mut self) -> Result<()> {
+        // Butterfly Seeker's tutorial: a cancel key, as Escape is.
+        if self.rt.tutorial_up() {
+            return self.secondary_click();
+        }
         if self.search_select_active()
             || self.fill_blank_active()
             || self.case_allocation_active()
