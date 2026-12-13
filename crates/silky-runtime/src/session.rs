@@ -763,6 +763,9 @@ impl Session {
                         if std::mem::take(&mut self.rt.k1_blink) {
                             self.ui.k1_blink = Some(self.ui.clock);
                         }
+                        if std::mem::take(&mut self.rt.bs_blink) {
+                            self.ui.bs_blink = Some(self.ui.clock);
+                        }
                         // A live wait shows the train on its way.
                         if let (true, Some(train)) = (t.live, &mut self.rt.scene.train) {
                             train.progress(0, t.ms);
@@ -836,6 +839,7 @@ impl Session {
                         };
                         self.ui.choice_status = self.rt.choice_status.clone();
                         self.ui.choice_page = 0;
+                        self.ui.choice_since = self.ui.clock;
                         self.ui.waiting = false;
                         self.state = State::Choice;
                         self.modes_at_choice = (self.ui.skip && !self.skip_to_choice, self.ui.auto);
@@ -4078,6 +4082,14 @@ impl Session {
                 self.frame = None;
             }
             Button::Choice(i) => {
+                // バタフライシーカー: a click on a bar plays the OK sound.
+                if self.rt.assets.game().title == silky_format::game::Title::ButterflySeeker
+                    && !self.ui.choices.is_empty()
+                {
+                    let _ = self
+                        .rt
+                        .play_sound(crate::games::butterflyseeker::select::SOUND);
+                }
                 self.ui.choices.clear();
                 self.ui.choice_status.clear();
                 let (skip, auto) = self.modes_at_choice;
@@ -4588,6 +4600,26 @@ impl Session {
         if self.rt.scene.bsfx.advance(ms) {
             self.base = None;
             self.frame = None;
+        }
+        if self
+            .rt
+            .scene
+            .fill_blank
+            .as_ref()
+            .is_some_and(|f| f.shown && f.busy())
+        {
+            self.base = None;
+            self.frame = None;
+            if self.rt.step_fill_blank(&mut self.vm, ms) == Some(true) {
+                self.fill_blank_done()?;
+            }
+        }
+        if let Some(s) = self.rt.scene.search_select.as_mut().filter(|s| s.shown) {
+            if !s.ready() {
+                s.advance(ms);
+                self.base = None;
+                self.frame = None;
+            }
         }
         self.shown_ms += ms;
         if self.state == State::Busy {

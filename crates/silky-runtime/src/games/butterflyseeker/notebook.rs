@@ -22,6 +22,10 @@ pub const SOUND_CHANNEL: i32 = 4;
 /// Played when the book opens, and (assumed) when it closes.
 pub const SOUND_OPEN: &str = "ses_005.wav";
 pub const SOUND_CLOSE: &str = "ses_006.wav";
+/// A click on a tab, an arrow, a chapter or a picture: the config's OK
+/// sound; closing the opened picture: the Cancel sound.
+pub const SOUND_OK: &str = "ses_001.wav";
+pub const SOUND_CANCEL: &str = "ses_002.wav";
 
 /// Byte variables the book reads: the first and how many.
 const FLAG_BASE: usize = 800;
@@ -120,6 +124,9 @@ pub struct Notebook {
     pub shown: bool,
     #[serde(skip)]
     pub hover: Option<i32>,
+    /// The click sound the last press asked for.
+    #[serde(skip)]
+    pub sound: Option<&'static str>,
 }
 
 impl Notebook {
@@ -380,6 +387,7 @@ impl Notebook {
     /// Escape and the right button: close the picture, else the book.
     pub fn cancel(&mut self) -> Event {
         if self.viewer.take().is_some() {
+            self.sound = Some(SOUND_CANCEL);
             return Event::Changed;
         }
         Event::Close
@@ -388,8 +396,17 @@ impl Notebook {
     pub fn click(&mut self, id: i32) -> Event {
         // Any click closes an opened picture.
         if self.viewer.take().is_some() {
+            self.sound = Some(SOUND_CANCEL);
             return Event::Changed;
         }
+        let e = self.click_area(id);
+        if e == Event::Changed {
+            self.sound = Some(SOUND_OK);
+        }
+        e
+    }
+
+    fn click_area(&mut self, id: i32) -> Event {
         match id {
             0..=2 => {
                 let k = id as usize;

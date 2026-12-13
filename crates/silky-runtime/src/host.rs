@@ -351,6 +351,8 @@ pub struct Runtime {
     /// きまぐれテンプテーション: the pause being started blinks the notebook
     /// button of the message window (`Game.10` sub 15).
     pub k1_blink: bool,
+    /// バタフライシーカー: the wait that begins blinks the bar's title icon.
+    pub bs_blink: bool,
     /// きまぐれテンプテーション: the pause being started is a wait that
     /// Enter, Ctrl or a click ends at once (`Game.1000`).
     pub k1_keywait: bool,
@@ -492,6 +494,7 @@ impl Runtime {
             k1_notices: Default::default(),
             k1_title_extras: false,
             k1_blink: false,
+            bs_blink: false,
             k1_keywait: false,
             k1_hold: false,
             jump_scene_skip: false,

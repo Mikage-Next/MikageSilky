@@ -209,6 +209,9 @@ pub struct Ui {
     pub choice_status: Vec<crate::games::doukyuusei::select::Status>,
     /// Page of the selection shown.
     pub choice_page: usize,
+    /// The clock when the selection came up (バタフライシーカー's bars
+    /// fade in from there).
+    pub choice_since: u64,
     /// There is a selection to go back to.
     pub previous_choice: bool,
     /// きまぐれテンプテーション2's side menu is open.
@@ -259,6 +262,9 @@ pub struct Ui {
     /// きまぐれテンプテーション: the clock when the notebook button of the
     /// window started to blink.
     pub k1_blink: Option<u64>,
+    /// バタフライシーカー: the clock when the bar's title icon began to
+    /// blink.
+    pub bs_blink: Option<u64>,
     /// きまぐれテンプテーション: a scene of the scene list is being
     /// replayed (variable H 69 is set).
     pub k1_replay: bool,
@@ -2074,6 +2080,14 @@ impl Layout {
                 None => d.hit(ui, x, y),
             };
         }
+        if let (false, Some(_)) = (ui.choices.is_empty(), &self.bs) {
+            use crate::games::butterflyseeker::select;
+            // The layer fades in with the input waiting.
+            if ui.clock.saturating_sub(ui.choice_since) < select::FADE_MS {
+                return None;
+            }
+            return select::hit(ui.choices.len(), x, y).map(Button::Choice);
+        }
         if !ui.choices.is_empty() && self.kimaten2.is_none() && self.ring.is_none() {
             let bars = ChoiceBars::new(&ui.choices);
             return (0..bars.count)
@@ -2253,7 +2267,40 @@ impl Layout {
             })?;
             return d.draw(canvas, assets, ui, false);
         }
-        if !ui.choices.is_empty() && self.kimaten2.is_none() && self.ring.is_none() {
+        if let (false, Some(_)) = (ui.choices.is_empty(), &self.bs) {
+            use crate::games::butterflyseeker::select;
+            let sheet = assets.image(select::SHEET)?;
+            let n = ui.choices.len();
+            let alpha = select::fade(ui.clock.saturating_sub(ui.choice_since));
+            for (i, label) in ui.choices.iter().take(select::shown(n)).enumerate() {
+                let state = ui.state(Button::Choice(i), true, false) as u32;
+                let top = select::top(n, i);
+                canvas.draw_part(
+                    &sheet,
+                    (
+                        0,
+                        select::row(state),
+                        select::WIDTH as u32,
+                        select::HEIGHT as u32,
+                    ),
+                    select::LEFT,
+                    top,
+                    false,
+                    alpha,
+                );
+                if let Some(tr) = text {
+                    tr.draw_bold_edged(
+                        canvas,
+                        label,
+                        select::text_left(label) as f32,
+                        select::baseline(n, i) as f32,
+                        select::TEXT_SIZE,
+                        [255, 255, 255, alpha],
+                        [0, 0, 0, alpha],
+                    );
+                }
+            }
+        } else if !ui.choices.is_empty() && self.kimaten2.is_none() && self.ring.is_none() {
             let sheet = assets.image("message_p.akb")?;
             let bars = ChoiceBars::new(&ui.choices);
             for (i, label) in ui.choices.iter().take(bars.count).enumerate() {

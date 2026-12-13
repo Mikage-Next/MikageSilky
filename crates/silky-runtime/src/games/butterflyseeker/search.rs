@@ -46,21 +46,51 @@ const BAR_CAP: u32 = 24;
 const QUESTION_SIZE: f32 = 32.0;
 const OPTION_SIZE: f32 = 18.0;
 
-/// Bubble sheet columns by size class: (source x, width). The three
-/// looks (normal, hover, selected) lie below each other.
-const BUBBLES: [(u32, u32); 3] = [(0, 540), (550, 560), (1130, 490)];
-/// Rows between the looks in the sheet, and the height taken for a look
-/// (the first column's is higher; the button art lies below the others);
-/// approximate.
-const BUBBLE_STEP: u32 = 215;
-const BUBBLE_HEIGHT: [u32; 3] = [215, 190, 190];
-/// Provisional layout, not measured: two columns of three bubbles.
-const COLUMN_X: [i32; 2] = [60, 690];
-const ROW_Y: i32 = 110;
-const ROW_STEP: i32 = 180;
-/// Where the text sits in a bubble cell, and how wide it may run.
-const TEXT_TOP: i32 = 70;
-const TEXT_WIDTH: f32 = 380.0;
+/// The three bubble classes by the label's length: (source x, width,
+/// height, text top). The three looks (normal, hover, picked) lie below
+/// each other, one height apart.
+const CLASSES: [(u32, i32, i32, i32); 3] =
+    [(1113, 526, 189, 85), (558, 555, 208, 86), (0, 558, 231, 88)];
+/// Labels of 20 full-width cells or more take the middle class, of 40 or
+/// more the big one; text is 18 pixels, in a box 360 wide.
+const CLASS_CELLS: [usize; 2] = [20, 40];
+const TEXT_BOX: i32 = 360;
+const OPTION_ASCENT: i32 = 15;
+/// Where the bubbles go: by how many options the screen was opened with
+/// (3 to 6), the top left of the bubble of option number N.
+const PLACES: [&[(i32, i32)]; 4] = [
+    &[(39, 115), (633, 184), (134, 424)],
+    &[(116, 63), (710, 114), (77, 327), (659, 376)],
+    &[(121, 60), (707, 112), (67, 229), (662, 363), (89, 424)],
+    &[
+        (26, 60),
+        (600, 72),
+        (84, 252),
+        (694, 233),
+        (0, 431),
+        (581, 431),
+    ],
+];
+/// The layers fade in over 15 frames, and the screen takes no input
+/// meanwhile.
+pub const FADE_MS: u64 = 250;
+/// The click sound of the bubbles and the system buttons: the OK sound,
+/// on the same effect channel.
+pub const SOUND_CLICK: &str = "ses_001.wav";
+/// The six system buttons along the bottom left, and the tip line.
+const SYSTEM_SHEET: &str = "system_button.akb";
+const TIP_AT: (i32, i32) = (501, 687);
+const TIP_SIZE: f32 = 16.0;
+const SYSTEM_TIPS: [&str; 6] = [
+    "環境設定を開きます",
+    "サウンド設定を開きます",
+    "履歴画面を開きます",
+    "セーブ画面を開きます",
+    "ロード画面を開きます",
+    "捜査手帳を開きます",
+];
+/// Area ids of the system buttons.
+const SYSTEM_AREA: i32 = 0xf00;
 
 /// One option the script registered.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -98,6 +128,14 @@ pub struct SearchSelect {
     /// [`super::SKIP_FLAG_AT`]) before the screen opened.
     pub skip_enabled: bool,
     pub shown: bool,
+    /// The notebook button works: byte 800 is not zero.
+    pub notebook_on: bool,
+    /// Milliseconds since the screen came up.
+    #[serde(skip)]
+    pub age: u64,
+    /// A sound the last click made that is not the end's.
+    #[serde(skip)]
+    pub pending_sound: Option<&'static str>,
     /// Area under the pointer: a row index or a button id.
     #[serde(skip)]
     pub hover: Option<i32>,
@@ -140,6 +178,9 @@ impl SearchSelect {
             count: count.min(MAX_COUNT),
             skip_enabled: false,
             shown: true,
+            notebook_on: bytes(800) != 0,
+            age: 0,
+            pending_sound: None,
             hover: None,
         };
         (s, store)
@@ -155,12 +196,26 @@ impl SearchSelect {
     }
 
     /// Picks or drops an option; a pick past the key's count is ignored.
-    pub fn toggle(&mut self, number: i32) {
+    pub fn toggle(&mut self, number: i32) -> bool {
         if let Some(at) = self.selected.iter().position(|&n| n == number) {
             self.selected.remove(at);
+            true
         } else if self.selected.len() != self.required {
             self.selected.push(number);
+            true
+        } else {
+            false
         }
+    }
+
+    /// Steps the clock of the fade-in.
+    pub fn advance(&mut self, ms: u64) {
+        self.age = self.age.saturating_add(ms);
+    }
+
+    /// The layers have faded in and the screen takes input.
+    pub fn ready(&self) -> bool {
+        self.age >= FADE_MS
     }
 
     /// The evaluation: the bytes it writes and whether the picks are the
@@ -210,28 +265,30 @@ impl SearchSelect {
             }),
             0.. if (id as usize) < self.options.len() => {
                 let n = self.options[id as usize].number;
-                self.toggle(n);
+                if self.toggle(n) {
+                    self.pending_sound = Some(SOUND_CLICK);
+                }
                 None
             }
             _ => None,
         }
     }
 
-    /// Hit areas: one per row, then the three buttons. (The six system
-    /// buttons of the screen are not modeled.)
+    /// Hit areas: one per row, the three buttons, the six system buttons.
     pub fn areas(&self) -> Vec<Area> {
         let mut v: Vec<Area> = self
             .options
             .iter()
             .enumerate()
             .map(|(k, o)| {
-                let (x, y, w) = row_place(k, o);
+                let (x, y) = self.place(o);
+                let (_, w, h, _) = CLASSES[bubble_class(o)];
                 Area {
                     id: k as i32,
                     left: x + 30,
                     top: y + 30,
-                    right: x + w as i32 - 30,
-                    bottom: y + 170,
+                    right: x + w - 30,
+                    bottom: y + h - 30,
                 }
             })
             .collect();
@@ -248,11 +305,54 @@ impl SearchSelect {
                 bottom: r.1 + r.3 as i32,
             });
         }
+        for i in 0..6 {
+            let (x, y, w, h) = system_rect(i);
+            v.push(Area {
+                id: SYSTEM_AREA + i as i32,
+                left: x,
+                top: y,
+                right: x + w,
+                bottom: y + h,
+            });
+        }
         v
     }
 
     fn area_at(&self, x: i32, y: i32) -> Option<i32> {
+        if !self.ready() {
+            return None;
+        }
         self.areas().iter().find(|a| a.contains(x, y)).map(|a| a.id)
+    }
+
+    /// Top left of the bubble of option `o`: from the table of the count
+    /// the screen was opened with, by the option's number. Counts the
+    /// tables do not cover (no script has them) use two columns.
+    fn place(&self, o: &SearchOption) -> (i32, i32) {
+        let table = self.count.checked_sub(3).and_then(|i| PLACES.get(i));
+        match (table, usize::try_from(o.number)) {
+            (Some(t), Ok(n)) if n < t.len() => t[n],
+            _ => {
+                let k = self
+                    .options
+                    .iter()
+                    .position(|x| x.number == o.number)
+                    .unwrap_or(0);
+                (60 + 600 * (k as i32 / 3 % 2), 60 + 200 * (k as i32 % 3))
+            }
+        }
+    }
+
+    /// The line at the bottom for the area under the pointer.
+    fn tip(&self) -> Option<String> {
+        let id = self.hover?;
+        Some(match id {
+            OK_AREA => "推理を確定します".to_string(),
+            SOLVE_AREA => "この推理を解決します".to_string(),
+            SKIP_AREA => "今回の推理パートをクリア済みの場合スキップします".to_string(),
+            SYSTEM_AREA..=0xf05 => SYSTEM_TIPS[(id - SYSTEM_AREA) as usize].to_string(),
+            _ => format!("{}個選択してください", self.required),
+        })
     }
 
     /// Moves the pointer: whether the area under it changed.
@@ -299,20 +399,22 @@ impl SearchSelect {
             return Ok(());
         }
         let sheet = assets.image(SHEET)?;
-        // The fade-in over 15 frames is not drawn.
+        // Every layer fades in together, over 15 frames.
+        let a = (self.age.min(FADE_MS) * 255 / FADE_MS) as u8;
+        let white = [255, 255, 255, a];
         // The question in its bar, wide enough for the characters.
         let chars = self.question.chars().count() as i32;
         let width = (chars * 32 + 142).clamp(2 * BAR_CAP as i32, 1240);
         let (sx, sy, sw, sh) = BAR_SRC;
         let left = (1280 - width) / 2;
         let top = 20;
-        canvas.draw_part(&sheet, (sx, sy, BAR_CAP, sh), left, top, false, 255);
+        canvas.draw_part(&sheet, (sx, sy, BAR_CAP, sh), left, top, false, a);
         for dx in 0..(width - 2 * BAR_CAP as i32) {
             let src = (sx + BAR_CAP, sy, 1, sh);
-            canvas.draw_part(&sheet, src, left + BAR_CAP as i32 + dx, top, false, 255);
+            canvas.draw_part(&sheet, src, left + BAR_CAP as i32 + dx, top, false, a);
         }
         let src = (sx + sw - BAR_CAP, sy, BAR_CAP, sh);
-        canvas.draw_part(&sheet, src, left + width - BAR_CAP as i32, top, false, 255);
+        canvas.draw_part(&sheet, src, left + width - BAR_CAP as i32, top, false, a);
         if let Some(t) = text {
             let w = t.width(&self.question, QUESTION_SIZE);
             let x = (1280.0 - w) / 2.0;
@@ -322,7 +424,7 @@ impl SearchSelect {
                 x,
                 top as f32 + 34.0,
                 QUESTION_SIZE,
-                [255, 255, 255, 255],
+                white,
             );
         }
         for (k, o) in self.options.iter().enumerate() {
@@ -333,24 +435,45 @@ impl SearchSelect {
             } else {
                 0
             };
-            let (x, y, w) = row_place(k, o);
-            let (bx, _) = BUBBLES[bubble_class(o)];
-            let src = (bx, BUBBLE_STEP * state, w, BUBBLE_HEIGHT[bubble_class(o)]);
-            canvas.draw_part(&sheet, src, x, y, false, 255);
+            let (x, y) = self.place(o);
+            let class = bubble_class(o);
+            let (bx, w, h, text_top) = CLASSES[class];
+            canvas.draw_part(
+                &sheet,
+                (bx, h as u32 * state, w as u32, h as u32),
+                x,
+                y,
+                false,
+                a,
+            );
             if let Some(t) = text {
-                let color = if state == 0 {
-                    [255, 255, 255, 255]
+                let cells = label_cells(&o.label);
+                // One line is centred by its length; longer text wraps in
+                // a box 360 wide, the box centred in the bubble.
+                let (left, lines) = if class == 0 {
+                    (
+                        (w - OPTION_SIZE as i32 * cells as i32) / 2,
+                        vec![o.label.clone()],
+                    )
                 } else {
-                    [0, 0, 0, 255]
+                    (
+                        (w - TEXT_BOX) / 2,
+                        wrap_cells(&o.label, TEXT_BOX / OPTION_SIZE as i32),
+                    )
                 };
-                let lines = t.wrap(&o.label, OPTION_SIZE, TEXT_WIDTH);
-                let block = lines.len() as i32 * 24;
-                let mut ly = y + TEXT_TOP + (60 - block / 2).max(0) + 18;
-                for line in lines {
-                    let lw = t.width(&line, OPTION_SIZE);
-                    let lx = x as f32 + (w as f32 - lw) / 2.0;
-                    t.draw_plain(canvas, &line, lx, ly as f32, OPTION_SIZE, color);
-                    ly += 24;
+                for (row, line) in lines.iter().enumerate() {
+                    let base = y + text_top + row as i32 * OPTION_SIZE as i32 + OPTION_ASCENT;
+                    t.with_fixed_cells(1.0, |t| {
+                        t.draw_bold_edged(
+                            canvas,
+                            line,
+                            (x + left) as f32,
+                            base as f32,
+                            OPTION_SIZE,
+                            white,
+                            [0, 0, 0, a],
+                        )
+                    });
                 }
             }
         }
@@ -368,26 +491,72 @@ impl SearchSelect {
         ] {
             let st = look(id, on);
             let src = (src.0, src.1 + rect.3 * st, rect.2, rect.3);
-            canvas.draw_part(&sheet, src, rect.0, rect.1, false, 255);
+            canvas.draw_part(&sheet, src, rect.0, rect.1, false, a);
+        }
+        let system = assets.image(SYSTEM_SHEET)?;
+        for i in 0..6 {
+            let on = i != 5 || self.notebook_on;
+            let st = look(SYSTEM_AREA + i as i32, on);
+            let sx = if i == 5 { 440 } else { 55 * i as u32 };
+            let (x, y, w, h) = system_rect(i);
+            canvas.draw_part(
+                &system,
+                (sx, h as u32 * st, w as u32, h as u32),
+                x,
+                y,
+                false,
+                a,
+            );
+        }
+        if let (Some(t), Some(tip)) = (text, self.tip()) {
+            t.draw_plain(
+                canvas,
+                &tip,
+                TIP_AT.0 as f32,
+                (TIP_AT.1 + 14) as f32,
+                TIP_SIZE,
+                white,
+            );
         }
         Ok(())
     }
 }
 
-/// Bubble size class by the text's length.
-fn bubble_class(o: &SearchOption) -> usize {
-    match o.label.chars().count() {
-        0..=19 => 0,
-        20..=39 => 1,
-        _ => 2,
-    }
+/// A system button: left, top, width, height.
+fn system_rect(i: usize) -> (i32, i32, i32, i32) {
+    (60 * i as i32 + 22, 661, 55, 48)
 }
 
-/// Position and width of row `k`'s bubble. Not measured: two columns of
-/// three.
-fn row_place(k: usize, o: &SearchOption) -> (i32, i32, u32) {
-    let (_, w) = BUBBLES[bubble_class(o)];
-    (COLUMN_X[(k / 3) % 2], ROW_Y + ROW_STEP * (k % 3) as i32, w)
+/// Full-width cells a label takes: the executable counts bytes in the
+/// game's code page and halves them.
+fn label_cells(label: &str) -> usize {
+    label
+        .chars()
+        .map(|c| if (c as u32) < 0x100 { 1 } else { 2 })
+        .sum::<usize>()
+        / 2
+}
+
+/// Bubble size class by the label's length.
+fn bubble_class(o: &SearchOption) -> usize {
+    let n = label_cells(&o.label);
+    CLASS_CELLS.iter().filter(|&&c| n >= c).count()
+}
+
+/// Breaks text into lines of at most `cells` full-width cells.
+fn wrap_cells(label: &str, cells: i32) -> Vec<String> {
+    let (mut lines, mut line, mut used) = (Vec::new(), String::new(), 0);
+    for c in label.chars() {
+        let w = if (c as u32) < 0x100 { 1 } else { 2 };
+        if used + w > cells * 2 {
+            lines.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        line.push(c);
+        used += w;
+    }
+    lines.push(line);
+    lines
 }
 
 #[cfg(test)]
@@ -408,7 +577,49 @@ mod tests {
     }
 
     fn open(set: &[(usize, u8)], n: i32) -> SearchSelect {
-        SearchSelect::open("q", opts(n), bytes(set), 0, 0).0
+        let mut s = SearchSelect::open("q", opts(n), bytes(set), 0, 0).0;
+        s.age = FADE_MS;
+        s
+    }
+
+    #[test]
+    fn bubbles_sit_by_count_and_number_and_size_by_length() {
+        let s = open(&[(1, 1)], 6);
+        assert_eq!(s.place(&s.options[0]), (26, 60));
+        assert_eq!(s.place(&s.options[5]), (581, 431));
+        let s = open(&[(1, 1)], 4);
+        assert_eq!(s.place(&s.options[2]), (77, 327));
+        let o = |n: usize| SearchOption {
+            number: 0,
+            label: "あ".repeat(n),
+        };
+        assert_eq!(bubble_class(&o(19)), 0);
+        assert_eq!(bubble_class(&o(20)), 1);
+        assert_eq!(bubble_class(&o(40)), 2);
+        assert_eq!(
+            wrap_cells(&"あ".repeat(21), 20),
+            vec!["あ".repeat(20), "あ".to_string()]
+        );
+    }
+
+    #[test]
+    fn input_waits_for_the_fade() {
+        let mut s = open(&[(0, 1)], 3);
+        s.age = 0;
+        assert!(!s.hover_at(100, 100));
+        assert_eq!(s.click_at(1150, 660), None);
+        s.advance(FADE_MS);
+        assert!(s.ready());
+    }
+
+    #[test]
+    fn a_pick_leaves_the_click_sound() {
+        let mut s = open(&[(0, 1)], 3);
+        s.click(0);
+        assert_eq!(s.pending_sound.take(), Some(SOUND_CLICK));
+        s.click(1);
+        // A second pick past the key's count makes no sound.
+        assert_eq!(s.pending_sound.take(), None);
     }
 
     #[test]

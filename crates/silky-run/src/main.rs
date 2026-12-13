@@ -398,6 +398,10 @@ fn settled(scene: &silky_runtime::Scene, ms: u64) -> silky_runtime::Scene {
         scene.panels.advance(step);
         scene.bsfx.advance(step);
     }
+    // バタフライシーカー: a screen shown for review has faded in.
+    if let Some(s) = &mut scene.search_select {
+        s.advance(ms.max(silky_runtime::games::butterflyseeker::search::FADE_MS));
+    }
     scene
 }
 
@@ -560,6 +564,8 @@ fn snap(
     let mut title_saved = false;
     let mut selections = 0usize;
     let mut asked = std::collections::HashSet::<(String, usize)>::new();
+    let mut bs_selects = 0;
+    let mut blinks = 0;
     let mut mail_selects = 0usize;
     let mut search_selects = 0usize;
     let mut skips = 0usize;
@@ -695,6 +701,23 @@ fn snap(
                 // Headless: transitions and waits end at once; input polls
                 // see a click now and then so wait-for-click loops end.
                 Some(Pause::Transition(t)) => {
+                    // バタフライシーカー: the bar's title icon blinks; the
+                    // first blink is saved at its first two steps.
+                    if std::mem::take(&mut rt.bs_blink) && blinks == 0 {
+                        blinks += 1;
+                        for (n, ms) in [0u64, 400].into_iter().enumerate() {
+                            let mut frame = renderer.render(&rt.scene, &mut rt.assets)?;
+                            let ui = Ui {
+                                bs_blink: Some(0),
+                                clock: ms,
+                                ..Ui::default()
+                            };
+                            layout.draw(&mut frame, &mut rt.assets, &ui, true, renderer.text())?;
+                            let path = out.join(format!("blink{n}.png"));
+                            write_png(&path, &frame)?;
+                            println!("{}", path.display());
+                        }
+                    }
                     // The course of an effect on the way to a chosen line.
                     if picks.wait_frames > 0
                         && t.live
@@ -1017,6 +1040,29 @@ fn snap(
                         let path = out.join(format!("mailselect{selections}.png"));
                         write_png(&path, &frame)?;
                         println!("{}", path.display());
+                    }
+                    // バタフライシーカー: the first ordinary selections are
+                    // saved with the first bar under the pointer and
+                    // without.
+                    if bs_selects < 3
+                        && !mail
+                        && rt.assets.game().title == silky_format::game::Title::ButterflySeeker
+                    {
+                        bs_selects += 1;
+                        for (suffix, hover) in [("a", None), ("b", Some(0))] {
+                            let scene = settled(&rt.scene, picks.settle);
+                            let mut frame = renderer.render(&scene, &mut rt.assets)?;
+                            let ui = Ui {
+                                choices: rt.choices.clone(),
+                                hover: hover.map(silky_runtime::ui::Button::Choice),
+                                clock: 1000,
+                                ..Ui::default()
+                            };
+                            layout.draw(&mut frame, &mut rt.assets, &ui, false, renderer.text())?;
+                            let path = out.join(format!("select{bs_selects}{suffix}.png"));
+                            write_png(&path, &frame)?;
+                            println!("{}", path.display());
+                        }
                     }
                     let pick = choose.min(rt.choices.len().saturating_sub(1));
                     rt.answer_choice(vm, pick);

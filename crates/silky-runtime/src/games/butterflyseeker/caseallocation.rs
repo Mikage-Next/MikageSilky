@@ -51,9 +51,57 @@ const SLOTS: [(i32, i32); 8] = [
     (697, 463),
     (517, 580),
 ];
-/// The slot of card i. The original chooses at random; this is one fixed
-/// order.
-const SLOT_OF: [usize; 8] = [3, 6, 0, 5, 2, 7, 1, 4];
+/// The look rows of the card overlay in the sheet: none, hover frame,
+/// held frame; each 512 x 360 at this left edge.
+const LOOK_X: u32 = 1639;
+const LOOK_H: u32 = 360;
+/// A held card is half opaque.
+const HELD_ALPHA: u32 = 128;
+/// Seed of the slot draw. The original seeds from the clock; the draw
+/// itself (each card in turn takes a random one of the slots left) is the
+/// same.
+const SLOT_SEED: u32 = 0x0b70_a7c3;
+
+/// Each card in turn takes a random slot of those left.
+fn draw_slots(mut seed: u32) -> [usize; 8] {
+    let mut left: Vec<usize> = (0..8).collect();
+    let mut out = [0; 8];
+    for o in &mut out {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        *o = left.remove(seed as usize % left.len());
+    }
+    out
+}
+
+/// The card picture with a look row of the sheet laid over it and its
+/// opacity set to `alpha` of 255.
+fn card_look(card: &Image, sheet: &Image, look: u32, alpha: u32) -> Arc<Image> {
+    let mut out = card.clone();
+    let (w, h) = (out.width.min(512), out.height.min(LOOK_H));
+    for y in 0..h {
+        for x in 0..w {
+            let sx = LOOK_X + x;
+            let sy = look * LOOK_H + y;
+            if sx >= sheet.width || sy >= sheet.height {
+                continue;
+            }
+            let s = ((sy * sheet.width + sx) * 4) as usize;
+            let d = ((y * out.width + x) * 4) as usize;
+            let a = sheet.rgba[s + 3] as u32;
+            for c in 0..3 {
+                out.rgba[d + c] = ((sheet.rgba[s + c] as u32 * a
+                    + out.rgba[d + c] as u32 * (255 - a))
+                    / 255) as u8;
+            }
+        }
+    }
+    for px in out.rgba.chunks_exact_mut(4) {
+        px[3] = (px[3] as u32 * alpha / 255) as u8;
+    }
+    Arc::new(out)
+}
 /// A waiting card at a quarter of its size, a placed one at a tenth.
 const CARD_W: i32 = 128;
 const CARD_H: i32 = 90;
@@ -105,6 +153,8 @@ pub struct CaseAllocation {
     /// [`super::SKIP_FLAG_AT`]) before the screen opened.
     pub skip_enabled: bool,
     pub shown: bool,
+    /// The slot each card waits in.
+    pub slot_of: [usize; 8],
     #[serde(skip)]
     pub drag: Option<Drag>,
     #[serde(skip)]
@@ -117,6 +167,7 @@ impl CaseAllocation {
     pub fn open(bytes: impl Fn(usize) -> u8) -> Self {
         let mut s = Self {
             shown: true,
+            slot_of: draw_slots(SLOT_SEED),
             ..Self::default()
         };
         for i in 0..COUNT {
@@ -144,7 +195,7 @@ impl CaseAllocation {
     }
 
     fn table_rect(&self, card: usize) -> Rect {
-        let (x, y) = SLOTS[SLOT_OF[card]];
+        let (x, y) = SLOTS[self.slot_of[card]];
         (x, y, CARD_W, CARD_H)
     }
 
@@ -208,8 +259,8 @@ impl CaseAllocation {
             Target::Card(c) => {
                 let from_stack = self.state[c] != 0;
                 // From the table the card keeps its place under the
-                // pointer; from a stack it is held by its middle at full
-                // size.
+                // pointer; from a stack it is held with the pointer
+                // (256, 180) from the top left.
                 let off = if from_stack {
                     (256, 180)
                 } else {
@@ -406,36 +457,55 @@ impl CaseAllocation {
         if let Some(t) = text {
             draw_cells(canvas, t, PROMPT, (left + cap) as f32, 62.0, 32.0, white);
         }
-        // The stacks, then the card on the table, then the held one.
+        // The stacks, then the card on the table, then the held one. A
+        // card under the pointer shows its hover frame; a placed one
+        // grows to the table size while it does.
+        let hovered = match self.hover {
+            Some(Target::Card(c)) if self.drag.is_none() => Some(c),
+            _ => None,
+        };
+        let mut grown = None;
         for side in 0..2 {
             for (n, &c) in self.stacks[side].iter().enumerate() {
                 if self.drag.is_some_and(|d| d.card == c) {
                     continue;
                 }
-                if let Ok(img) = assets.image(CARDS[c]) {
-                    let (x, y) = (STACK_X[side], STACK_Y + STACK_STEP * n as i32);
+                let (x, y) = (STACK_X[side], STACK_Y + STACK_STEP * n as i32);
+                if hovered == Some(c) {
+                    grown = Some((c, x, y));
+                } else if let Ok(img) = assets.image(CARDS[c]) {
                     canvas.draw_scaled(&img, x as f32, y as f32, 0.1);
                 }
+            }
+        }
+        if let Some((c, x, y)) = grown {
+            if let Ok(img) = assets.image(CARDS[c]) {
+                let img = card_look(&img, &sheet, 1, 255);
+                canvas.draw_scaled(&img, x as f32, y as f32, 0.25);
             }
         }
         if let Some(c) = self.current() {
             if self.drag.is_none_or(|d| d.card != c) {
                 if let Ok(img) = assets.image(CARDS[c]) {
                     let (x, y, _, _) = self.table_rect(c);
+                    let img = if hovered == Some(c) {
+                        card_look(&img, &sheet, 1, 255)
+                    } else {
+                        img
+                    };
                     canvas.draw_scaled(&img, x as f32, y as f32, 0.25);
                 }
             }
         }
         if let Some(d) = &self.drag {
             if let Ok(img) = assets.image(CARDS[d.card]) {
-                if d.from_stack {
-                    let (x, y) = (d.x - d.off.0, d.y - d.off.1);
-                    canvas.draw_scaled(&img, x as f32, y as f32, 1.0);
-                } else {
-                    let x = (d.x - d.off.0).clamp(-100, 1180);
-                    let y = (d.y - d.off.1).clamp(-100, 620);
-                    canvas.draw_scaled(&img, x as f32, y as f32, 0.25);
-                }
+                // Held from the table the card shows the hover frame, held
+                // from a stack the held one; both at a quarter size and
+                // half opaque.
+                let img = card_look(&img, &sheet, if d.from_stack { 2 } else { 1 }, HELD_ALPHA);
+                let x = (d.x - d.off.0).clamp(-100, 1180);
+                let y = (d.y - d.off.1).clamp(-100, 620);
+                canvas.draw_scaled(&img, x as f32, y as f32, 0.25);
             }
         }
         self.draw_buttons(canvas, &sheet, assets, text)
@@ -593,5 +663,13 @@ mod tests {
         let s = CaseAllocation::open(bytes);
         assert_eq!(s.stacks, [vec![0], vec![1]]);
         assert_eq!(s.current(), Some(2));
+    }
+
+    #[test]
+    fn every_card_gets_its_own_slot() {
+        let mut slots = draw_slots(SLOT_SEED).to_vec();
+        slots.sort();
+        assert_eq!(slots, (0..8).collect::<Vec<_>>());
+        assert_ne!(draw_slots(1), draw_slots(2));
     }
 }

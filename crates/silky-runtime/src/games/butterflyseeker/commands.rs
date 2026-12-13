@@ -206,9 +206,11 @@ impl Runtime {
             // (n): the staff roll; returns 0, or 1 when the player cut it
             // short.
             (STAFF, _, 1) => self.butterflyseeker_staff(vm, c),
-            // (): five blinks of the click-wait icon, 0.4 s each; the icon
-            // is not drawn here.
+            // (): the title icon of the bar shows pressed and normal in
+            // turn, 0.4 s each, pressed first, five times over 2 s; a
+            // click does not cut it short.
             (PORTRAIT, 15, 0) => {
+                self.bs_blink = true;
                 self.wait_for(crate::host::Pause::Transition(crate::host::Transition {
                     ms: 2000,
                     rule: None,
@@ -302,10 +304,30 @@ impl Runtime {
         let Some(s) = self.scene.search_select.as_mut().filter(|s| s.shown) else {
             return false;
         };
-        if let Some(f) = s.click_at(x, y) {
+        let finish = s.click_at(x, y);
+        self.search_select_sound();
+        if let Some(f) = finish {
             self.finish_search_select(vm, f);
         }
         true
+    }
+
+    /// Plays the sound a click on the search select screen left.
+    fn search_select_sound(&mut self) {
+        let Some(name) = self
+            .scene
+            .search_select
+            .as_mut()
+            .and_then(|s| s.pending_sound.take())
+        else {
+            return;
+        };
+        let _ = self.play(
+            crate::audio::Bus::Effect,
+            silky_format::game::Kind::Effect,
+            super::search::SOUND_CHANNEL,
+            name,
+        );
     }
 
     /// Enter on the search select screen: clicks the area under the
@@ -314,7 +336,9 @@ impl Runtime {
         let Some(s) = self.scene.search_select.as_mut().filter(|s| s.shown) else {
             return false;
         };
-        if let Some(f) = s.click_hover() {
+        let finish = s.click_hover();
+        self.search_select_sound();
+        if let Some(f) = finish {
             self.finish_search_select(vm, f);
         }
         true
@@ -383,6 +407,17 @@ impl Runtime {
         vm: &mut Vm,
         outcome: super::fillblank::Outcome,
     ) -> bool {
+        self.apply_fill_blank_with(vm, outcome, true)
+    }
+
+    /// [`Self::apply_fill_blank`]; with `flash` false (headless) a right
+    /// drop does not flash and hold the finished sentence.
+    fn apply_fill_blank_with(
+        &mut self,
+        vm: &mut Vm,
+        outcome: super::fillblank::Outcome,
+        flash: bool,
+    ) -> bool {
         for (i, v) in outcome.writes {
             vm.set_var_b(i, v);
         }
@@ -395,16 +430,46 @@ impl Runtime {
             );
         }
         let Some(result) = outcome.result else {
+            if let (true, true, Some(s)) = (flash, outcome.flash, &mut self.scene.fill_blank) {
+                s.flash = Some(0);
+            }
             return false;
         };
+        if let (true, true, Some(s)) = (flash, outcome.flash, &mut self.scene.fill_blank) {
+            // The last blank: the finished sentence stays a while.
+            s.flash = Some(0);
+            s.ending = Some(result);
+            s.drag = None;
+            return false;
+        }
+        self.end_fill_blank(vm, result);
+        true
+    }
+
+    /// Takes the puzzle down and returns `result` to the script.
+    pub(crate) fn end_fill_blank(&mut self, vm: &mut Vm, result: i32) {
         if let Some(s) = &mut self.scene.fill_blank {
             s.shown = false;
             s.drag = None;
+            s.flash = None;
+            s.ending = None;
         }
         self.choices.clear();
         self.choice_status.clear();
         vm.push(result);
-        true
+    }
+
+    /// Steps the puzzle's flash by `ms`; the answer when a solved puzzle
+    /// has been held long enough.
+    pub(crate) fn step_fill_blank(&mut self, vm: &mut Vm, ms: u64) -> Option<bool> {
+        let s = self
+            .scene
+            .fill_blank
+            .as_mut()
+            .filter(|s| s.shown && s.busy())?;
+        let result = s.advance(ms)?;
+        self.end_fill_blank(vm, result);
+        Some(true)
     }
 
     fn fill_blank_mut(&mut self) -> Option<&mut super::fillblank::FillBlank> {
@@ -450,7 +515,7 @@ impl Runtime {
     /// Answers the puzzle as a player who knows the answer (headless).
     pub fn answer_fill_blank(&mut self, vm: &mut Vm) {
         if let Some(out) = self.fill_blank_mut().map(|s| s.answer_known()) {
-            self.apply_fill_blank(vm, out);
+            self.apply_fill_blank_with(vm, out, false);
         }
     }
 
@@ -494,6 +559,15 @@ impl Runtime {
     /// on).
     fn apply_notebook(&mut self, event: super::notebook::Event) -> bool {
         use super::notebook::{self, Event};
+        let sound = self.scene.notebook.as_mut().and_then(|n| n.sound.take());
+        if let Some(name) = sound {
+            let _ = self.play(
+                crate::audio::Bus::Effect,
+                silky_format::game::Kind::Effect,
+                notebook::SOUND_CHANNEL,
+                name,
+            );
+        }
         if event != Event::Close {
             return false;
         }

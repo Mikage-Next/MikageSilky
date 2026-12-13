@@ -16,6 +16,7 @@ pub mod notebook_data;
 pub mod omake;
 pub mod overlay;
 pub mod search;
+pub mod select;
 pub mod staff;
 pub mod title;
 pub mod window;

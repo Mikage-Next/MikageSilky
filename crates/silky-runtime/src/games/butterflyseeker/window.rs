@@ -97,6 +97,23 @@ fn column(id: i32) -> u32 {
     }
 }
 
+/// Length of the title icon's blink (5 steps of 400 ms) in milliseconds.
+pub const BLINK_MS: u64 = 2000;
+const BLINK_STEP_MS: u64 = 400;
+
+/// The look of the title icon `elapsed` milliseconds into the blink of
+/// `Game.10.15`: pressed (2) for the first step, then normal (0) and
+/// pressed again, five steps in all; `None` after that.
+pub fn blink_state(elapsed: u64) -> Option<u32> {
+    (elapsed < BLINK_MS).then(|| {
+        if elapsed / BLINK_STEP_MS % 2 == 0 {
+            2
+        } else {
+            0
+        }
+    })
+}
+
 /// The buttons of the bar over their click areas.
 pub struct Bar {
     /// (bar id, click area on screen).
@@ -138,7 +155,12 @@ impl Bar {
                 bar::VOICE => ui.loop_voice,
                 _ => false,
             };
-            let state = ui.state(b, ui.enabled(b), active) as u32;
+            let mut state = ui.state(b, ui.enabled(b), active) as u32;
+            if let (11, Some(t)) = (id, ui.bs_blink) {
+                if let Some(blink) = blink_state(ui.clock.saturating_sub(t)) {
+                    state = blink;
+                }
+            }
             let part = if id == 13 {
                 let (w, h) = CROSS_SIZE;
                 (CROSS.0, CROSS.1 + h * state, w, h)
@@ -220,6 +242,15 @@ mod tests {
         // Half-width letters take half a cell.
         let lines = wrap(&("a".repeat(54) + "b"), cell);
         assert_eq!(lines[0].len(), 54);
+    }
+
+    #[test]
+    fn the_title_icon_blinks_pressed_first_five_times() {
+        assert_eq!(blink_state(0), Some(2));
+        assert_eq!(blink_state(399), Some(2));
+        assert_eq!(blink_state(400), Some(0));
+        assert_eq!(blink_state(1999), Some(2));
+        assert_eq!(blink_state(2000), None);
     }
 
     #[test]
