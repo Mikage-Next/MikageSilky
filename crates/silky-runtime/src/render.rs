@@ -248,6 +248,9 @@ pub struct Renderer {
     pub(crate) effects: crate::games::apeiria::effects::Drawn,
     /// 同級生 Remake: its bitmap fonts, loaded with the first message.
     douk_font: Option<crate::games::doukyuusei::window::Font>,
+    /// バタフライシーカー: the message window picture, by its fill colour
+    /// and mask alpha.
+    bs_window: Option<(([u8; 3], u8), Arc<Image>)>,
 }
 
 impl Renderer {
@@ -280,6 +283,7 @@ impl Renderer {
             faded: HashMap::new(),
             effects: Default::default(),
             douk_font: None,
+            bs_window: None,
         };
         r.set_language(language);
         r
@@ -1157,18 +1161,24 @@ impl Renderer {
             use butterflyseeker::window;
             let parts = assets.image(window::SHEET)?;
             let (color, opacity) = self.window;
-            let rgb = color.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
-            let band = self.tinted(&parts, window::BAND, rgb);
-            let part = (0, 0, band.width, band.height);
+            let fill = color.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+            let mask = window::mask_alpha(opacity);
+            let img = match &self.bs_window {
+                Some((key, img)) if *key == (fill, mask) => img.clone(),
+                _ => {
+                    let img = Arc::new(window::window_image(&parts, fill, mask));
+                    self.bs_window = Some(((fill, mask), img.clone()));
+                    img
+                }
+            };
             canvas.draw_part(
-                &band,
-                part,
+                &img,
+                (0, 0, img.width, img.height),
                 0,
                 window::TOP,
                 false,
-                window::mask_alpha(opacity),
+                255,
             );
-            canvas.draw_part(&parts, window::TEXTURE, 0, window::TOP, false, 255);
             if let (true, Some((body, face))) = (scene.portrait_visible, &scene.portrait) {
                 let img = self.character(assets, body, face.as_deref())?;
                 let img =

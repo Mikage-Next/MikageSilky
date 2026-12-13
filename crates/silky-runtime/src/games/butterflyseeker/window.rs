@@ -1,9 +1,11 @@
 //! The message window of バタフライシーカー, from the executable.
 //!
-//! The window is two 1280 x 253 pieces of `message_p.akb` at the top given
-//! by `/Config/MesWnd/Pos` (467 when not set): the alpha mask in rows 253
-//! to 505, filled with the window colour, and a faint texture in rows 0 to
-//! 252 laid over it as it is. There is no name plate: the name a script
+//! The window is one 1280 x 253 picture built from `message_p.akb` and set
+//! at the top given by `/Config/MesWnd/Pos` (467 when not set). The alpha
+//! mask in rows 253 to 505 gives the window its opacity and is filled with
+//! the window colour; the texture in rows 0 to 252 is blended over that
+//! colour by its own alpha. The window's alpha comes from the mask alone.
+//! There is no name plate: the name a script
 //! gives with `Game.11` is kept for the backlog, and the portrait shows who
 //! speaks. The twelve buttons of the bar are 55 x 48 cells of the same
 //! sheet laid over the click areas of `mes_o.area` (screen pixels; the
@@ -32,6 +34,51 @@ pub const TEXTURE: (u32, u32, u32, u32) = (0, 0, 1280, 253);
 /// to a whole number, from 255.
 pub fn mask_alpha(opacity: f32) -> u8 {
     255 - ((1.0 - opacity.clamp(0.0, 1.0)) * 255.0) as u8
+}
+
+/// One pixel of the window: `tex` is the texture's pixel, `mask_a` the
+/// alpha of the mask's pixel below it. The colour is the fill, with the
+/// texture's colour mixed in by the texture's alpha; the alpha is the
+/// mask's, scaled by `mask_alpha`. The result is straight alpha.
+pub fn window_pixel(fill: [u8; 3], tex: [u8; 4], mask_a: u8, mask_alpha: u8) -> [u8; 4] {
+    let a = tex[3] as u32;
+    let mut out = [0u8; 4];
+    for k in 0..3 {
+        let f = fill[k] as u32 * (255 - a) / 255;
+        let t = tex[k] as u32 * a / 255;
+        out[k] = (f + t) as u8;
+    }
+    out[3] = (mask_alpha as u32 * mask_a as u32 / 255).min(255) as u8;
+    out
+}
+
+/// The whole window as one 1280 x 253 picture, from the sheet `parts`
+/// (`message_p.akb`), filled with `fill` and at `mask_alpha`.
+pub fn window_image(parts: &Image, fill: [u8; 3], mask_alpha: u8) -> Image {
+    let w = BAND.2.min(parts.width);
+    let h = BAND.3.min(parts.height.saturating_sub(BAND.1));
+    let at = |x: u32, y: u32| {
+        let i = ((y * parts.width + x) * 4) as usize;
+        [
+            parts.rgba[i],
+            parts.rgba[i + 1],
+            parts.rgba[i + 2],
+            parts.rgba[i + 3],
+        ]
+    };
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let tex = at(x, TEXTURE.1 + y);
+            let mask = at(x, BAND.1 + y);
+            rgba.extend_from_slice(&window_pixel(fill, tex, mask[3], mask_alpha));
+        }
+    }
+    Image {
+        width: w,
+        height: h,
+        rgba,
+    }
 }
 
 /// The text box on the window layer is (264, 37) to (1020, 197): lines 40
@@ -265,5 +312,38 @@ mod tests {
         assert_eq!(mask_alpha(0.5), 128);
         assert_eq!(mask_alpha(1.0), 255);
         assert_eq!(mask_alpha(0.0), 0);
+    }
+
+    #[test]
+    fn window_pixels_blend_the_texture_over_the_fill() {
+        let black = [0, 0, 0];
+        // No texture: the fill, at the mask's alpha.
+        assert_eq!(
+            window_pixel(black, [200, 100, 50, 0], 255, 128),
+            [0, 0, 0, 128]
+        );
+        // Full texture: its own colour.
+        assert_eq!(
+            window_pixel(black, [200, 100, 50, 255], 255, 128),
+            [200, 100, 50, 128]
+        );
+        // Half texture over black: 128 * 200 / 255 = 100, 128 * 100 / 255 = 50,
+        // 128 * 50 / 255 = 25.
+        assert_eq!(
+            window_pixel(black, [200, 100, 50, 128], 255, 128),
+            [100, 50, 25, 128]
+        );
+        // Half texture over white: 127 + 0 = 127 in each channel.
+        assert_eq!(
+            window_pixel([255; 3], [0, 0, 0, 128], 255, 128),
+            [127, 127, 127, 128]
+        );
+        // The texture's alpha never reaches the window's alpha, and an
+        // empty mask pixel hides the window.
+        assert_eq!(
+            window_pixel(black, [200, 100, 50, 255], 0, 128),
+            [200, 100, 50, 0]
+        );
+        assert_eq!(window_pixel(black, [200, 100, 50, 0], 0, 128), [0, 0, 0, 0]);
     }
 }
