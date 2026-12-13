@@ -5,9 +5,10 @@
 //! mask in rows 253 to 505 gives the window its opacity and is filled with
 //! the window colour; the texture in rows 0 to 252 is blended over that
 //! colour by its own alpha. The window's alpha comes from the mask alone.
-//! There is no name plate: the name a script
-//! gives with `Game.11` is kept for the backlog, and the portrait shows who
-//! speaks. The twelve buttons of the bar are 55 x 48 cells of the same
+//! The name a script gives with `Game.11` is kept
+//! with the line (and the backlog) and drawn as a row of its own above the
+//! speech, in the style of the speech; the portrait shows who speaks too.
+//! The twelve buttons of the bar are 55 x 48 cells of the same
 //! sheet laid over the click areas of `mes_o.area` (screen pixels; the
 //! hide cross at the top right is relative to the window).
 
@@ -97,6 +98,22 @@ pub const TEXT_WIDTH: f32 = TEXT_COLUMNS as f32 * TEXT_CELL;
 /// the line, anything else starts the next line.
 pub const HANGING: &str = "）〕］｝〉》」』】。、・？！”’";
 pub const HANGING_MAX: usize = 2;
+
+/// The speaker's name is a row of its own: a box (262, 6) to (1018, 166)
+/// on the window, the speech box moved up 31 and left 2, with one line of
+/// 28 pixels and no gap above it (the speech lines are 40 apart with the
+/// 12 pixels of gap above the glyphs), so the pen is at (263, 29 below the
+/// window top). The text is the name as the script gives it, in the
+/// speech's font, size and colours, and stays until the next line.
+pub const NAME_LEFT: f32 = 263.0;
+pub const NAME_BASELINE: f32 = TOP as f32 + 29.0;
+
+/// The name row to draw for the speaker the script named: the text and
+/// its pen position (left, baseline), or nothing when there is no name.
+pub fn name_row(name: Option<&str>) -> Option<(&str, f32, f32)> {
+    name.filter(|n| !n.is_empty())
+        .map(|n| (n, NAME_LEFT, NAME_BASELINE))
+}
 
 /// Window portrait: a 1024 pixel square piece of the body picture
 /// (2048 square), left at 512 and top by the picture's first letter, on a
@@ -289,6 +306,18 @@ mod tests {
         // Half-width letters take half a cell.
         let lines = wrap(&("a".repeat(54) + "b"), cell);
         assert_eq!(lines[0].len(), 54);
+    }
+
+    #[test]
+    fn the_name_is_a_row_above_the_speech() {
+        // A line with a speaker gets its name above the first speech line;
+        // a line without one, or with an empty name, gets no row.
+        let (text, left, base) = name_row(Some("検死官")).unwrap();
+        assert_eq!(text, "検死官");
+        assert_eq!((left, base), (263.0, 496.0));
+        assert!(base < TEXT_BASELINE - TEXT_LINE);
+        assert_eq!(name_row(None), None);
+        assert_eq!(name_row(Some("")), None);
     }
 
     #[test]

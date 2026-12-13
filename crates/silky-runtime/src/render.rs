@@ -1188,6 +1188,12 @@ impl Renderer {
             }
             if text {
                 self.draw_text_at(&mut canvas, scene, None, (0, 0));
+                // The speaker's name is a row of its own above the speech.
+                let name = scene.speaker_name.as_deref();
+                if let (Some((name, x, y)), Some(tr)) = (window::name_row(name), &self.text) {
+                    let (dx, dy) = scene.shake;
+                    self.draw_edged(tr, &mut canvas, name, x + dx as f32, y + dy as f32);
+                }
             }
         } else if scene.text.is_some() && window {
             let parts = assets.image("message_p.akb")?;

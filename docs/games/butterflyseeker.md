@@ -63,7 +63,7 @@ Headless, `snap` plays the staff roll through when movies are off (`--xml /Confi
 
 Headless, the notebook is opened and closed at once, as a player might, and `snap` saves `notebook1.png` and `notebook2.png`. The case allocation is used only in `S06_14_B`, in chapter 6, which `snap` reaches with the long `--path` given under "Skip and chapter 6".
 
-The message window, text, portrait, button bar, click-wait icon and title menu are laid out from the executable's own set-up code, not from the shared layout of other games: the window is the 253-row band of `message_p.akb` at y 467 (one picture: the faint texture over the window colour, its opacity from the mask at 50 percent, which matches the original under Wine), the text box is 27 cells of 28 px by 4 lines of 40 px starting at x 265, bold with a black ring, and a closing mark may hang past the right edge (two at most). There is no name plate; the portrait shows who speaks, at (-144, 360) at half scale. 10.15 blinks the title icon of the bar, not a separate picture. The first line's baseline (y 539) assumes the ascent of the game's font and the normal choice screen (`CNormalSelect`) is its own: up to four bars of `message_p.akb` (720 x 76, 84 apart, centred vertically), hover look, `ses_001.wav` on click, a 15 frame fade-in, the label centred in the bar. Five or more options (a page with arrows) are not drawn because no script has them. Nothing has been checked under Wine; `wine-predictions.md` in the notes lists what to measure.
+The message window, text, portrait, button bar, click-wait icon and title menu are laid out from the executable's own set-up code, not from the shared layout of other games: the window is the 253-row band of `message_p.akb` at y 467 (one picture: the faint texture over the window colour, its opacity from the mask at 50 percent, which matches the original under Wine), the text box is 27 cells of 28 px by 4 lines of 40 px starting at x 265, bold with a black ring, and a closing mark may hang past the right edge (two at most). The speaker's name (`Game.11`) is a row of its own above the speech: the same bold white text with the black ring, pen at (263, 29) below the window top, one 28 px line, drawn when the line starts and kept until the next line; lines without a speaker have no row. This matches the original under Wine. The portrait also shows who speaks, at (-144, 360) at half scale. 10.15 blinks the title icon of the bar, not a separate picture. The first line's baseline (y 539) assumes the ascent of the game's font and the normal choice screen (`CNormalSelect`) is its own: up to four bars of `message_p.akb` (720 x 76, 84 apart, centred vertically), hover look, `ses_001.wav` on click, a 15 frame fade-in, the label centred in the bar. Five or more options (a page with arrows) are not drawn because no script has them. Nothing has been checked under Wine; `wine-predictions.md` in the notes lists what to measure.
 
 ## Skip and chapter 6
 
@@ -99,7 +99,8 @@ Addresses in `ButterflySeeker.exe` 1.0.1.0 as linked (image base 0x400000). The 
 | --- | --- |
 | `Game` dispatcher (class 29; the command is in `edi` at 0x48b29d) | 0x48b270 |
 | `Game.10`, portrait | 0x48b640 |
-| `Game.11`, name plate | 0x48b880 |
+| `Game.11`, speaker name (kept with the line and the backlog) | 0x48b880 |
+| Name row drawn at the start of a line (message window method, box 262, 6) | 0x465f00 |
 | `Game.12`, background and difference pictures | 0x48b990 |
 | `Game.13`, standing characters | 0x48bd70 |
 | `Game.14`, auto save point | 0x48c410 |
