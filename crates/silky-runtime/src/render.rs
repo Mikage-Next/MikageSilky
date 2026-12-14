@@ -881,6 +881,8 @@ impl Renderer {
             let jolt = scene.jolts.get(slot).copied().unwrap_or_default();
             let (dx, top) = if self.title.is_apeiria() {
                 crate::games::apeiria::characters::place(*slot, &c.body, s)
+            } else if self.title == Title::ButterflySeeker {
+                crate::games::butterflyseeker::figures::place(*slot, &c.body, c.scale)
             } else {
                 (slot_layout(*slot).0, 300.0 - 700.0 * s)
             };

@@ -9,6 +9,7 @@
 pub mod caseallocation;
 pub mod cgdata;
 pub(crate) mod commands;
+pub mod figures;
 pub mod fillblank;
 pub mod fillblank_data;
 pub mod notebook;

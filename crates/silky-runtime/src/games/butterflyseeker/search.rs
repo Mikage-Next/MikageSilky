@@ -40,11 +40,17 @@ const SOLVE_RECT: (i32, i32, u32, u32) = (942, 679, 72, 30);
 const SOLVE_SRC: (u32, u32) = (708, 624);
 const SKIP_RECT: (i32, i32, u32, u32) = (1026, 679, 72, 30);
 const SKIP_SRC: (u32, u32) = (780, 624);
-/// The question bar: source (400 wide, 48 high), caps of 24 pixels.
-const BAR_SRC: (u32, u32, u32, u32) = (1113, 567, 400, 48);
-const BAR_CAP: u32 = 24;
+/// The question bar: caps of 71 pixels, a one pixel column in between,
+/// 100 high, at the top of the screen.
+const QUESTION_SRC_Y: u32 = 693;
+const QUESTION_H: u32 = 100;
+const QUESTION_CAP: i32 = 71;
+const QUESTION_CELL: i32 = 32;
+const QUESTION_BASE: f32 = 62.0;
 const QUESTION_SIZE: f32 = 32.0;
 const OPTION_SIZE: f32 = 18.0;
+/// Glyph size of the option text inside its 18 pixel cells.
+const OPTION_GLYPH: f32 = 14.0;
 
 /// The three bubble classes by the label's length: (source x, width,
 /// height, text top). The three looks (normal, hover, picked) lie below
@@ -55,7 +61,7 @@ const CLASSES: [(u32, i32, i32, i32); 3] =
 /// more the big one; text is 18 pixels, in a box 360 wide.
 const CLASS_CELLS: [usize; 2] = [20, 40];
 const TEXT_BOX: i32 = 360;
-const OPTION_ASCENT: i32 = 15;
+const OPTION_ASCENT: i32 = 14;
 /// Where the bubbles go: by how many options the screen was opened with
 /// (3 to 6), the top left of the bubble of option number N.
 const PLACES: [&[(i32, i32)]; 4] = [
@@ -401,29 +407,30 @@ impl SearchSelect {
         let sheet = assets.image(SHEET)?;
         // Every layer fades in together, over 15 frames.
         let a = (self.age.min(FADE_MS) * 255 / FADE_MS) as u8;
+        // The scene is dimmed under everything.
+        canvas.fill(0, 0, 1280, 720, [0, 0, 0, (127 * a as u32 / 255) as u8]);
         super::fillblank::draw_panel(canvas, assets, &sheet, a)?;
         let white = [255, 255, 255, a];
-        // The question in its bar, wide enough for the characters.
-        let chars = self.question.chars().count() as i32;
-        let width = (chars * 32 + 142).clamp(2 * BAR_CAP as i32, 1240);
-        let (sx, sy, sw, sh) = BAR_SRC;
-        let left = (1280 - width) / 2;
-        let top = 20;
-        canvas.draw_part(&sheet, (sx, sy, BAR_CAP, sh), left, top, false, a);
-        for dx in 0..(width - 2 * BAR_CAP as i32) {
-            let src = (sx + BAR_CAP, sy, 1, sh);
-            canvas.draw_part(&sheet, src, left + BAR_CAP as i32 + dx, top, false, a);
+        // The question in the glowing bar, a cell of 32 pixels a
+        // character, the bar 142 wider than the text, centred.
+        let cells = label_cells(&self.question) as i32;
+        let left = (1280 - (cells * QUESTION_CELL + 2 * QUESTION_CAP)) / 2;
+        let cap = QUESTION_CAP;
+        let mut bar = |x: u32, w: u32, at: i32| {
+            canvas.draw_part(&sheet, (x, QUESTION_SRC_Y, w, QUESTION_H), at, 0, false, a)
+        };
+        bar(103, cap as u32, left);
+        for dx in 0..cells * QUESTION_CELL {
+            bar(174, 1, left + cap + dx);
         }
-        let src = (sx + sw - BAR_CAP, sy, BAR_CAP, sh);
-        canvas.draw_part(&sheet, src, left + width - BAR_CAP as i32, top, false, a);
+        bar(195, cap as u32, left + cap + cells * QUESTION_CELL);
         if let Some(t) = text {
-            let w = t.width(&self.question, QUESTION_SIZE);
-            let x = (1280.0 - w) / 2.0;
-            t.draw_plain(
+            super::fillblank::draw_cells(
                 canvas,
+                t,
                 &self.question,
-                x,
-                top as f32 + 34.0,
+                (left + cap) as f32,
+                QUESTION_BASE,
                 QUESTION_SIZE,
                 white,
             );
@@ -464,13 +471,13 @@ impl SearchSelect {
                 };
                 for (row, line) in lines.iter().enumerate() {
                     let base = y + text_top + row as i32 * OPTION_SIZE as i32 + OPTION_ASCENT;
-                    t.with_fixed_cells(1.0, |t| {
+                    t.with_fixed_cells(OPTION_SIZE / OPTION_GLYPH, |t| {
                         t.draw_bold_edged(
                             canvas,
                             line,
                             (x + left) as f32,
                             base as f32,
-                            OPTION_SIZE,
+                            OPTION_GLYPH,
                             white,
                             [0, 0, 0, a],
                         )
