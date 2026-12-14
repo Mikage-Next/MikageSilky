@@ -40,7 +40,8 @@ pub const COUNT: usize = 8;
 /// Byte 10 + i: 0 not placed, 1 on the left, 2 on the right.
 const STATE_AT: usize = 10;
 
-/// Where a card waits, top left, by slot.
+/// Where a card waits, top left, by slot. Only the cards not up next lie
+/// there, at a quarter size, and only for show.
 const SLOTS: [(i32, i32); 8] = [
     (444, 153),
     (599, 95),
@@ -103,8 +104,11 @@ fn card_look(card: &Image, sheet: &Image, look: u32, alpha: u32) -> Arc<Image> {
     Arc::new(out)
 }
 /// A waiting card at a quarter of its size, a placed one at a tenth.
-const CARD_W: i32 = 128;
-const CARD_H: i32 = 90;
+const THUMB_TABLE_SCALE: f32 = 0.25;
+/// The card up next (and any held card) at full size, 512 x 360, with its
+/// top left here; it is the area the pointer takes it up from.
+const CURRENT_RECT: Rect = (384, 180, 512, 360);
+const CARD_W: i32 = 512;
 const THUMB_W: i32 = 51;
 const THUMB_H: i32 = 36;
 /// Left edge of the stacks, top of the first, step.
@@ -194,9 +198,14 @@ impl CaseAllocation {
         self.all_placed()
     }
 
-    fn table_rect(&self, card: usize) -> Rect {
-        let (x, y) = SLOTS[self.slot_of[card]];
-        (x, y, CARD_W, CARD_H)
+    /// Where a card lies when it is up next: large in the middle.
+    fn table_rect(&self, _card: usize) -> Rect {
+        CURRENT_RECT
+    }
+
+    /// The small copy of a card waiting on the table.
+    fn slot_pos(&self, card: usize) -> (i32, i32) {
+        SLOTS[self.slot_of[card]]
     }
 
     /// The thumbnail of a placed card.
@@ -259,8 +268,9 @@ impl CaseAllocation {
             Target::Card(c) => {
                 let from_stack = self.state[c] != 0;
                 // From the table the card keeps its place under the
-                // pointer; from a stack it is held with the pointer
-                // (256, 180) from the top left.
+                // pointer; from a stack it grows to full size and is held
+                // with the pointer in its middle, (256, 180) from the top
+                // left.
                 let off = if from_stack {
                     (256, 180)
                 } else {
@@ -281,7 +291,7 @@ impl CaseAllocation {
     }
 
     /// Which side a drag at its present place would drop on: 0 left,
-    /// 1 right. The test is on the middle of a 128 x 90 card at the
+    /// 1 right. The test is on the middle of a 512 x 360 card at the
     /// pointer less the offset.
     pub fn side_of(d: &Drag) -> usize {
         let left = (d.x - d.off.0).clamp(-100, 1180);
@@ -458,14 +468,25 @@ impl CaseAllocation {
         if let Some(t) = text {
             draw_cells(canvas, t, PROMPT, (left + cap) as f32, 62.0, 32.0, white);
         }
-        // The stacks, then the card on the table, then the held one. A
-        // card under the pointer shows its hover frame; a placed one
-        // grows to the table size while it does.
+        // The cards waiting on the table, the stacks, then the card up
+        // next, then the held one. A card under the pointer shows its
+        // hover frame; a placed one grows to the small table size while
+        // it does.
         let hovered = match self.hover {
             Some(Target::Card(c)) if self.drag.is_none() => Some(c),
             _ => None,
         };
         let mut grown = None;
+        let current = self.current();
+        for c in 0..COUNT {
+            if self.state[c] == 0 && Some(c) != current {
+                if let Ok(img) = assets.image(CARDS[c]) {
+                    let (x, y) = self.slot_pos(c);
+                    let img = card_look(&img, &sheet, 0, 255);
+                    canvas.draw_scaled(&img, x as f32, y as f32, THUMB_TABLE_SCALE);
+                }
+            }
+        }
         for side in 0..2 {
             for (n, &c) in self.stacks[side].iter().enumerate() {
                 if self.drag.is_some_and(|d| d.card == c) {
@@ -475,6 +496,7 @@ impl CaseAllocation {
                 if hovered == Some(c) {
                     grown = Some((c, x, y));
                 } else if let Ok(img) = assets.image(CARDS[c]) {
+                    let img = card_look(&img, &sheet, 0, 255);
                     canvas.draw_scaled(&img, x as f32, y as f32, 0.1);
                 }
             }
@@ -482,31 +504,27 @@ impl CaseAllocation {
         if let Some((c, x, y)) = grown {
             if let Ok(img) = assets.image(CARDS[c]) {
                 let img = card_look(&img, &sheet, 1, 255);
-                canvas.draw_scaled(&img, x as f32, y as f32, 0.25);
+                canvas.draw_scaled(&img, x as f32, y as f32, THUMB_TABLE_SCALE);
             }
         }
-        if let Some(c) = self.current() {
+        if let Some(c) = current {
             if self.drag.is_none_or(|d| d.card != c) {
                 if let Ok(img) = assets.image(CARDS[c]) {
                     let (x, y, _, _) = self.table_rect(c);
-                    let img = if hovered == Some(c) {
-                        card_look(&img, &sheet, 1, 255)
-                    } else {
-                        img
-                    };
-                    canvas.draw_scaled(&img, x as f32, y as f32, 0.25);
+                    let img = card_look(&img, &sheet, u32::from(hovered == Some(c)), 255);
+                    canvas.draw_scaled(&img, x as f32, y as f32, 1.0);
                 }
             }
         }
         if let Some(d) = &self.drag {
             if let Ok(img) = assets.image(CARDS[d.card]) {
                 // Held from the table the card shows the hover frame, held
-                // from a stack the held one; both at a quarter size and
-                // half opaque.
+                // from a stack the held one; both at full size and half
+                // opaque.
                 let img = card_look(&img, &sheet, if d.from_stack { 2 } else { 1 }, HELD_ALPHA);
                 let x = (d.x - d.off.0).clamp(-100, 1180);
                 let y = (d.y - d.off.1).clamp(-100, 620);
-                canvas.draw_scaled(&img, x as f32, y as f32, 0.25);
+                canvas.draw_scaled(&img, x as f32, y as f32, 1.0);
             }
         }
         self.draw_buttons(canvas, &sheet, assets, text)
@@ -590,11 +608,11 @@ mod tests {
             off,
             from_stack: false,
         };
-        assert_eq!(CaseAllocation::side_of(&d(300, (64, 45))), 0);
-        assert_eq!(CaseAllocation::side_of(&d(900, (64, 45))), 1);
+        assert_eq!(CaseAllocation::side_of(&d(300, (256, 180))), 0);
+        assert_eq!(CaseAllocation::side_of(&d(900, (256, 180))), 1);
         // Middle at 639 is still left, at 640 right.
-        assert_eq!(CaseAllocation::side_of(&d(639, (64, 45))), 0);
-        assert_eq!(CaseAllocation::side_of(&d(640, (64, 45))), 1);
+        assert_eq!(CaseAllocation::side_of(&d(639, (256, 180))), 0);
+        assert_eq!(CaseAllocation::side_of(&d(640, (256, 180))), 1);
     }
 
     #[test]
