@@ -708,13 +708,16 @@ impl Runtime {
             vm.push(result);
             return;
         }
-        // 先輩が私の妄想にドージンする and きまぐれテンプテーション: the
-        // result is the option's own number plus one, so the scripts tell
-        // the options apart when some are hidden. Elsewhere the numbers run
-        // 0, 1, 2... and the place in the list is used.
+        // 先輩が私の妄想にドージンする, きまぐれテンプテーション and
+        // バタフライシーカー: the result is the option's own number plus
+        // one, so the scripts tell the options apart when some are hidden.
+        // Elsewhere the numbers run 0, 1, 2... and the place in the list is
+        // used.
         if matches!(
             self.assets.game().title,
-            silky_format::game::Title::Doujin | silky_format::game::Title::Kimaten1
+            silky_format::game::Title::Doujin
+                | silky_format::game::Title::Kimaten1
+                | silky_format::game::Title::ButterflySeeker
         ) {
             if let Some(&n) = self.option_numbers.get(index) {
                 vm.push(n + 1);
