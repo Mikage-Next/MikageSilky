@@ -22,7 +22,7 @@ A cross-platform reimplementation of the Silky's engine (the "Silky Engine" used
 | 同級生 Remake (Steam, English and Chinese) | Title, the hero's room, the hours dial, the walking maps with map jump and place labels, conversations and selections, the flag list with its jump, the menu's slide, name entry with keys and paste, character picker, save and load with comments, hint bars in the GDI font, backlog, settings, the extras (album, memory reel, music, comments) | Other place screens; marked selection options, the settings screen's fade-in and the new keyboard input not yet compared with the game; the GDI font is the frontend's TrueType face standing in for SimHei |
 | Other Silky Engine games | Not tested; they run on the shared engine and the common commands | Each game adds its own engine commands, which are reported until added (see [docs/adding-a-game.md](docs/adding-a-game.md)) |
 
-Desktop: Windows first; macOS and Linux build and pass the tests in CI. Android and iOS apps are built too, but not yet tried on devices ([docs/mobile.md](docs/mobile.md)). Details per game are in [docs/games.md](docs/games.md), shared engine features in [docs/features.md](docs/features.md).
+Desktop: Windows first; macOS and Linux build and pass the tests in CI. Android and iOS apps are built too; Android was tried in an emulator, neither on real devices yet ([docs/mobile.md](docs/mobile.md)). Details per game are in [docs/games.md](docs/games.md), shared engine features in [docs/features.md](docs/features.md).
 
 ## Getting started
 

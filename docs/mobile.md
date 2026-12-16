@@ -41,7 +41,7 @@ On the game list a drag scrolls and Back leaves the language choice. When a game
 - No on-screen keyboard: name entry keeps its default name, and there is no paste.
 - No mouse wheel, so the backlog opens only from the game's own button where it has one.
 - Movies in ASF files (先輩が私の妄想にドージンする) are skipped, as in builds without the `ffmpeg` feature.
-- Only tried on the desktop with a mouse so far; first runs on devices may turn up problems.
+- Tried in an Android emulator (game list, a game's title and story, leaving and coming back) and on the desktop with a mouse, not yet on phones or on iOS.
 
 ## Building
 
@@ -52,6 +52,6 @@ tools/mobile/android.sh    # target/mobile/silky-player.apk
 tools/mobile/ios.sh        # target/mobile/silky-player.ipa (macOS with Xcode)
 ```
 
-`android.sh` needs the Rust target `aarch64-linux-android`, `cargo-ndk`, an Android SDK with build-tools and a platform (`ANDROID_HOME`) and its NDK (`ANDROID_NDK_HOME`). It signs with the keystore in `ANDROID_KEYSTORE` (or `ANDROID_KEYSTORE_BASE64`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (default `silky`) and `ANDROID_KEY_PASSWORD`; without one it makes a throwaway key, and that APK can't be installed over one signed with another key. `ios.sh` needs the target `aarch64-apple-ios` and signs ad hoc only.
+`android.sh` needs the Rust target `aarch64-linux-android`, `cargo-ndk`, an Android SDK with build-tools and a platform (`ANDROID_HOME`) and its NDK (`ANDROID_NDK_HOME`). It signs with the keystore in `ANDROID_KEYSTORE` (or `ANDROID_KEYSTORE_BASE64`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (default `silky`) and `ANDROID_KEY_PASSWORD`; `ANDROID_ABIS` picks the ABIs (default `arm64-v8a`, add `x86_64` for an emulator). Without a keystore it makes a throwaway key, and that APK can't be installed over one signed with another key. `ios.sh` needs the target `aarch64-apple-ios` and signs ad hoc only.
 
 The [release workflow](../.github/workflows/release.yml) runs both, together with the desktop builds, when a `v*` tag is pushed, and opens a draft release with the files. It reads the same keystore settings from the repository's secrets.

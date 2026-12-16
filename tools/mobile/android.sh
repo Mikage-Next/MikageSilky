@@ -13,6 +13,7 @@
 #   ANDROID_KEYSTORE_PASSWORD its password
 #   ANDROID_KEY_ALIAS         the key (default: silky)
 #   ANDROID_KEY_PASSWORD      the key's password (default: the keystore's)
+# ANDROID_ABIS picks the ABIs (default arm64-v8a; x86_64 for an emulator).
 # Without a keystore the APK is signed with a new throwaway key, so it can't
 # be installed over a build signed with another key.
 set -euo pipefail
@@ -38,7 +39,9 @@ rm -rf "$work"
 mkdir -p "$work/apk/lib" "$(dirname "$out")"
 
 cd "$root"
-cargo ndk -t arm64-v8a -P 26 -o "$work/apk/lib" build -p silky-mobile --lib --release --locked
+abis=()
+for abi in ${ANDROID_ABIS:-arm64-v8a}; do abis+=(-t "$abi"); done
+cargo ndk "${abis[@]}" -P 26 -o "$work/apk/lib" build -p silky-mobile --lib --release --locked
 
 "$tools/aapt2" compile --dir "$app/res" -o "$work/res.zip"
 "$tools/aapt2" link -o "$work/unaligned.apk" -I "$platform/android.jar" \

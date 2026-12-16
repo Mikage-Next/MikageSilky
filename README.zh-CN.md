@@ -22,7 +22,7 @@
 | 《同級生 Remake》（Steam 版，英文和中文） | 标题、主角房间、小时转盘、带地图跳转和地点标签的行走地图、对话和选项、旗标列表及其跳转、菜单的滑出、名字输入（含按键和粘贴）、角色选择画面、带备注的存档/读档、以 GDI 字体绘制的提示栏、回想记录、设置、鉴赏模式（相册、回忆片段、音乐、留言） | 其他地点画面；带标记的选项、设置画面的淡入和新的键盘输入尚未与原版对照；GDI 字体由前端的 TrueType 字体代替 SimHei |
 | 其他 Silky Engine 游戏 | 尚未测试；可以用共用的引擎和通用命令运行 | 每个游戏都会加入自己的引擎命令，加入之前会被报告出来（见 [docs/adding-a-game.zh-CN.md](docs/adding-a-game.zh-CN.md)） |
 
-桌面端首先支持 Windows；macOS 和 Linux 在 CI 中可以构建并通过测试。也会构建 Android 和 iOS 应用，但还没有在真机上试过（[docs/mobile.zh-CN.md](docs/mobile.zh-CN.md)）。各游戏的详细情况见 [docs/games.zh-CN.md](docs/games.zh-CN.md)，共用的引擎功能见 [docs/features.zh-CN.md](docs/features.zh-CN.md)。
+桌面端首先支持 Windows；macOS 和 Linux 在 CI 中可以构建并通过测试。也会构建 Android 和 iOS 应用；Android 在模拟器上试过，两者都还没有在真机上试过（[docs/mobile.zh-CN.md](docs/mobile.zh-CN.md)）。各游戏的详细情况见 [docs/games.zh-CN.md](docs/games.zh-CN.md)，共用的引擎功能见 [docs/features.zh-CN.md](docs/features.zh-CN.md)。
 
 ## 开始使用
 

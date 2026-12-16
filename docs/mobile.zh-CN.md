@@ -41,7 +41,7 @@
 - 没有屏幕键盘：名字输入只能用默认名字，也不能粘贴。
 - 没有鼠标滚轮，回想记录只能用游戏自己的按钮（如果有）打开。
 - ASF 格式的影片（先輩が私の妄想にドージンする）会被跳过，与不带 `ffmpeg` 功能的构建相同。
-- 目前只在桌面上用鼠标试过，在真机上第一次运行可能还会遇到问题。
+- 在 Android 模拟器（游戏列表、游戏的标题和剧情、切到后台再回来）和桌面上用鼠标试过，还没有在手机和 iOS 上试过。
 
 ## 构建
 
@@ -52,6 +52,6 @@ tools/mobile/android.sh    # target/mobile/silky-player.apk
 tools/mobile/ios.sh        # target/mobile/silky-player.ipa（需要装有 Xcode 的 macOS）
 ```
 
-`android.sh` 需要 Rust 目标 `aarch64-linux-android`、`cargo-ndk`、带 build-tools 和 platform 的 Android SDK（`ANDROID_HOME`）以及 NDK（`ANDROID_NDK_HOME`）。签名用的 keystore 由 `ANDROID_KEYSTORE`（或 `ANDROID_KEYSTORE_BASE64`）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`（默认 `silky`）和 `ANDROID_KEY_PASSWORD` 指定；没有的话会生成一次性的密钥，这样的 APK 不能覆盖安装用其他密钥签名的版本。`ios.sh` 需要目标 `aarch64-apple-ios`，只做 ad hoc 签名。
+`android.sh` 需要 Rust 目标 `aarch64-linux-android`、`cargo-ndk`、带 build-tools 和 platform 的 Android SDK（`ANDROID_HOME`）以及 NDK（`ANDROID_NDK_HOME`）。签名用的 keystore 由 `ANDROID_KEYSTORE`（或 `ANDROID_KEYSTORE_BASE64`）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`（默认 `silky`）和 `ANDROID_KEY_PASSWORD` 指定；`ANDROID_ABIS` 选择 ABI（默认 `arm64-v8a`，模拟器可加上 `x86_64`）。没有 keystore 的话会生成一次性的密钥，这样的 APK 不能覆盖安装用其他密钥签名的版本。`ios.sh` 需要目标 `aarch64-apple-ios`，只做 ad hoc 签名。
 
 推送 `v*` 标签时，[发布工作流](../.github/workflows/release.yml) 会运行这两个脚本和桌面端的构建，并创建一个附带这些文件的 Release 草稿。它从仓库的 secrets 读取同样的 keystore 设置。
