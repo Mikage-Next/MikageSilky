@@ -351,6 +351,8 @@ pub struct Runtime {
     /// きまぐれテンプテーション: the pause being started blinks the notebook
     /// button of the message window (`Game.10` sub 15).
     pub k1_blink: bool,
+    /// バタフライシーカー: the wait that begins blinks the bar's title icon.
+    pub bs_blink: bool,
     /// きまぐれテンプテーション: the pause being started is a wait that
     /// Enter, Ctrl or a click ends at once (`Game.1000`).
     pub k1_keywait: bool,
@@ -493,6 +495,7 @@ impl Runtime {
             k1_notices: Default::default(),
             k1_title_extras: false,
             k1_blink: false,
+            bs_blink: false,
             k1_keywait: false,
             k1_hold: false,
             jump_scene_skip: false,
@@ -595,7 +598,7 @@ impl Runtime {
     }
 
     /// Whether the staff roll is running.
-    pub(crate) fn rolling(&self) -> bool {
+    pub fn rolling(&self) -> bool {
         matches!(self.then, Some(FollowUp::EndRoll | FollowUp::EndStaff(_)))
     }
 
@@ -625,6 +628,12 @@ impl Runtime {
     /// a script wrote it.
     pub(crate) fn scene_skip(&self) -> bool {
         scene_skip_on(&self.xml, self.jump_scene_skip)
+    }
+
+    /// Whether a script wrote the scene skip setting on, which is all the
+    /// executable of バタフライシーカー looks at.
+    pub(crate) fn scene_skip_setting(&self) -> bool {
+        scene_skip_set(&self.xml)
     }
 
     /// Sets a configuration value.
@@ -684,6 +693,15 @@ impl Runtime {
             self.answer_fill_blank(vm);
             return;
         }
+        if self.case_allocation_up() {
+            self.answer_case_allocation(vm);
+            return;
+        }
+        // The notebook returns nothing: a player looked and closed it.
+        if self.notebook_up() {
+            self.close_notebook();
+            return;
+        }
         // The mail forward screen answers with the mail picked.
         if let Some(ms) = self.scene.mail_select.as_mut().filter(|m| m.shown) {
             let result = ms.answer(index);
@@ -691,13 +709,16 @@ impl Runtime {
             vm.push(result);
             return;
         }
-        // 先輩が私の妄想にドージンする and きまぐれテンプテーション: the
-        // result is the option's own number plus one, so the scripts tell
-        // the options apart when some are hidden. Elsewhere the numbers run
-        // 0, 1, 2... and the place in the list is used.
+        // 先輩が私の妄想にドージンする, きまぐれテンプテーション and
+        // バタフライシーカー: the result is the option's own number plus
+        // one, so the scripts tell the options apart when some are hidden.
+        // Elsewhere the numbers run 0, 1, 2... and the place in the list is
+        // used.
         if matches!(
             self.assets.game().title,
-            silky_format::game::Title::Doujin | silky_format::game::Title::Kimaten1
+            silky_format::game::Title::Doujin
+                | silky_format::game::Title::Kimaten1
+                | silky_format::game::Title::ButterflySeeker
         ) {
             if let Some(&n) = self.option_numbers.get(index) {
                 vm.push(n + 1);
@@ -1722,6 +1743,22 @@ impl Host for Runtime {
                         }
                     }
                 }
+                // バタフライシーカー: a line's text is on the stack when the
+                // script stops the music before showing it (`Music.2`); the
+                // executable keeps the text apart, so it stays for the next
+                // `MesWnd.3`.
+                if title == Title::ButterflySeeker
+                    && class == MUSIC
+                    && sub == sound::STOP
+                    && args.len() > 1
+                    && args[..args.len() - 1]
+                        .iter()
+                        .all(|a| matches!(a, Value::Str(_)))
+                {
+                    let text: String = args.iter().filter_map(Value::as_str).collect();
+                    self.pending_text = Some(text);
+                    args = vec![args[args.len() - 1].clone()];
+                }
                 if matches!(class, MUSIC | EFFECT | VOICE)
                     || (class == HEFFECT && engine.heffect_sounds)
                 {
@@ -1734,6 +1771,15 @@ impl Host for Runtime {
                     if let Some(changed) = crate::flag::call(&mut self.system.flags, vm, sub, &args)
                     {
                         self.system_changed |= changed;
+                        self.handled += 1;
+                        return Ok(Flow::Continue);
+                    }
+                }
+                if class == SAVE && title == Title::ButterflySeeker {
+                    if let Some(r) = self.scene.store.records_call(vm, sub, &args) {
+                        if let Some(v) = r {
+                            vm.push(v);
+                        }
                         self.handled += 1;
                         return Ok(Flow::Continue);
                     }
@@ -1797,6 +1843,9 @@ impl Host for Runtime {
                     Title::Kimaten1 => crate::games::kimaten1::commands::nothing_to_do(class, sub),
                     Title::Nanairo => crate::games::nanairo::commands::nothing_to_do(class, sub),
                     Title::Doujin => crate::games::doujin::commands::nothing_to_do(class, sub),
+                    Title::ButterflySeeker => {
+                        crate::games::butterflyseeker::commands::nothing_to_do(class, sub)
+                    }
                     // Select.0(-1): the engine readies the layers its
                     // selection bars are drawn on.
                     Title::Doukyuusei => class == native::SELECT && sub == 0,

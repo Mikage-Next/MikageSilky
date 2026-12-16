@@ -19,8 +19,9 @@ The engine of five programs, all linked with Visual Studio 2013. Read from the e
 
 The size of `nanairo.exe` is not recorded yet. Its engine calls that return a value match the table below; its `Game` commands are described in [nanairo.md](../games/nanairo.md).
 
-`ButterflySeeker.exe` is 2,535,424 bytes in 1.0.1.0 and 2,954,240 in 1.0.2.0 (the latter not read). Its engine calls match the table below call by call: `Sprite.1` on layer 5 as the button-sheet store, `BackLog.3`, `BackLog.4` to `BackLog.7`, `Movie.0` to `Movie.3` as in 2017, `OneMes.5`, `Save.3` and `HEffect` as `Effect`. Three differences, read from 1.0.1.0:
+`ButterflySeeker.exe` is 2,535,424 bytes in 1.0.1.0 and 2,954,240 in 1.0.2.0 (the latter not read). Its engine calls match the table below call by call: `Sprite.1` on layer 5 as the button-sheet store, `BackLog.3`, `BackLog.4` to `BackLog.7`, `Movie.0` to `Movie.3` as in 2017, `OneMes.5`, `Save.3` and `HEffect` as `Effect`. Four differences, read from 1.0.1.0:
 
+- `Save.2`, `Save.4`, `Save.5` and `Save.6` keep records of the script's string variables (`H`) by table and key, not one number (`Save.4(table, key, count, from)` stores `count` values of `H`, `Save.2(table, key, to)` copies them back and returns whether there was a record, `Save.5(table, key)` and `Save.6(key)` delete). `BackLog.0` to `BackLog.2`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0`, `OneMes.2` and `Ui.2` to `Ui.4` do nothing.
 - `Save.8` returns nothing here (no script of the game uses it).
 - `Sprite.12` (layer) returns a value here (its scripts do not use it).
 - `START.MES` creates layer 5 with `Sprite.0(4048, 2048, 5)`, so the store is 2048 wide and 4048 tall, not square.

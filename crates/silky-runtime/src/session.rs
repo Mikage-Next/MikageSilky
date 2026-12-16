@@ -763,6 +763,9 @@ impl Session {
                         if std::mem::take(&mut self.rt.k1_blink) {
                             self.ui.k1_blink = Some(self.ui.clock);
                         }
+                        if std::mem::take(&mut self.rt.bs_blink) {
+                            self.ui.bs_blink = Some(self.ui.clock);
+                        }
                         // A live wait shows the train on its way.
                         if let (true, Some(train)) = (t.live, &mut self.rt.scene.train) {
                             train.progress(0, t.ms);
@@ -826,7 +829,9 @@ impl Session {
                         // clicks on its own rows.
                         let mail = self.rt.scene.mail_select.as_ref().is_some_and(|m| m.shown)
                             || self.rt.search_select_up()
-                            || self.rt.fill_blank_up();
+                            || self.rt.fill_blank_up()
+                            || self.rt.case_allocation_up()
+                            || self.rt.notebook_up();
                         self.ui.choices = if mail {
                             Vec::new()
                         } else {
@@ -834,6 +839,7 @@ impl Session {
                         };
                         self.ui.choice_status = self.rt.choice_status.clone();
                         self.ui.choice_page = 0;
+                        self.ui.choice_since = self.ui.clock;
                         self.ui.waiting = false;
                         self.state = State::Choice;
                         self.modes_at_choice = (self.ui.skip && !self.skip_to_choice, self.ui.auto);
@@ -1429,7 +1435,9 @@ impl Session {
             && self.screen.is_none()
             && (self.rt.mail_select_hover(x, y)
                 || self.rt.search_select_hover(x, y)
-                || self.rt.fill_blank_hover(x, y))
+                || self.rt.fill_blank_hover(x, y)
+                || self.rt.case_allocation_hover(x, y)
+                || self.rt.notebook_hover(x, y))
         {
             self.frame = None;
         }
@@ -1488,6 +1496,26 @@ impl Session {
             self.frame = None;
             if self.rt.fill_blank_press(&mut self.vm, x, y) {
                 self.fill_blank_done()?;
+            }
+            return Ok(());
+        }
+        // The case allocation takes presses on its card and buttons.
+        if self.case_allocation_active() {
+            self.press_done = true;
+            self.base = None;
+            self.frame = None;
+            if self.rt.case_allocation_press(&mut self.vm, x, y) {
+                self.case_allocation_done()?;
+            }
+            return Ok(());
+        }
+        // The notebook takes its own clicks.
+        if self.notebook_active() {
+            self.press_done = true;
+            self.base = None;
+            self.frame = None;
+            if self.rt.notebook_click(x, y) {
+                self.notebook_done()?;
             }
             return Ok(());
         }
@@ -1698,6 +1726,20 @@ impl Session {
             self.ui.pressed = None;
             return Ok(());
         }
+        // The cards' drop.
+        if self.case_allocation_active() {
+            self.press_done = false;
+            self.base = None;
+            self.frame = None;
+            if self.rt.case_allocation_release(&mut self.vm, x, y) {
+                self.case_allocation_done()?;
+            }
+            return Ok(());
+        }
+        if self.notebook_active() {
+            self.press_done = false;
+            return Ok(());
+        }
         // The puzzle's drop.
         if self.fill_blank_active() {
             self.press_done = false;
@@ -1901,7 +1943,17 @@ impl Session {
     /// settings say (hide the message window by default).
     pub fn secondary_click(&mut self) -> Result<()> {
         // The search select screen has no way out but its buttons.
-        if self.search_select_active() || self.fill_blank_active() {
+        if self.search_select_active() || self.fill_blank_active() || self.case_allocation_active()
+        {
+            return Ok(());
+        }
+        // The notebook: closes the picture, then itself.
+        if self.notebook_active() {
+            self.frame = None;
+            self.base = None;
+            if self.rt.notebook_cancel() {
+                self.notebook_done()?;
+            }
             return Ok(());
         }
         if self.nanairo_close_panel() {
@@ -1962,8 +2014,12 @@ impl Session {
     /// Escape: ends the walk on the map, closes what is up, or on the
     /// mail forward screen does what a secondary click does.
     pub fn escape(&mut self) -> Result<()> {
-        if self.search_select_active() || self.fill_blank_active() {
+        if self.search_select_active() || self.fill_blank_active() || self.case_allocation_active()
+        {
             return Ok(());
+        }
+        if self.notebook_active() {
+            return self.secondary_click();
         }
         if self.nanairo_close_panel() {
             return Ok(());
@@ -2010,6 +2066,10 @@ impl Session {
     /// Keypad 0: a cancel on a dialog or notice of 同級生 Remake, as
     /// Escape and Delete are; nothing else.
     pub fn numpad0(&mut self) -> Result<()> {
+        // Butterfly Seeker's tutorial: a cancel key, as Escape is.
+        if self.rt.tutorial_up() {
+            return self.secondary_click();
+        }
         if self.roll_cancel() {
             return Ok(());
         }
@@ -2027,6 +2087,21 @@ impl Session {
     /// pointer are on) and nothing else; otherwise they go on, as
     /// [`Session::proceed`].
     pub fn enter(&mut self) -> Result<()> {
+        if self.case_allocation_active() {
+            if self.rt.case_allocation_enter(&mut self.vm) {
+                self.case_allocation_done()?;
+            }
+            self.frame = None;
+            return Ok(());
+        }
+        if self.notebook_active() {
+            if self.rt.notebook_enter() {
+                self.notebook_done()?;
+            }
+            self.frame = None;
+            self.base = None;
+            return Ok(());
+        }
         // The puzzle: Enter clicks the area under the pointer.
         if self.fill_blank_active() {
             if self.rt.fill_blank_enter(&mut self.vm) {
@@ -2164,7 +2239,15 @@ impl Session {
     }
 
     pub fn delete_key(&mut self) -> Result<()> {
-        if self.search_select_active() || self.fill_blank_active() {
+        // Butterfly Seeker's tutorial: a cancel key, as Escape is.
+        if self.rt.tutorial_up() {
+            return self.secondary_click();
+        }
+        if self.search_select_active()
+            || self.fill_blank_active()
+            || self.case_allocation_active()
+            || self.notebook_active()
+        {
             return Ok(());
         }
         if self.roll_cancel() {
@@ -2275,6 +2358,36 @@ impl Session {
         self.ui.choices.clear();
         self.ui.choice_status.clear();
         self.frame = None;
+        self.run()
+    }
+
+    fn case_allocation_active(&self) -> bool {
+        self.state == State::Choice
+            && self.dialog.is_none()
+            && self.screen.is_none()
+            && self.rt.case_allocation_up()
+    }
+
+    fn case_allocation_done(&mut self) -> Result<()> {
+        self.ui.choices.clear();
+        self.ui.choice_status.clear();
+        self.frame = None;
+        self.run()
+    }
+
+    fn notebook_active(&self) -> bool {
+        self.state == State::Choice
+            && self.dialog.is_none()
+            && self.screen.is_none()
+            && self.rt.notebook_up()
+    }
+
+    /// The notebook closed: runs the script on.
+    fn notebook_done(&mut self) -> Result<()> {
+        self.ui.choices.clear();
+        self.ui.choice_status.clear();
+        self.frame = None;
+        self.base = None;
         self.run()
     }
 
@@ -3977,6 +4090,14 @@ impl Session {
                 self.frame = None;
             }
             Button::Choice(i) => {
+                // バタフライシーカー: a click on a bar plays the OK sound.
+                if self.rt.assets.game().title == silky_format::game::Title::ButterflySeeker
+                    && !self.ui.choices.is_empty()
+                {
+                    let _ = self
+                        .rt
+                        .play_sound(crate::games::butterflyseeker::select::SOUND);
+                }
                 self.ui.choices.clear();
                 self.ui.choice_status.clear();
                 let (skip, auto) = self.modes_at_choice;
@@ -4483,6 +4604,30 @@ impl Session {
         if self.rt.scene.panels.advance(ms) {
             self.base = None;
             self.frame = None;
+        }
+        if self.rt.scene.bsfx.advance(ms) {
+            self.base = None;
+            self.frame = None;
+        }
+        if self
+            .rt
+            .scene
+            .fill_blank
+            .as_ref()
+            .is_some_and(|f| f.shown && f.busy())
+        {
+            self.base = None;
+            self.frame = None;
+            if self.rt.step_fill_blank(&mut self.vm, ms) == Some(true) {
+                self.fill_blank_done()?;
+            }
+        }
+        if let Some(s) = self.rt.scene.search_select.as_mut().filter(|s| s.shown) {
+            if !s.ready() {
+                s.advance(ms);
+                self.base = None;
+                self.frame = None;
+            }
         }
         self.shown_ms += ms;
         if self.state == State::Busy {

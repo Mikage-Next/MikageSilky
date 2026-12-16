@@ -24,11 +24,11 @@
 | 《同級生 Remake》（Steam 版，英文和中文） | 标题、主角房间、小时转盘、带地图跳转和地点标签的行走地图、对话和选项、旗标列表及其跳转、菜单的滑出、名字输入（含按键和粘贴）、角色选择画面、带备注的存档/读档、以 GDI 字体绘制的提示栏、回想记录、设置、鉴赏模式（相册、回忆片段、音乐、留言） | 其他地点画面；带标记的选项、设置画面的淡入和新的键盘输入尚未与原版对照；GDI 字体由前端的 TrueType 字体代替 SimHei |
 | 其他 Silky Engine 游戏 | 尚未测试；可以用共用的引擎和通用命令运行 | 每个游戏都会加入自己的引擎命令，加入之前会被报告出来（见 [docs/adding-a-game.zh-CN.md](docs/adding-a-game.zh-CN.md)） |
 
-桌面端首先支持 Windows；macOS 和 Linux 在 CI 中可以构建并通过测试。核心 crate 也可以为 iOS 构建。各游戏的详细情况见 [docs/games.zh-CN.md](docs/games.zh-CN.md)，共用的引擎功能见 [docs/features.zh-CN.md](docs/features.zh-CN.md)。
+桌面端首先支持 Windows；macOS 和 Linux 在 CI 中可以构建并通过测试。也会构建 Android 和 iOS 应用；Android 在模拟器上试过，两者都还没有在真机上试过（[docs/mobile.zh-CN.md](docs/mobile.zh-CN.md)）。各游戏的详细情况见 [docs/games.zh-CN.md](docs/games.zh-CN.md)，共用的引擎功能见 [docs/features.zh-CN.md](docs/features.zh-CN.md)。
 
 ## 开始使用
 
-需要 Rust 1.85 或更新版本。
+Windows、macOS、Linux、Android 和 iOS 的构建在 [Releases 页面](https://github.com/itsCheney/silky-rs/releases)。从源码构建需要 Rust 1.85 或更新版本。
 
 ```sh
 cargo build --release
@@ -47,6 +47,7 @@ cargo run --release -p silky-player -- <游戏目录> --lang zh-hans
 - [功能](docs/features.zh-CN.md)：所有游戏共用的文件格式、虚拟机、渲染器和引擎画面。
 - [加入新游戏](docs/adding-a-game.zh-CN.md)。
 - [运行](docs/running.zh-CN.md)：桌面播放器、字体、存档，以及 GPU 或软件渲染。
+- [Android 和 iOS](docs/mobile.zh-CN.md)：安装应用、添加游戏、触屏操作、构建。
 - [命令行](docs/cli.zh-CN.md)：`silky-tool` 和 `silky-run`。
 - [调用记录](docs/trace.zh-CN.md)：一次运行的引擎调用，与原版程序或另一次运行对拍。
 - [第三方参考](THIRD_PARTY.md)。
@@ -61,7 +62,8 @@ cargo run --release -p silky-player -- <游戏目录> --lang zh-hans
 | `silky-tool` | 查看游戏目录的命令行工具。 |
 | `silky-run` | 无界面运行器：记录引擎调用，或把画面保存为 PNG；写出并比较调用记录。 |
 | `silky-trace` | 引擎调用记录文件及两份记录的比较。运行时不依赖它。 |
-| `silky-player` | 桌面播放器（winit、wgpu）。 |
+| `silky-player` | 桌面播放器（winit、wgpu）；它的窗口部分也作为库供移动端应用使用。 |
+| `silky-mobile` | Android 和 iOS 应用：先是游戏列表，然后是播放器，用触屏操作。 |
 
 提交前运行 `cargo test --workspace`。
 

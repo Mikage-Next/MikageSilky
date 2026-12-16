@@ -37,25 +37,36 @@ const HIDDEN: usize = 0x46;
 const HIDDEN_COUNT: usize = 10;
 
 /// Rectangle (x, y, w, h).
-type Rect = (i32, i32, i32, i32);
+pub(super) type Rect = (i32, i32, i32, i32);
 
-const OK_RECT: Rect = (1110, 647, 150, 62);
-const OK_SRC: (u32, u32) = (558, 624);
-const SOLVE_RECT: Rect = (942, 679, 72, 30);
-const SOLVE_SRC: (u32, u32) = (708, 624);
-const SKIP_RECT: Rect = (1026, 679, 72, 30);
-const SKIP_SRC: (u32, u32) = (780, 624);
-const SYSTEM_Y: i32 = 661;
-const SYSTEM_SIZE: (u32, u32) = (55, 48);
-const SYSTEM_COUNT: usize = 6;
+pub(super) const OK_RECT: Rect = (1110, 647, 150, 62);
+pub(super) const OK_SRC: (u32, u32) = (558, 624);
+pub(super) const SOLVE_RECT: Rect = (942, 679, 72, 30);
+pub(super) const SOLVE_SRC: (u32, u32) = (708, 624);
+pub(super) const SKIP_RECT: Rect = (1026, 679, 72, 30);
+pub(super) const SKIP_SRC: (u32, u32) = (780, 624);
+pub(super) const SYSTEM_Y: i32 = 661;
+pub(super) const SYSTEM_SIZE: (u32, u32) = (55, 48);
+pub(super) const SYSTEM_COUNT: usize = 6;
+/// The frame round the system buttons: source (in the sheet with the
+/// holes) and size, drawn at x 0.
+pub(super) const FRAME_SRC: (u32, u32) = (1113, 567);
+pub(super) const FRAME_SIZE: (u32, u32) = (400, 48);
+/// The "Information" label: source in the system button sheet, size and
+/// place.
+pub(super) const LABEL_SRC: (u32, u32) = (0, 192);
+pub(super) const LABEL_SIZE: (u32, u32) = (512, 24);
+pub(super) const LABEL_POS: (i32, i32) = (424, 687);
 
 /// Text box of the sentence.
 const TEXT_LEFT: i32 = 300;
 const TEXT_RIGHT: i32 = 980;
-const TEXT_TOP: i32 = 110;
-const TEXT_BOTTOM: i32 = 630;
+const TEXT_TOP: i32 = 100;
+const TEXT_AREA: i32 = 540;
 const HOLE_W: i32 = 102;
 const LETTER_W: i32 = 42;
+const LETTER_H: i32 = 26;
+const LETTER_ADVANCE: i32 = 52;
 const CAP_W: i32 = 34;
 const CAP_H: i32 = 57;
 const HOLE_SRC_Y: u32 = 693;
@@ -73,8 +84,13 @@ const CLASSES: [(u32, i32, i32, i32, usize, f32); 3] = [
 ];
 /// Margin between a cloud and its hit rectangle.
 const CLOUD_MARGIN: i32 = 40;
-/// Places for the clouds. The game picks them at random without repeat;
-/// here they are taken in order.
+/// The white flash of a right drop: in over 12 frames, out over 24; the
+/// finished sentence then stays for 2 s.
+const FLASH_IN_MS: u64 = 200;
+const FLASH_MS: u64 = 600;
+const HOLD_MS: u64 = 2000;
+/// Places for the clouds. Each keyword of a blank takes one of the
+/// places left, picked at random, and uses it up.
 const PLACES: [(i32, i32); 20] = [
     (18, 86),
     (13, 150),
@@ -97,8 +113,8 @@ const PLACES: [(i32, i32); 20] = [
     (67, 229),
     (662, 363),
 ];
-const TIP_POS: (i32, i32) = (501, 687);
-const TIP_SIZE: f32 = 16.0;
+pub(super) const TIP_POS: (i32, i32) = (501, 687);
+pub(super) const TIP_SIZE: f32 = 16.0;
 
 /// One puzzle of the table.
 #[derive(Debug)]
@@ -107,7 +123,7 @@ pub struct Puzzle {
     /// by number, `#text#` a blank that starts out holding the text, `\`
     /// a line break.
     pub template: &'static str,
-    /// Text size, line pitch, and pitch of a line that holds a blank.
+    /// Glyph size, width of a full-width cell, and line height.
     pub text: (u32, u32, u32),
     /// Blanks the screen walks.
     pub count: usize,
@@ -213,7 +229,7 @@ fn advance(c: char, size: i32) -> i32 {
 }
 
 /// Draws text one character per cell, as the game lays it out.
-fn draw_cells(
+pub(super) fn draw_cells(
     canvas: &mut Canvas,
     t: &TextRenderer,
     text: &str,
@@ -222,12 +238,60 @@ fn draw_cells(
     size: f32,
     color: [u8; 4],
 ) {
+    draw_cells_spaced(canvas, t, text, x, base, size, size as i32, color);
+}
+
+/// Like `draw_cells`, with a cell width of its own (`cell`; half of it for
+/// ASCII) apart from the glyph size.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_cells_spaced(
+    canvas: &mut Canvas,
+    t: &TextRenderer,
+    text: &str,
+    x: f32,
+    base: f32,
+    size: f32,
+    cell: i32,
+    color: [u8; 4],
+) {
     let mut at = x;
     for c in text.chars() {
         let mut buf = [0u8; 4];
         t.draw_plain(canvas, c.encode_utf8(&mut buf), at, base, size, color);
-        at += advance(c, size as i32) as f32;
+        at += advance(c, cell) as f32;
     }
+}
+
+/// Number of lines the game counts to centre the sentence: a pass over the
+/// raw template where every character but the digits 0 to 6 and a, r, d
+/// moves on by its cell (half for ASCII), a blank included, and a line
+/// breaks at the right edge or at `\`.
+fn measured_lines(template: &str, cell: i32, line_h: i32) -> i32 {
+    let max = TEXT_RIGHT - TEXT_LEFT;
+    let (mut x, mut y) = (0, 0);
+    for c in template.chars() {
+        if TEXT_AREA < y + line_h {
+            break;
+        }
+        match c {
+            '\\' => {
+                if x != 0 {
+                    x = 0;
+                    y += line_h;
+                }
+            }
+            '0'..='6' | 'a' | 'r' | 'd' => {}
+            c => x += advance(c, cell),
+        }
+        if x >= max {
+            x = 0;
+            y += line_h;
+            if y + line_h >= TEXT_AREA {
+                break;
+            }
+        }
+    }
+    y / line_h + 1
 }
 
 /// One thing the sentence is made of, placed.
@@ -243,6 +307,8 @@ pub struct HoleRect {
     pub blank: usize,
     pub style: HoleStyle,
     pub rect: Rect,
+    /// Top of the line's glyph cell the blank sits on.
+    pub cell_top: i32,
     /// The keyword text in it (or the text it starts out with), if any.
     pub content: Option<String>,
     /// A keyword of the player's is in it.
@@ -257,6 +323,8 @@ pub struct Outcome {
     pub sound: Option<&'static str>,
     /// Set when the screen ends: 1 right, 0 wrong, 2 skip.
     pub result: Option<i32>,
+    /// A right drop: the screen flashes white.
+    pub flash: bool,
 }
 
 impl Outcome {
@@ -264,6 +332,7 @@ impl Outcome {
         self.writes.extend(other.writes);
         self.sound = other.sound.or(self.sound);
         self.result = other.result;
+        self.flash |= other.flash;
     }
 }
 
@@ -303,10 +372,17 @@ pub struct FillBlank {
     pub current: usize,
     /// The puzzle was solved before: the clouds stay away.
     pub solved: bool,
-    /// Whether skip works. The flag that gates it is not known, so the
-    /// screen never sets it (not checked in the original).
+    /// Whether skip works: the script set the skip flag byte (see
+    /// [`super::SKIP_FLAG_AT`]) before the screen opened.
     pub skip_enabled: bool,
     pub shown: bool,
+    /// Milliseconds since a right drop began its white flash.
+    #[serde(skip)]
+    pub flash: Option<u64>,
+    /// The last right drop solved the puzzle: the finished sentence stays
+    /// for 2 s after the flash, then this answer goes to the script.
+    #[serde(skip)]
+    pub ending: Option<i32>,
     #[serde(skip)]
     pub drag: Option<Drag>,
     #[serde(skip)]
@@ -356,6 +432,8 @@ impl FillBlank {
             current,
             skip_enabled: false,
             shown: false,
+            flash: None,
+            ending: None,
             drag: None,
             hover: None,
         })
@@ -451,9 +529,33 @@ impl FillBlank {
     /// Where a cloud sits: (x, y, class).
     fn cloud_place(&self, kw: usize) -> (i32, i32, usize) {
         let class = self.class_of(kw);
-        let (x, y) = PLACES[kw % PLACES.len()];
+        let (x, y) = PLACES[self.place_slot(kw)];
         let (dx, dy) = [(0, 0), (70, 32), (151, 68)][class];
         (x - dx, y - dy, class)
+    }
+
+    /// The place of `kw` in [`PLACES`]: the keywords take their places
+    /// in turn, each a random one of those left. The executable draws
+    /// from a generator seeded by the clock; here the seed is the puzzle
+    /// and the blank, so that a screen looks the same each time it is
+    /// drawn.
+    fn place_slot(&self, kw: usize) -> usize {
+        let mut seed = (self.puzzle as u32 + 1).wrapping_mul(0x9e37_79b9)
+            ^ (if self.mode == Mode::Sequential {
+                self.current as u32
+            } else {
+                0
+            } + 1)
+                .wrapping_mul(0x85eb_ca6b);
+        let mut left: Vec<usize> = (0..PLACES.len()).collect();
+        let mut slot = 0;
+        for _ in 0..=kw.min(PLACES.len() - 1) {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            slot = left.remove(seed as usize % left.len());
+        }
+        slot
     }
 
     fn cloud_hit_rect(&self, kw: usize) -> Rect {
@@ -468,67 +570,52 @@ impl FillBlank {
     }
 
     /// The sentence laid out: text runs and blanks.
+    ///
+    /// The text table gives the glyph size, the width of a full-width cell
+    /// and the line height. Characters are placed left to right and the
+    /// line breaks as soon as it has reached the right edge (so a blank may
+    /// stick out past it); the block is centred by a line count taken from
+    /// a plainer pass over the raw template.
     pub fn layout(&self) -> Vec<Item> {
-        let (size, line_pitch, hole_pitch) = {
+        let (size, cell, line_h) = {
             let t = self.data().text;
             (t.0 as i32, t.1 as i32, t.2 as i32)
         };
         struct Line {
             parts: Vec<(i32, Piece)>,
-            width: i32,
-            holes: bool,
         }
-        let mut lines = vec![Line {
-            parts: Vec::new(),
-            width: 0,
-            holes: false,
-        }];
+        let mut lines = vec![Line { parts: Vec::new() }];
         let max = TEXT_RIGHT - TEXT_LEFT;
+        let mut x = 0;
         for piece in parse_template(self.data().template) {
             if piece == Piece::Break {
-                lines.push(Line {
-                    parts: Vec::new(),
-                    width: 0,
-                    holes: false,
-                });
+                if x != 0 {
+                    lines.push(Line { parts: Vec::new() });
+                    x = 0;
+                }
                 continue;
             }
-            let (w, hole) = match &piece {
-                Piece::Char(c) => (advance(*c, size), false),
+            let w = match &piece {
+                Piece::Char(c) => advance(*c, cell),
                 Piece::Hole {
                     blank,
                     style,
                     initial,
-                } => (
-                    self.hole_width(*blank, *style, initial.as_deref(), size),
-                    true,
-                ),
+                } => self.hole_advance(*blank, *style, initial.as_deref(), cell),
                 Piece::Break => unreachable!(),
             };
-            if lines
-                .last()
-                .is_some_and(|l| l.width + w > max && l.width > 0)
-            {
-                lines.push(Line {
-                    parts: Vec::new(),
-                    width: 0,
-                    holes: false,
-                });
+            lines.last_mut().expect("a line").parts.push((x, piece));
+            x += w;
+            if x >= max {
+                lines.push(Line { parts: Vec::new() });
+                x = 0;
             }
-            let line = lines.last_mut().expect("a line");
-            line.parts.push((line.width, piece));
-            line.width += w;
-            line.holes |= hole;
         }
-        let total: i32 = lines
-            .iter()
-            .map(|l| if l.holes { hole_pitch } else { line_pitch })
-            .sum();
-        let mut y = (TEXT_TOP + (TEXT_BOTTOM - TEXT_TOP - total) / 2).max(TEXT_TOP);
+        let count = measured_lines(self.data().template, cell, line_h);
+        let mut y = (TEXT_AREA - line_h * count) / 2 + TEXT_TOP;
         let mut items = Vec::new();
         for line in &lines {
-            let pitch = if line.holes { hole_pitch } else { line_pitch };
-            let base = y + (pitch + size) / 2 - size / 8;
+            let base = y + size - size / 8;
             let mut run: Option<(i32, String)> = None;
             let flush = |run: &mut Option<(i32, String)>, items: &mut Vec<Item>| {
                 if let Some((x, s)) = run.take() {
@@ -548,12 +635,18 @@ impl FillBlank {
                         initial,
                     } => {
                         flush(&mut run, &mut items);
-                        let w = self.hole_width(*blank, *style, initial.as_deref(), size);
+                        let w = self.hole_width(*blank, *style, initial.as_deref(), cell);
                         let (content, filled) = self.hole_state(*blank, initial.as_deref());
+                        // The blank's picture is centred on the glyph cell.
+                        let high = match (&content, style) {
+                            (None, HoleStyle::Letter(_)) => LETTER_H,
+                            _ => CAP_H,
+                        };
                         items.push(Item::Hole(HoleRect {
                             blank: *blank,
                             style: *style,
-                            rect: (x, y + (pitch - CAP_H) / 2, w, CAP_H),
+                            rect: (x, y - (high - size) / 2, w, high),
+                            cell_top: y,
                             content,
                             filled,
                         }));
@@ -562,7 +655,7 @@ impl FillBlank {
                 }
             }
             flush(&mut run, &mut items);
-            y += pitch;
+            y += line_h;
         }
         items
     }
@@ -577,13 +670,29 @@ impl FillBlank {
         }
     }
 
-    fn hole_width(&self, blank: usize, style: HoleStyle, initial: Option<&str>, size: i32) -> i32 {
+    /// Width of a blank's picture.
+    fn hole_width(&self, blank: usize, style: HoleStyle, initial: Option<&str>, cell: i32) -> i32 {
         match self.hole_state(blank, initial).0 {
-            Some(text) => 2 * CAP_W + text.chars().map(|c| advance(c, size)).sum::<i32>(),
+            Some(text) => 2 * CAP_W + text.chars().map(|c| advance(c, cell)).sum::<i32>(),
             None => match style {
                 HoleStyle::Star => HOLE_W,
                 HoleStyle::Letter(_) => LETTER_W,
             },
+        }
+    }
+
+    /// How far a blank moves the text on: a letter blank is a little
+    /// wider than its picture.
+    fn hole_advance(
+        &self,
+        blank: usize,
+        style: HoleStyle,
+        initial: Option<&str>,
+        cell: i32,
+    ) -> i32 {
+        match (self.hole_state(blank, initial).0, style) {
+            (None, HoleStyle::Letter(_)) => LETTER_ADVANCE,
+            _ => self.hole_width(blank, style, initial, cell),
         }
     }
 
@@ -653,8 +762,46 @@ impl FillBlank {
         })
     }
 
+    /// A flash or the held finish takes no input.
+    pub fn busy(&self) -> bool {
+        self.flash.is_some() || self.ending.is_some()
+    }
+
+    /// Steps the flash: white in over 12 frames, out over 24 (the screen
+    /// is changed under it), then, when the puzzle is solved, 2 s of the
+    /// finished sentence. The answer when that is over.
+    pub fn advance(&mut self, ms: u64) -> Option<i32> {
+        let t = self.flash.as_mut()?;
+        *t += ms;
+        if *t >= FLASH_MS {
+            if let Some(result) = self.ending {
+                if *t >= FLASH_MS + HOLD_MS {
+                    self.flash = None;
+                    return self.ending.take().or(Some(result));
+                }
+            } else {
+                self.flash = None;
+            }
+        }
+        None
+    }
+
+    /// Opacity (0..=255) of the white flash now.
+    pub fn flash_alpha(&self) -> u8 {
+        match self.flash {
+            Some(t) if t < FLASH_IN_MS => (t * 255 / FLASH_IN_MS) as u8,
+            Some(t) if t < FLASH_MS => {
+                (255 - (t - FLASH_IN_MS) * 255 / (FLASH_MS - FLASH_IN_MS)) as u8
+            }
+            _ => 0,
+        }
+    }
+
     /// Moves the pointer: whether the look changed.
     pub fn hover_at(&mut self, x: i32, y: i32) -> bool {
+        if self.busy() {
+            return false;
+        }
         if let Some(d) = &mut self.drag {
             (d.x, d.y) = (x, y);
             return true;
@@ -666,7 +813,7 @@ impl FillBlank {
     /// Left button down at (`x`, `y`): picks a keyword up or presses a
     /// button.
     pub fn press_at(&mut self, x: i32, y: i32) -> Option<Outcome> {
-        if self.drag.is_some() {
+        if self.drag.is_some() || self.busy() {
             return None;
         }
         match self.target_at(x, y)? {
@@ -686,6 +833,10 @@ impl FillBlank {
 
     /// Left button up: drops the held keyword.
     pub fn release_at(&mut self, x: i32, y: i32) -> Option<Outcome> {
+        if self.busy() {
+            self.drag = None;
+            return None;
+        }
         let mut d = self.drag.take()?;
         (d.x, d.y) = (x, y);
         let hole = self.hole_under(&d);
@@ -694,6 +845,9 @@ impl FillBlank {
 
     /// Enter: clicks the area under the pointer.
     pub fn click_hover(&mut self) -> Option<Outcome> {
+        if self.busy() {
+            return None;
+        }
         let t = self.hover?;
         self.click(t)
     }
@@ -751,6 +905,7 @@ impl FillBlank {
             self.fills[blank] = Some(kw);
             self.current += 1;
             out.sound = Some(SOUND_RIGHT);
+            out.flash = true;
             if self.current == self.count() {
                 self.write(&mut out, SOLVED, 1);
                 out.result = Some(1);
@@ -906,6 +1061,7 @@ impl FillBlank {
         let sheet = assets.image(SHEET)?;
         canvas.fill(0, 0, 1280, 720, [0, 0, 0, 127]);
         canvas.fill(0, 0, 1280, BAR_H, [0, 0, 0, 127]);
+        draw_panel(canvas, assets, &sheet, 255)?;
         // The prompt in its bar.
         let prompt = self.prompt();
         let n = prompt.chars().count() as i32;
@@ -951,6 +1107,7 @@ impl FillBlank {
         }
         // The sentence.
         let size = self.data().text.0 as f32;
+        let cell = self.data().text.1 as i32;
         let hover_hole = match (self.hover, self.drag) {
             (_, Some(d)) => self.hole_under(&d),
             (Some(Target::Hole(b)), _) | (Some(Target::Placed(b)), _) => Some(b),
@@ -960,15 +1117,29 @@ impl FillBlank {
             match item {
                 Item::Text(x, y, s) => {
                     if let Some(t) = text {
-                        draw_cells(canvas, t, &s, x as f32, y as f32, size, white);
+                        draw_cells_spaced(canvas, t, &s, x as f32, y as f32, size, cell, white);
                     }
                 }
                 Item::Hole(h) => {
                     let look = u32::from(hover_hole == Some(h.blank));
-                    let (x, y, w, hh) = h.rect;
+                    // The blanks after the one being asked for are greyed.
+                    let waiting = self.mode == Mode::Sequential
+                        && h.blank != self.current
+                        && look == 0
+                        && !h.filled;
+                    let (x, y, w, _) = h.rect;
                     match (&h.content, h.style) {
                         (Some(s), _) => {
-                            let sy = HOLE_SRC_Y + CAP_H as u32 * look;
+                            // An empty blank showing its marks takes the
+                            // same rows as the plain picture: grey while it
+                            // waits, white when asked for, red under the
+                            // pointer.
+                            let row = match (h.filled, waiting) {
+                                (true, _) => look,
+                                (false, true) => 0,
+                                (false, false) => look + 1,
+                            };
+                            let sy = HOLE_SRC_Y + CAP_H as u32 * row;
                             canvas.draw_part(
                                 &sheet,
                                 (266, sy, CAP_W as u32, CAP_H as u32),
@@ -988,29 +1159,34 @@ impl FillBlank {
                             if let Some(t) = text {
                                 let color = if h.filled {
                                     [255, 224, 120, 255]
+                                } else if waiting {
+                                    // The grey row is white at 191.
+                                    [255, 255, 255, 191]
                                 } else {
                                     white
                                 };
-                                let base = y + (hh + size as i32) / 2 - size as i32 / 8;
-                                draw_cells(
+                                let base = h.cell_top + size as i32 - size as i32 / 8;
+                                draw_cells_spaced(
                                     canvas,
                                     t,
                                     s,
                                     (x + CAP_W) as f32,
                                     base as f32,
                                     size,
+                                    cell,
                                     color,
                                 );
                             }
                         }
                         (None, HoleStyle::Star) => {
-                            let src =
-                                (0, HOLE_SRC_Y + CAP_H as u32 * (look + 1), 103, CAP_H as u32);
+                            let row = if waiting { 0 } else { look + 1 };
+                            let src = (0, HOLE_SRC_Y + CAP_H as u32 * row, 103, CAP_H as u32);
                             canvas.draw_part(&sheet, src, x, y, false, 255);
                         }
                         (None, HoleStyle::Letter(i)) => {
-                            let src = (368 + 42 * i as u32, HOLE_SRC_Y + 26 * (look + 1), 42, 26);
-                            canvas.draw_part(&sheet, src, x, y + (hh - 26) / 2, false, 255);
+                            let row = if waiting { 0 } else { look + 1 };
+                            let src = (368 + 42 * i as u32, HOLE_SRC_Y + 26 * row, 42, 26);
+                            canvas.draw_part(&sheet, src, x, y, false, 255);
                         }
                     }
                 }
@@ -1024,24 +1200,37 @@ impl FillBlank {
             self.draw_cloud(canvas, &clouds, text, k, (x, y), class, look);
         }
         if let Some(d) = self.drag {
+            // The held cloud is the one that was under the pointer (its
+            // hover look) at half opacity, drawn small about the pointer,
+            // its text scaled with it.
             let class = self.class_of(d.keyword);
             let (sx, w, h, _, _, scale) = CLASSES[class];
-            let (src_x, src_y) = (sx, h as u32 * 2);
-            let part = crop(&clouds, (src_x, src_y, w as u32, h as u32));
+            let part = crop_faded(&clouds, (sx, h as u32, w as u32, h as u32), 128);
             let (dw, dh) = (w as f32 * scale, h as f32 * scale);
             canvas.draw_scaled(&part, d.x as f32 - dw / 2.0, d.y as f32 - dh / 2.0, scale);
             if let Some(t) = text {
                 let s = self.keywords()[d.keyword].0;
-                let tw = t.width(s, 16.0).min(dw);
-                draw_cells(
-                    canvas,
-                    t,
-                    s,
-                    d.x as f32 - tw / 2.0,
-                    d.y as f32 + 6.0,
-                    16.0,
-                    [0, 0, 0, 255],
-                );
+                let size = CLOUD_TEXT_SIZE * scale;
+                let per_line = CLASSES[class].4;
+                let top = CLASSES[class].3 as f32 * scale;
+                let chars: Vec<char> = s.chars().collect();
+                for (row, line) in chars.chunks(per_line).enumerate() {
+                    let line: String = line.iter().collect();
+                    let lw = line
+                        .chars()
+                        .map(|c| advance(c, CLOUD_TEXT_SIZE as i32))
+                        .sum::<i32>() as f32
+                        * scale;
+                    draw_cells(
+                        canvas,
+                        t,
+                        &line,
+                        d.x as f32 - lw / 2.0,
+                        d.y as f32 - dh / 2.0 + top + (row as f32 + 1.0) * size - 1.0,
+                        size,
+                        [255, 255, 255, 128],
+                    );
+                }
             }
         }
         // Buttons: looks 0 normal, 1 hover, 3 disabled (2, pressed, is not
@@ -1085,6 +1274,10 @@ impl FillBlank {
                 TIP_SIZE,
                 white,
             );
+        }
+        let flash = self.flash_alpha();
+        if flash > 0 {
+            canvas.fill(0, 0, 1280, 720, [255, 255, 255, flash]);
         }
         Ok(())
     }
@@ -1130,8 +1323,46 @@ impl FillBlank {
     }
 }
 
-fn system_rect(i: usize) -> Rect {
+/// The rounded frame under the six system buttons and the "Information"
+/// label with its line, which the tip text is written over.
+pub(super) fn draw_panel(
+    canvas: &mut Canvas,
+    assets: &mut Assets,
+    sheet: &Arc<Image>,
+    alpha: u8,
+) -> crate::Result<()> {
+    canvas.draw_part(
+        sheet,
+        (FRAME_SRC.0, FRAME_SRC.1, FRAME_SIZE.0, FRAME_SIZE.1),
+        0,
+        SYSTEM_Y,
+        false,
+        alpha,
+    );
+    let system = assets.image(SYSTEM_SHEET)?;
+    canvas.draw_part(
+        &system,
+        (LABEL_SRC.0, LABEL_SRC.1, LABEL_SIZE.0, LABEL_SIZE.1),
+        LABEL_POS.0,
+        LABEL_POS.1,
+        false,
+        alpha,
+    );
+    Ok(())
+}
+
+pub(super) fn system_rect(i: usize) -> Rect {
     (60 * i as i32 + 22, SYSTEM_Y, 55, 48)
+}
+
+/// A part of a sheet as an image of its own, its opacity scaled to
+/// `alpha` of 255.
+fn crop_faded(img: &Image, part: (u32, u32, u32, u32), alpha: u32) -> Arc<Image> {
+    let mut out = (*crop(img, part)).clone();
+    for px in out.rgba.chunks_exact_mut(4) {
+        px[3] = (px[3] as u32 * alpha / 255) as u8;
+    }
+    Arc::new(out)
 }
 
 /// A part of a sheet as an image of its own.
@@ -1162,6 +1393,39 @@ mod tests {
         let mut f = FillBlank::open(puzzle, arg, bytes(set)).unwrap();
         f.shown = true;
         f
+    }
+
+    #[test]
+    fn clouds_take_different_places_of_the_table() {
+        let f = open(0, 0, &[]);
+        let n = f.keywords().len().min(PLACES.len());
+        let slots: Vec<usize> = (0..n).map(|k| f.place_slot(k)).collect();
+        let mut sorted = slots.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), n);
+        assert_eq!(slots, (0..n).map(|k| f.place_slot(k)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_right_drop_flashes_and_the_last_one_holds_the_sentence() {
+        let mut f = open(0, 0, &[]);
+        let first = f.keywords().iter().position(|k| k.1).unwrap();
+        let out = f.judge_next(first);
+        assert!(out.flash && out.result.is_none());
+        f.flash = Some(0);
+        assert!(f.busy());
+        assert_eq!(f.flash_alpha(), 0);
+        assert_eq!(f.advance(100), None);
+        assert_eq!(f.flash_alpha(), 127);
+        assert_eq!(f.advance(500), None);
+        assert!(!f.busy());
+        // The solved puzzle answers after the flash and 2 s.
+        f.flash = Some(0);
+        f.ending = Some(1);
+        assert_eq!(f.advance(2599), None);
+        assert_eq!(f.advance(1), Some(1));
+        assert!(!f.busy());
     }
 
     fn drop_on_hole(f: &mut FillBlank, kw: usize) -> Option<Outcome> {
@@ -1341,7 +1605,12 @@ mod tests {
         assert_eq!(f.fills[1], None);
         let mut s = open(0, 0, &[(10, 4), (0x46, 1)]);
         let h = s.holes()[0].rect;
-        assert_eq!(s.press_at(h.0 + h.2 / 2, h.1 + h.3 / 2), None);
+        // A cloud may lie over part of the blank: take a point it leaves free.
+        let (px, py) = (h.0..h.0 + h.2)
+            .flat_map(|x| (h.1..h.1 + h.3).map(move |y| (x, y)))
+            .find(|&(x, y)| s.target_at(x, y) == Some(Target::Placed(0)))
+            .expect("a free point");
+        assert_eq!(s.press_at(px, py), None);
         assert!(s.drag.is_none() && s.fills[0] == Some(3));
     }
 
@@ -1358,7 +1627,7 @@ mod tests {
             .collect();
         assert_eq!(holes.len(), 2);
         for h in holes {
-            assert!(h.rect.0 >= TEXT_LEFT && h.rect.0 + h.rect.2 <= TEXT_RIGHT);
+            assert!(h.rect.0 >= TEXT_LEFT && h.rect.0 < TEXT_RIGHT);
         }
         // Every puzzle's sentence fits the box.
         for p in 0..PUZZLES.len() {

@@ -192,6 +192,27 @@ mod tests {
         assert_eq!(vm.bytes.len(), 4096);
     }
 
+    /// バタフライシーカー: the "cleared before" byte of a deduction (1100)
+    /// survives a new game, and the script copies it into the raw byte that
+    /// enables skip.
+    #[test]
+    fn cleared_byte_survives_for_skip() {
+        let mut files = BTreeMap::new();
+        let mut vm = Vm::new(Profile::default());
+        call(&mut files, &mut vm, 0, &int(&[100, 8000, 300, 4096]));
+        vm.bytes[1100] = 1;
+        vm.bytes[5] = 1;
+        assert_eq!(call(&mut files, &mut vm, 11, &int(&[0])), Some(true));
+        // The next game starts from zeros and reads the file back.
+        let mut vm = Vm::new(Profile::default());
+        call(&mut files, &mut vm, 0, &int(&[100, 8000, 300, 4096]));
+        call(&mut files, &mut vm, 3, &int(&[4096, 0, 0]));
+        call(&mut files, &mut vm, 14, &int(&[0, 1000, 0]));
+        assert_eq!((vm.bytes[5], vm.bytes[1100]), (0, 1));
+        vm.raw[7600] = vm.bytes[1100];
+        assert!(crate::games::butterflyseeker::skip_flag(&vm));
+    }
+
     /// The hero's name goes to the system file and comes back.
     #[test]
     fn name_kept() {

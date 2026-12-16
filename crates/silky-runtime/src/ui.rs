@@ -209,6 +209,9 @@ pub struct Ui {
     pub choice_status: Vec<crate::games::doukyuusei::select::Status>,
     /// Page of the selection shown.
     pub choice_page: usize,
+    /// The clock when the selection came up (バタフライシーカー's bars
+    /// fade in from there).
+    pub choice_since: u64,
     /// There is a selection to go back to.
     pub previous_choice: bool,
     /// きまぐれテンプテーション2's side menu is open.
@@ -259,6 +262,9 @@ pub struct Ui {
     /// きまぐれテンプテーション: the clock when the notebook button of the
     /// window started to blink.
     pub k1_blink: Option<u64>,
+    /// バタフライシーカー: the clock when the bar's title icon began to
+    /// blink.
+    pub bs_blink: Option<u64>,
     /// きまぐれテンプテーション: a scene of the scene list is being
     /// replayed (variable H 69 is set).
     pub k1_replay: bool,
@@ -945,6 +951,8 @@ pub struct Layout {
     /// なないろリンカネーション's message window buttons.
     nanairo: Option<crate::games::nanairo::window::Bar>,
     doujin: Option<crate::games::doujin::window::Bar>,
+    /// バタフライシーカー's message window buttons.
+    bs: Option<crate::games::butterflyseeker::window::Bar>,
 }
 
 /// Message window buttons of 景の海のアペイリア, from the executable: the
@@ -1923,6 +1931,7 @@ impl Layout {
                 k1: None,
                 nanairo: None,
                 doujin: None,
+                bs: None,
             });
         }
         if assets.game().title.is_apeiria() {
@@ -1936,6 +1945,7 @@ impl Layout {
                 k1: None,
                 nanairo: None,
                 doujin: None,
+                bs: None,
             });
         }
         if assets.game().title == silky_format::game::Title::Doukyuusei {
@@ -1949,6 +1959,7 @@ impl Layout {
                 k1: None,
                 nanairo: None,
                 doujin: None,
+                bs: None,
             });
         }
         if assets.game().title == silky_format::game::Title::Kimaten1 {
@@ -1962,6 +1973,7 @@ impl Layout {
                 k1: Some(crate::games::kimaten1::window::Bar::load(assets)?),
                 nanairo: None,
                 doujin: None,
+                bs: None,
             });
         }
         let nanairo = if assets.game().title == silky_format::game::Title::Nanairo {
@@ -1972,6 +1984,9 @@ impl Layout {
         let sheet_title = match assets.game().title {
             silky_format::game::Title::Nanairo => Some(SheetTitle::load_nanairo(assets)?),
             silky_format::game::Title::Doujin => Some(SheetTitle::load_doujin(assets)?),
+            silky_format::game::Title::ButterflySeeker => {
+                Some(SheetTitle::load_butterflyseeker(assets)?)
+            }
             _ => None,
         };
         // A game not known yet may have no `mes_o.area`: no buttons then.
@@ -1998,6 +2013,11 @@ impl Layout {
             nanairo,
             doujin: if assets.game().title == silky_format::game::Title::Doujin {
                 Some(crate::games::doujin::window::Bar::load(assets)?)
+            } else {
+                None
+            },
+            bs: if assets.game().title == silky_format::game::Title::ButterflySeeker {
+                Some(crate::games::butterflyseeker::window::Bar::load(assets)?)
             } else {
                 None
             },
@@ -2059,6 +2079,14 @@ impl Layout {
                 Some(Hit::Next) => Some(Button::ChoicePage(NEXT)),
                 None => d.hit(ui, x, y),
             };
+        }
+        if let (false, Some(_)) = (ui.choices.is_empty(), &self.bs) {
+            use crate::games::butterflyseeker::select;
+            // The layer fades in with the input waiting.
+            if ui.clock.saturating_sub(ui.choice_since) < select::FADE_MS {
+                return None;
+            }
+            return select::hit(ui.choices.len(), x, y).map(Button::Choice);
         }
         if !ui.choices.is_empty() && self.kimaten2.is_none() && self.ring.is_none() {
             let bars = ChoiceBars::new(&ui.choices);
@@ -2144,6 +2172,9 @@ impl Layout {
         }
         if let Some(d) = &self.doujin {
             return d.hit(ui, x, y);
+        }
+        if let Some(b) = &self.bs {
+            return b.hit(ui, x, y);
         }
         if let Some(n) = &self.nanairo {
             return n.hit(ui, x, y);
@@ -2236,7 +2267,40 @@ impl Layout {
             })?;
             return d.draw(canvas, assets, ui, false);
         }
-        if !ui.choices.is_empty() && self.kimaten2.is_none() && self.ring.is_none() {
+        if let (false, Some(_)) = (ui.choices.is_empty(), &self.bs) {
+            use crate::games::butterflyseeker::select;
+            let sheet = assets.image(select::SHEET)?;
+            let n = ui.choices.len();
+            let alpha = select::fade(ui.clock.saturating_sub(ui.choice_since));
+            for (i, label) in ui.choices.iter().take(select::shown(n)).enumerate() {
+                let state = ui.state(Button::Choice(i), true, false) as u32;
+                let top = select::top(n, i);
+                canvas.draw_part(
+                    &sheet,
+                    (
+                        0,
+                        select::row(state),
+                        select::WIDTH as u32,
+                        select::HEIGHT as u32,
+                    ),
+                    select::LEFT,
+                    top,
+                    false,
+                    alpha,
+                );
+                if let Some(tr) = text {
+                    tr.draw_bold_edged(
+                        canvas,
+                        label,
+                        select::text_left(label) as f32,
+                        select::baseline(n, i) as f32,
+                        select::TEXT_SIZE,
+                        [255, 255, 255, alpha],
+                        [0, 0, 0, alpha],
+                    );
+                }
+            }
+        } else if !ui.choices.is_empty() && self.kimaten2.is_none() && self.ring.is_none() {
             let sheet = assets.image("message_p.akb")?;
             let bars = ChoiceBars::new(&ui.choices);
             for (i, label) in ui.choices.iter().take(bars.count).enumerate() {
@@ -2414,6 +2478,9 @@ impl Layout {
         if let Some(d) = &self.doujin {
             let help = text.filter(|_| ui.tooltips).map(|t| (t, self.language));
             return d.draw(canvas, assets, ui, help);
+        }
+        if let Some(b) = &self.bs {
+            return b.draw(canvas, assets, ui);
         }
         let sheet = assets.image("message_p.akb")?;
         for a in &self.bar {

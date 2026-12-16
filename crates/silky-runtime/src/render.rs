@@ -10,7 +10,7 @@ use std::sync::Arc;
 use silky_format::akb::Image;
 
 use crate::assets::{Assets, Language};
-use crate::games::{kimaten1, kimaten2, nanairo};
+use crate::games::{butterflyseeker, kimaten1, kimaten2, nanairo};
 use crate::scene::Scene;
 use crate::text::TextRenderer;
 use crate::{screen_size, Result};
@@ -91,9 +91,8 @@ impl TextLayout {
             // two pixels to the lower right. A line holds at most 61
             // letters (854 pixels; the English text under Wine).
             // 同級生 Remake draws its text in bitmap fonts instead (see
-            // `games::doukyuusei::window`). バタフライシーカー's text is
-            // not measured yet.
-            Title::Fuyukuru | Title::Unknown | Title::Doukyuusei | Title::ButterflySeeker => Self {
+            // `games::doukyuusei::window`).
+            Title::Fuyukuru | Title::Unknown | Title::Doukyuusei => Self {
                 left: 282.0,
                 baseline: if language == Language::Japanese {
                     585.0
@@ -109,6 +108,19 @@ impl TextLayout {
                 size: 24.0,
                 wide_advance: 28.0 / 24.0,
                 edge: TextEdge::Drop,
+                cells: true,
+            },
+            // バタフライシーカー: the text box of the executable (27 cells
+            // of 28 pixels, lines 40 apart), bold with a black edge; not
+            // compared under Wine yet.
+            Title::ButterflySeeker => Self {
+                left: butterflyseeker::window::TEXT_LEFT,
+                baseline: butterflyseeker::window::TEXT_BASELINE,
+                width: butterflyseeker::window::TEXT_WIDTH,
+                line: butterflyseeker::window::TEXT_LINE,
+                size: 24.0,
+                wide_advance: butterflyseeker::window::TEXT_CELL / 24.0,
+                edge: TextEdge::Outline,
                 cells: true,
             },
             // 先輩が私の妄想にドージンする: measured under Wine, 28 pixel
@@ -236,6 +248,9 @@ pub struct Renderer {
     pub(crate) effects: crate::games::apeiria::effects::Drawn,
     /// 同級生 Remake: its bitmap fonts, loaded with the first message.
     douk_font: Option<crate::games::doukyuusei::window::Font>,
+    /// バタフライシーカー: the message window picture, by its fill colour
+    /// and mask alpha.
+    bs_window: Option<(([u8; 3], u8), Arc<Image>)>,
 }
 
 impl Renderer {
@@ -268,6 +283,7 @@ impl Renderer {
             faded: HashMap::new(),
             effects: Default::default(),
             douk_font: None,
+            bs_window: None,
         };
         r.set_language(language);
         r
@@ -424,7 +440,12 @@ impl Renderer {
         let mut lines = Vec::new();
         let mut at = 0;
         for para in plain.split('\n') {
-            for line in tr.wrap(para, l.size, l.width) {
+            let wrapped = if self.title == Title::ButterflySeeker {
+                butterflyseeker::window::wrap(para, |c| tr.advance(c, l.size))
+            } else {
+                tr.wrap(para, l.size, l.width)
+            };
+            for line in wrapped {
                 let n = line.chars().count();
                 lines.push((at, line));
                 at += n;
@@ -865,6 +886,8 @@ impl Renderer {
             let jolt = scene.jolts.get(slot).copied().unwrap_or_default();
             let (dx, top) = if self.title.is_apeiria() {
                 crate::games::apeiria::characters::place(*slot, &c.body, s)
+            } else if self.title == Title::ButterflySeeker {
+                crate::games::butterflyseeker::figures::place(*slot, &c.body, c.scale)
             } else {
                 (slot_layout(*slot).0, 300.0 - 700.0 * s)
             };
@@ -1061,11 +1084,18 @@ impl Renderer {
         if let Some(ms) = &scene.mail_select {
             ms.draw(&mut canvas, assets)?;
         }
+        self.draw_butterflyseeker_overlays(&mut canvas, scene, assets)?;
         if let Some(ss) = &scene.search_select {
             ss.draw(&mut canvas, assets, self.text.as_ref())?;
         }
         if let Some(fb) = &scene.fill_blank {
             fb.draw(&mut canvas, assets, self.text.as_ref())?;
+        }
+        if let Some(ca) = &scene.case_allocation {
+            ca.draw(&mut canvas, assets, self.text.as_ref())?;
+        }
+        if let Some(nb) = &scene.notebook {
+            nb.draw(&mut canvas, assets)?;
         }
         if scene.text.is_some() && window && self.title == Title::Doukyuusei {
             let (color, opacity) = self.window;
@@ -1132,6 +1162,44 @@ impl Renderer {
                     let l = self.text_layout;
                     let y = l.baseline - l.line;
                     self.draw_edged(tr, &mut canvas, name, l.left, y);
+                }
+            }
+        } else if scene.text.is_some() && window && self.title == Title::ButterflySeeker {
+            use butterflyseeker::window;
+            let parts = assets.image(window::SHEET)?;
+            let (color, opacity) = self.window;
+            let fill = color.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+            let mask = window::mask_alpha(opacity);
+            let img = match &self.bs_window {
+                Some((key, img)) if *key == (fill, mask) => img.clone(),
+                _ => {
+                    let img = Arc::new(window::window_image(&parts, fill, mask));
+                    self.bs_window = Some(((fill, mask), img.clone()));
+                    img
+                }
+            };
+            canvas.draw_part(
+                &img,
+                (0, 0, img.width, img.height),
+                0,
+                window::TOP,
+                false,
+                255,
+            );
+            if let (true, Some((body, face))) = (scene.portrait_visible, &scene.portrait) {
+                let img = self.character(assets, body, face.as_deref())?;
+                let img =
+                    crate::games::apeiria::holo::cut(&img, window::portrait_window(body), 255);
+                let (x, y) = window::PORTRAIT_AT;
+                canvas.draw_scaled(&img, x, y, window::PORTRAIT_SCALE);
+            }
+            if text {
+                self.draw_text_at(&mut canvas, scene, None, (0, 0));
+                // The speaker's name is a row of its own above the speech.
+                let name = scene.speaker_name.as_deref();
+                if let (Some((name, x, y)), Some(tr)) = (window::name_row(name), &self.text) {
+                    let (dx, dy) = scene.shake;
+                    self.draw_edged(tr, &mut canvas, name, x + dx as f32, y + dy as f32);
                 }
             }
         } else if scene.text.is_some() && window {

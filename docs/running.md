@@ -11,7 +11,7 @@ cargo build --release
 cargo test --workspace
 ```
 
-The binaries land in `target/release`. CI builds Windows binaries on each push (the `silky-rs-windows` artifact).
+The binaries land in `target/release`. CI builds Windows binaries on each push (the `silky-rs-windows` artifact); tagged releases carry builds for every platform. The Android and iOS apps are in [mobile.md](mobile.md).
 
 ### Movies in ASF files (optional)
 

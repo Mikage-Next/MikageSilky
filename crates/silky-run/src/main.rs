@@ -91,6 +91,16 @@ enum Command {
         /// comes back to the title (an ending).
         #[arg(long, value_delimiter = ',')]
         path: Vec<usize>,
+        /// With --path: how many times the game comes back to the title
+        /// before the run stops; the path goes on through the plays (the
+        /// system data, such as the clear flags, carries over).
+        #[arg(long, default_value_t = 1)]
+        plays: usize,
+        /// バタフライシーカー: press skip on a deduction screen whenever
+        /// the script has enabled it (the screens were cleared in an
+        /// earlier playthrough), instead of answering it.
+        #[arg(long)]
+        skip_deductions: bool,
         /// Result the title menu returns (default 1, start): 257 on the
         /// 先輩が私の妄想にドージンする extras page opens the doujinshi, 258 to 260
         /// the other modes.
@@ -220,6 +230,8 @@ fn main() -> Result<()> {
             font,
             choose,
             path,
+            plays,
+            skip_deductions,
             title: title_choice,
             actions,
             height,
@@ -234,6 +246,8 @@ fn main() -> Result<()> {
             let language = pick_language(&silky_runtime::assets::languages(&game), lang)?;
             let picks = Picks {
                 title: title_choice,
+                plays,
+                skip_deductions,
                 choose,
                 path,
                 actions,
@@ -385,6 +399,11 @@ fn settled(scene: &silky_runtime::Scene, ms: u64) -> silky_runtime::Scene {
             }
         }
         scene.panels.advance(step);
+        scene.bsfx.advance(step);
+    }
+    // バタフライシーカー: a screen shown for review has faded in.
+    if let Some(s) = &mut scene.search_select {
+        s.advance(ms.max(silky_runtime::games::butterflyseeker::search::FADE_MS));
     }
     scene
 }
@@ -453,6 +472,10 @@ const K1_PLAYS: usize = 30;
 struct Picks {
     /// Result of the title menu.
     title: Option<i32>,
+    /// With a path: returns to the title that end the run.
+    plays: usize,
+    /// バタフライシーカー: press skip where it is enabled.
+    skip_deductions: bool,
     choose: usize,
     path: Vec<usize>,
     actions: Vec<usize>,
@@ -530,6 +553,8 @@ fn snap(
     let st = silky_runtime::system::Settings::for_title(game.title);
     renderer.window = (st.window_color, st.window_opacity);
     let k1_game = game.title == silky_format::game::Title::Kimaten1;
+    let bs_game = game.title == silky_format::game::Title::ButterflySeeker && picks.title.is_none();
+    let mut extras_after = false;
     let assets = Assets::new(game);
     let layout = Layout::load(&assets, language)?;
     let mut rt = Runtime::new(assets, config);
@@ -542,9 +567,17 @@ fn snap(
     let mut title_saved = false;
     let mut selections = 0usize;
     let mut asked = std::collections::HashSet::<(String, usize)>::new();
+    let mut bs_selects = 0;
+    let mut blinks = 0;
     let mut mail_selects = 0usize;
     let mut search_selects = 0usize;
+    let mut skips = 0usize;
+    let mut titles = 0usize;
     let mut fill_blanks = 0usize;
+    let mut notebooks = 0usize;
+    let mut tutorials = 0usize;
+    let mut allocations = 0usize;
+    let mut rolls = 0usize;
     let mut action_menus = 0usize;
     let mut maps = 0usize;
     let mut k1_screens = 0usize;
@@ -572,7 +605,19 @@ fn snap(
                 Some(Pause::Title) => {
                     if !path.is_empty() && title_saved {
                         println!("back to the title after {line_no} lines, from {script}");
-                        break;
+                        titles += 1;
+                        if titles >= picks.plays {
+                            // バタフライシーカー: the extras are opened once
+                            // more, with what the plays unlocked, before
+                            // the run ends.
+                            if bs_game && !extras_after {
+                                extras_after = true;
+                                rt.config.title_choice = 257;
+                                println!("extras with what the plays unlocked");
+                            } else {
+                                break;
+                            }
+                        }
                     }
                     if !title_saved {
                         let mut frame = renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
@@ -659,6 +704,23 @@ fn snap(
                 // Headless: transitions and waits end at once; input polls
                 // see a click now and then so wait-for-click loops end.
                 Some(Pause::Transition(t)) => {
+                    // バタフライシーカー: the bar's title icon blinks; the
+                    // first blink is saved at its first two steps.
+                    if std::mem::take(&mut rt.bs_blink) && blinks == 0 {
+                        blinks += 1;
+                        for (n, ms) in [0u64, 400].into_iter().enumerate() {
+                            let mut frame = renderer.render(&rt.scene, &mut rt.assets)?;
+                            let ui = Ui {
+                                bs_blink: Some(0),
+                                clock: ms,
+                                ..Ui::default()
+                            };
+                            layout.draw(&mut frame, &mut rt.assets, &ui, true, renderer.text())?;
+                            let path = out.join(format!("blink{n}.png"));
+                            write_png(&path, &frame)?;
+                            println!("{}", path.display());
+                        }
+                    }
                     // The course of an effect on the way to a chosen line.
                     if picks.wait_frames > 0
                         && t.live
@@ -674,6 +736,21 @@ fn snap(
                             write_png(&path, &frame)?;
                             println!("{}", path.display());
                             ms += picks.wait_frames;
+                        }
+                    }
+                    // The staff roll plays through; a few frames of it are
+                    // saved (the first roll only).
+                    if t.live && rt.rolling() && rolls == 0 {
+                        rolls += 1;
+                        for ms in [1500u64, 4000, 9000, 20_000, 60_000, 132_000] {
+                            if ms >= t.ms as u64 {
+                                break;
+                            }
+                            let scene = settled(&rt.scene, ms);
+                            let frame = renderer.render_scene(&scene, &mut rt.assets, false)?;
+                            let path = out.join(format!("staff-{ms:06}.png"));
+                            write_png(&path, &frame)?;
+                            println!("{}", path.display());
                         }
                     }
                     // A live wait: the pictures over the scene play to its
@@ -759,6 +836,81 @@ fn snap(
                 Some(Pause::Costume(_)) => {
                     println!("costume screen -> next");
                     rt.answer_action(vm, 2);
+                }
+                Some(Pause::Choice) if rt.tutorial_up() => {
+                    // バタフライシーカー's tutorial: shown, then closed at
+                    // once.
+                    tutorials += 1;
+                    if tutorials > 50 {
+                        println!("the tutorial keeps coming back; stopped");
+                        break;
+                    }
+                    if tutorials <= 2 {
+                        let mut shown = rt.scene.clone();
+                        shown.bsfx.advance(1000);
+                        let scene = settled(&shown, picks.settle);
+                        let frame = renderer.render(&scene, &mut rt.assets)?;
+                        let path = out.join(format!("tutorial{tutorials}.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                    }
+                    rt.close_notebook();
+                    println!("tutorial {tutorials}: closed");
+                }
+                Some(Pause::Choice) if rt.notebook_up() => {
+                    // バタフライシーカー's notebook: opened by the script
+                    // and closed at once, as a player who looked would.
+                    notebooks += 1;
+                    if notebooks > 200 {
+                        println!("the notebook keeps coming back; stopped");
+                        break;
+                    }
+                    if notebooks <= 2 {
+                        let scene = settled(&rt.scene, picks.settle);
+                        let frame = renderer.render(&scene, &mut rt.assets)?;
+                        let path = out.join(format!("notebook{notebooks}.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                    }
+                    rt.close_notebook();
+                    println!("notebook {notebooks}: closed");
+                }
+                Some(Pause::Choice) if picks.skip_deductions && rt.skip_available() => {
+                    // A deduction screen the player cleared before: skip.
+                    skips += 1;
+                    if skips > 200 {
+                        println!("skip keeps coming back; stopped");
+                        break;
+                    }
+                    rt.press_skip(vm);
+                    println!("deduction screen {skips}: skip pressed");
+                }
+                Some(Pause::Choice) if rt.case_allocation_up() => {
+                    // バタフライシーカー's case allocation: answered as a
+                    // player who knows the answer, every card on its side.
+                    allocations += 1;
+                    if allocations > 20 {
+                        println!("the case allocation keeps coming back; stopped");
+                        break;
+                    }
+                    if allocations <= 2 {
+                        let scene = settled(&rt.scene, picks.settle);
+                        let frame = renderer.render(&scene, &mut rt.assets)?;
+                        let path = out.join(format!("casealloc{allocations}a.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                        let mut shown = rt.scene.clone();
+                        if let Some(s) = shown.case_allocation.as_mut() {
+                            s.show_answer();
+                        }
+                        let scene = settled(&shown, picks.settle);
+                        let frame = renderer.render(&scene, &mut rt.assets)?;
+                        let path = out.join(format!("casealloc{allocations}b.png"));
+                        write_png(&path, &frame)?;
+                        println!("{}", path.display());
+                    }
+                    rt.answer_case_allocation(vm);
+                    println!("case allocation {allocations}: answered");
                 }
                 Some(Pause::Choice) if rt.fill_blank_up() => {
                     // バタフライシーカー's fill-in-the-blank puzzle: answered
@@ -891,6 +1043,29 @@ fn snap(
                         let path = out.join(format!("mailselect{selections}.png"));
                         write_png(&path, &frame)?;
                         println!("{}", path.display());
+                    }
+                    // バタフライシーカー: the first ordinary selections are
+                    // saved with the first bar under the pointer and
+                    // without.
+                    if bs_selects < 3
+                        && !mail
+                        && rt.assets.game().title == silky_format::game::Title::ButterflySeeker
+                    {
+                        bs_selects += 1;
+                        for (suffix, hover) in [("a", None), ("b", Some(0))] {
+                            let scene = settled(&rt.scene, picks.settle);
+                            let mut frame = renderer.render(&scene, &mut rt.assets)?;
+                            let ui = Ui {
+                                choices: rt.choices.clone(),
+                                hover: hover.map(silky_runtime::ui::Button::Choice),
+                                clock: 1000,
+                                ..Ui::default()
+                            };
+                            layout.draw(&mut frame, &mut rt.assets, &ui, false, renderer.text())?;
+                            let path = out.join(format!("select{bs_selects}{suffix}.png"));
+                            write_png(&path, &frame)?;
+                            println!("{}", path.display());
+                        }
                     }
                     let pick = choose.min(rt.choices.len().saturating_sub(1));
                     rt.answer_choice(vm, pick);
@@ -1032,6 +1207,12 @@ fn snap(
                                     matches!(c, Click::Result(r) if r == want)
                                 })
                             });
+                    let mut extras_mode = match &screen {
+                        silky_runtime::games::kimaten1::Screen::Butterfly(o) => {
+                            Some((o.mode(), o.view()))
+                        }
+                        _ => None,
+                    };
                     for _ in 0..64 {
                         let id = forced.take().or_else(|| screen.auto_pick().0);
                         // K1_TRACE: where a player would press (the point of
@@ -1074,6 +1255,31 @@ fn snap(
                         }
                         for (i, v) in screen.take_bytes() {
                             vm.set_var_b(i, v);
+                        }
+                        // The extras of バタフライシーカー: a frame of each
+                        // mode its tabs lead to.
+                        if let silky_runtime::games::kimaten1::Screen::Butterfly(o) = &screen {
+                            let now = (o.mode(), o.view());
+                            if extras_mode.is_some_and(|m| m != now) && click == Click::None {
+                                let mut frame =
+                                    renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                                let ui = Ui {
+                                    k1: Some(screen.clone()),
+                                    ..Ui::default()
+                                };
+                                layout.draw(
+                                    &mut frame,
+                                    &mut rt.assets,
+                                    &ui,
+                                    false,
+                                    k1_text.as_ref(),
+                                )?;
+                                let view = ["", "-grid", "-picture"][now.1 as usize];
+                                let path = out.join(format!("extras-mode{}{view}.png", now.0));
+                                write_png(&path, &frame)?;
+                                println!("{}", path.display());
+                            }
+                            extras_mode = Some(now);
                         }
                         if !matches!(click, Click::None | Click::Bar(_)) {
                             break;
