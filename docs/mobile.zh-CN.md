@@ -54,4 +54,4 @@ tools/mobile/ios.sh        # target/mobile/silky-player.ipa（需要装有 Xcode
 
 `android.sh` 需要 Rust 目标 `aarch64-linux-android`、`cargo-ndk`、带 build-tools 和 platform 的 Android SDK（`ANDROID_HOME`）以及 NDK（`ANDROID_NDK_HOME`）。签名用的 keystore 由 `ANDROID_KEYSTORE`（或 `ANDROID_KEYSTORE_BASE64`）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`（默认 `silky`）和 `ANDROID_KEY_PASSWORD` 指定；`ANDROID_ABIS` 选择 ABI（默认 `arm64-v8a`，模拟器可加上 `x86_64`）。没有 keystore 的话会生成一次性的密钥，这样的 APK 不能覆盖安装用其他密钥签名的版本。`ios.sh` 需要目标 `aarch64-apple-ios`，只做 ad hoc 签名。
 
-推送 `v*` 标签时，[发布工作流](../.github/workflows/release.yml) 会运行这两个脚本和桌面端的构建，并创建一个附带这些文件的 Release 草稿。它从仓库的 secrets 读取同样的 keystore 设置。
+推送 `v*` 标签时（或手动运行并给出标签时），[发布工作流](../.github/workflows/release.yml) 会运行这两个脚本和桌面端的构建，并创建一个附带这些文件的 Release 草稿。它从仓库的 secrets 读取同样的 keystore 设置。
