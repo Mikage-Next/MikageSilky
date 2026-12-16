@@ -19,9 +19,9 @@ E-mote characters are drawn by Eluna, taken from the
 submodule as in silky-rs. Clone with `--recursive`, or run
 `git submodule update --init` after checkout.
 
-## silky-mobile
+## mikage-silky (C interface)
 
-`crates/silky-mobile` is a C interface that lets the Mikage iOS app run a game
+`crates/mikage-silky` (library `mikage_silky`) is a C interface that lets the Mikage iOS app run a game
 into a view whose layer is a CAMetalLayer, and pull its sound. The header is
 `platform/ios/include/silky_mobile.h`. Library code is in `session.rs`
 (shared with the runner), `gpu.rs` (wgpu presentation), `input.rs`,
@@ -30,7 +30,7 @@ commands, which buttons are usable) are in `crates/silky-runtime/src/mikage.rs`.
 
 Build the static library for the app:
 
-    cargo build -p silky-mobile --release --target aarch64-apple-ios
+    cargo build -p mikage-silky --release --target aarch64-apple-ios
 
 ## Headless runner
 
@@ -38,7 +38,7 @@ Build the static library for the app:
 scripted input, and saves PNG frames. It is how the interface is checked
 without a device.
 
-    cargo build -p silky-mobile --features runner --release
+    cargo build -p mikage-silky --features runner --release
     target/release/silky-mobile-run <game folder> --font <font file> \
         [--lang ja|zh-hans|zh-hant|en] [--saves DIR] [--height H] \
         [--tap X,Y@MS]... [--key VK@MS]... [--cmd N@MS]... \
@@ -61,3 +61,7 @@ are used as before.
 
 `.github/workflows` is removed on this branch so pushes here don't run
 upstream's desktop CI; the app's iOS CI builds the fork.
+
+The crate was `crates/silky-mobile` until 2026-12-16, when upstream silky-rs
+added its own `silky-mobile` (a standalone Android/iOS app). Upstream's crate
+is kept as it is; the Mikage app builds only `mikage-silky`.

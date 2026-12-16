@@ -1,5 +1,5 @@
 [package]
-name = "silky-mobile"
+name = "mikage-silky"
 description = "C interface for app hosts (iOS): runs a Silky engine game into a Metal view. Header: platform/ios/include/silky_mobile.h"
 version.workspace = true
 edition.workspace = true
@@ -8,7 +8,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [lib]
-name = "silky_mobile"
+name = "mikage_silky"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]

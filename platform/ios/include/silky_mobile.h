@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 /* The C interface of the Silky engine runtime for app hosts
- * (crates/silky-mobile).
+ * (crates/mikage-silky).
  *
  * A session runs one game: open it, give it a view to draw into, then call
  * silky_step once per display frame (CADisplayLink) and pass the input on.

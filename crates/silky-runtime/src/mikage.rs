@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Fork-only helpers for the C interface of `silky-mobile`: the commands an
+//! Fork-only helpers for the C interface of `mikage-silky`: the commands an
 //! app's button bar sends (auto, skip, quick save, backlog, ...) and what it
 //! needs to know to enable them. Kept in a file of its own so upstream's
 //! files stay untouched.

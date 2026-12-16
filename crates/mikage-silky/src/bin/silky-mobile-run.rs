@@ -16,9 +16,9 @@ use std::ffi::{c_char, c_void, CStr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use silky_mobile::input::{POINTER_LEFT_DOWN, POINTER_LEFT_UP};
-use silky_mobile::log;
-use silky_mobile::session::{Config, MobileSession, Status};
+use mikage_silky::input::{POINTER_LEFT_DOWN, POINTER_LEFT_UP};
+use mikage_silky::log;
+use mikage_silky::session::{Config, MobileSession, Status};
 use silky_runtime::{Language, State};
 
 const TICK_MS: u64 = 16;
@@ -153,7 +153,7 @@ fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), 
 fn run() -> Result<bool, String> {
     let args = parse()?;
     log::set(Some(print_log), std::ptr::null_mut(), log::DEBUG);
-    let languages = silky_mobile::session::languages(&args.game)?;
+    let languages = mikage_silky::session::languages(&args.game)?;
     println!("languages: {languages:?}");
     if args.fonts.is_empty() {
         return Err("no font registered (pass --font)".into());
