@@ -7,6 +7,9 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "silky-player"
 path = "src/main.rs"
@@ -26,6 +29,8 @@ pollster.workspace = true
 softbuffer = "0.4"
 wgpu.workspace = true
 winit = "0.30"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 arboard = { version = "3.7.0", default-features = false }
 
 # The window menu (see src/menu.rs); elsewhere it would need GTK.

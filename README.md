@@ -22,11 +22,11 @@ A cross-platform reimplementation of the Silky's engine (the "Silky Engine" used
 | 同級生 Remake (Steam, English and Chinese) | Title, the hero's room, the hours dial, the walking maps with map jump and place labels, conversations and selections, the flag list with its jump, the menu's slide, name entry with keys and paste, character picker, save and load with comments, hint bars in the GDI font, backlog, settings, the extras (album, memory reel, music, comments) | Other place screens; marked selection options, the settings screen's fade-in and the new keyboard input not yet compared with the game; the GDI font is the frontend's TrueType face standing in for SimHei |
 | Other Silky Engine games | Not tested; they run on the shared engine and the common commands | Each game adds its own engine commands, which are reported until added (see [docs/adding-a-game.md](docs/adding-a-game.md)) |
 
-Desktop: Windows first; macOS and Linux build and pass the tests in CI. The core crates also build for iOS. Details per game are in [docs/games.md](docs/games.md), shared engine features in [docs/features.md](docs/features.md).
+Desktop: Windows first; macOS and Linux build and pass the tests in CI. Android and iOS apps are built too, but not yet tried on devices ([docs/mobile.md](docs/mobile.md)). Details per game are in [docs/games.md](docs/games.md), shared engine features in [docs/features.md](docs/features.md).
 
 ## Getting started
 
-Rust 1.85 or newer.
+Builds for Windows, macOS, Linux, Android and iOS are on the [releases page](https://github.com/itsCheney/silky-rs/releases). To build from source you need Rust 1.85 or newer.
 
 ```sh
 cargo build --release
@@ -45,6 +45,7 @@ Click, Enter or Space goes on, right click hides the message window, the mouse w
 - [Features](docs/features.md): file formats, VM, renderer and engine screens shared by all games.
 - [Adding a game](docs/adding-a-game.md).
 - [Running](docs/running.md): the desktop player, fonts, saves and the GPU or software renderer.
+- [Android and iOS](docs/mobile.md): installing the apps, adding games, touch, building.
 - [Command line](docs/cli.md): `silky-tool` and `silky-run`.
 - [Traces](docs/trace.md): engine calls of a run, compared with the original program or another run.
 - [Third-party references](THIRD_PARTY.md).
@@ -59,7 +60,8 @@ Click, Enter or Space goes on, right click hides the message window, the mouse w
 | `silky-tool` | Command line tool to inspect a game folder. |
 | `silky-run` | Headless runner: logs engine calls, or saves frames as PNG; writes and compares traces. |
 | `silky-trace` | Trace files of engine calls and the diff of two traces. Nothing in the runtime depends on it. |
-| `silky-player` | Desktop player (winit, wgpu). |
+| `silky-player` | Desktop player (winit, wgpu); its window is also a library for the mobile app. |
+| `silky-mobile` | Android and iOS app: a game list, then the player, driven by touch. |
 
 Before committing, run `cargo test --workspace`.
 

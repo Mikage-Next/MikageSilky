@@ -1,0 +1,30 @@
+[package]
+name = "silky-mobile"
+description = "Android and iOS app for Silky's engine games: a game list and the player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+# A shared library for Android's NativeActivity; the binary is the iOS app
+# (and, on a desktop, a way to try the game list).
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "silky-mobile"
+path = "src/main.rs"
+
+[dependencies]
+silky-player = { path = "../silky-player" }
+silky-format.workspace = true
+silky-runtime.workspace = true
+anyhow.workspace = true
+winit = "0.30"
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", features = ["android-native-activity"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+core-text = "21"

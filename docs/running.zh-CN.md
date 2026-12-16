@@ -11,7 +11,7 @@ cargo build --release
 cargo test --workspace
 ```
 
-生成的程序位于 `target/release`。每次推送后 CI 都会构建 Windows 版程序（`silky-rs-windows` 构件）。
+生成的程序位于 `target/release`。每次推送后 CI 都会构建 Windows 版程序（`silky-rs-windows` 构件）；打标签的 Release 附带所有平台的构建。Android 和 iOS 应用见 [mobile.zh-CN.md](mobile.zh-CN.md)。
 
 ### ASF 影片（可选）
 
