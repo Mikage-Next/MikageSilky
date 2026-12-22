@@ -127,8 +127,8 @@ pub struct Session {
     modes_at_choice: (bool, bool),
     /// Skip runs to the next selection, through unread text too.
     pub(crate) skip_to_choice: bool,
-    /// Whether Ctrl is held down (なないろリンカネーション: it goes on through
-    /// the text by itself).
+    /// Whether Ctrl is held down: the text goes on by itself, unread text
+    /// too (see [`Session::ctrl_skips`]).
     pub(crate) ctrl_held: bool,
     /// The player clicked while the message was still appearing.
     reveal_all: bool,
@@ -195,6 +195,12 @@ impl Busy {
     /// Whether skip mode ends the wait at once.
     fn skippable(&self) -> bool {
         !self.hold
+    }
+
+    /// Whether held Ctrl ends the wait at once: as skip mode does, and the
+    /// waits that end on a key too.
+    fn ctrl_ends(&self) -> bool {
+        self.skippable() || self.key_wait
     }
 
     /// Whether a click ends the wait at once.
@@ -1108,7 +1114,7 @@ impl Session {
     fn revealed(&self) -> Option<usize> {
         let text = self.rt.scene.text.as_deref()?;
         let st = &self.rt.system.settings;
-        if !st.typewriter || self.reveal_all || self.ui.skip || self.nanairo_ctrl() {
+        if !st.typewriter || self.reveal_all || self.ui.skip || self.ctrl_skips() {
             return None;
         }
         let mut t = 0;
@@ -1274,6 +1280,15 @@ impl Session {
     /// Ctrl went down or up.
     pub fn set_ctrl(&mut self, held: bool) {
         self.ctrl_held = held;
+    }
+
+    /// Whether held Ctrl hurries the messages on, read or not. The scripts
+    /// can forbid it for a while (bit 0x4000 of global 55), and nothing
+    /// goes on under a screen that is up over the message.
+    fn ctrl_skips(&self) -> bool {
+        self.ctrl_held
+            && self.ui.k1_menu.is_none()
+            && self.vm.var_g(55).int() & crate::games::nanairo::keys::NO_CTRL == 0
     }
 
     /// Arrow keys held ([`crate::games::doukyuusei::town::dir`] bits) and
@@ -4635,10 +4650,12 @@ impl Session {
             let mut left = ms as u32;
             let mut steps = 0;
             while self.state == State::Busy && steps < 64 {
+                // なないろリンカネーション reads Ctrl at its messages only.
+                let ctrl = self.ctrl_skips() && !self.is_nanairo();
                 let Some(b) = &mut self.busy else { break };
                 // The roll does not look at the skip mode either.
-                if (self.ui.skip || self.ui.nanairo.skip_all)
-                    && b.skippable()
+                if ((self.ui.skip || self.ui.nanairo.skip_all) && b.skippable()
+                    || ctrl && b.ctrl_ends())
                     && self.rt.scene.intro.is_none()
                     && !self.rt.roll_locked
                     && !self.rt.rolling()
@@ -4671,9 +4688,8 @@ impl Session {
             self.frame = None;
             return Ok(true);
         }
-        if self.state == State::Text
-            && crate::games::doujin::comic::tick(&mut self.rt, ms, self.ui.skip)
-        {
+        let skip = self.ui.skip || self.ctrl_skips();
+        if self.state == State::Text && crate::games::doujin::comic::tick(&mut self.rt, ms, skip) {
             self.frame = None;
         }
         if self.state == State::Text
@@ -4718,7 +4734,7 @@ impl Session {
                 (self.layout.is_kimaten1() || self.layout.is_kimaten2()) && self.skip_to_choice;
             let due = if self.ui.skip && jump {
                 Some(0)
-            } else if self.ui.skip || self.nanairo_forced() || self.nanairo_ctrl() {
+            } else if self.ui.skip || self.nanairo_forced() || self.ctrl_skips() {
                 Some(st.skip_ms())
             } else if self.ui.auto && !self.rt.voice_playing() {
                 // Auto mode waits for the whole text and for the voice.
@@ -5336,6 +5352,70 @@ mod k1_wait_tests {
         assert!(s.rt.scene_skip());
         assert!(s.rt.kimaten2_emote(&[silky_vm::Value::Int(0)], 4));
         assert!(s.rt.jump_stopped && !s.rt.scene_skip());
+    }
+
+    /// The same story passes with skip of read text, skip of all text and
+    /// held Ctrl: the first stops at unread text, the other two do not.
+    /// Needs the game folder in `SILKY_KIMATEN2`.
+    #[test]
+    fn ctrl_and_skip_all_go_on_through_unread_text() {
+        let Ok(game) = std::env::var("SILKY_KIMATEN2") else {
+            return;
+        };
+        let start = || {
+            let game = silky_format::game::Game::open(&game).unwrap();
+            let config = Config {
+                language: Language::Japanese,
+                ..Default::default()
+            };
+            let mut s = Session::new(game, config, None, "start.mes").unwrap();
+            for _ in 0..10_000 {
+                match s.state {
+                    State::Title => s.press(Button::Title(title::NEW_GAME)).unwrap(),
+                    State::Text if !s.log.is_empty() => break,
+                    State::Text => s.proceed().unwrap(),
+                    _ => {}
+                }
+                s.tick(100).unwrap();
+            }
+            assert!(s.state == State::Text && !s.rt.read_before);
+            s
+        };
+        let lines = |s: &mut Session| {
+            let from = s.logged;
+            for _ in 0..500 {
+                s.tick(16).unwrap();
+            }
+            s.logged - from
+        };
+
+        let mut s = start();
+        assert_eq!(lines(&mut s), 0);
+        s.press(Button::Bar(bar::SKIP)).unwrap();
+        assert_eq!(lines(&mut s), 0);
+        assert!(!s.ui.skip);
+        s.press(Button::Bar(bar::SKIP_ALL)).unwrap();
+        assert!(lines(&mut s) > 5);
+
+        let mut s = start();
+        s.set_ctrl(true);
+        assert!(lines(&mut s) > 5);
+        // The scripts forbid it with bit 0x4000 of global 55.
+        let g55 = s.vm.var_g(55).int();
+        let forbid = crate::games::nanairo::keys::NO_CTRL;
+        s.vm.set_g(55, g55 | forbid);
+        assert_eq!(lines(&mut s), 0);
+        s.vm.set_g(55, g55);
+        assert!(lines(&mut s) > 0);
+        s.set_ctrl(false);
+        assert_eq!(lines(&mut s), 0);
+    }
+
+    #[test]
+    fn held_ctrl_ends_what_skip_or_a_key_ends() {
+        assert!(busy(false, false).ctrl_ends());
+        assert!(busy(true, true).ctrl_ends());
+        assert!(!busy(true, false).ctrl_ends());
     }
 
     #[test]
