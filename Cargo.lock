@@ -1412,7 +1412,7 @@ dependencies = [
 [[package]]
 name = "mikage-motion"
 version = "0.1.0"
-source = "git+https://github.com/Mikage-Next/MikageMotion?rev=0fe4f8b47eace6f194f6d360829293a66367d86f#0fe4f8b47eace6f194f6d360829293a66367d86f"
+source = "git+https://github.com/Mikage-Next/MikageMotion?rev=715debc1900484269e38865b11339167bd1a6369#715debc1900484269e38865b11339167bd1a6369"
 dependencies = [
  "miniz_oxide 0.8.9",
 ]
@@ -1420,7 +1420,7 @@ dependencies = [
 [[package]]
 name = "mikage-motion-wgpu"
 version = "0.1.0"
-source = "git+https://github.com/Mikage-Next/MikageMotion?rev=0fe4f8b47eace6f194f6d360829293a66367d86f#0fe4f8b47eace6f194f6d360829293a66367d86f"
+source = "git+https://github.com/Mikage-Next/MikageMotion?rev=715debc1900484269e38865b11339167bd1a6369#715debc1900484269e38865b11339167bd1a6369"
 dependencies = [
  "mikage-motion",
  "wgpu",
