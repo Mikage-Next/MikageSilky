@@ -5,6 +5,7 @@
 //! ```text
 //! silky-mobile-run <game> --font F [--font F2] [--lang ja|zh-hans|zh-hant|en]
 //!     [--saves DIR] [--tap X,Y@MS]... [--key VK@MS]... [--cmd N@MS]...
+//!     [--key-down VK@MS]... [--key-up VK@MS]...
 //!     [--shot PATH@MS]... [--end MS] [--height H]
 //! ```
 //!
@@ -109,6 +110,17 @@ fn parse() -> Result<Args, String> {
                 let vk = number(vk)?;
                 args.events.push((ms, Action::KeyDown(vk)));
                 args.events.push((ms + HOLD_MS, Action::KeyUp(vk)));
+            }
+            "--key-down" | "--key-up" => {
+                let v = value()?;
+                let (vk, ms) = at(&v)?;
+                let vk = number(vk)?;
+                let action = if a == "--key-down" {
+                    Action::KeyDown(vk)
+                } else {
+                    Action::KeyUp(vk)
+                };
+                args.events.push((ms, action));
             }
             "--cmd" => {
                 let v = value()?;

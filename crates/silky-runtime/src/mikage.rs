@@ -131,9 +131,25 @@ impl Session {
         self.host_in_text() && self.press(Button::Bar(bar::AUTO)).is_ok()
     }
 
-    /// The skip button of the message bar. Returns whether it was pressed.
+    /// The skip button of the message bar (read text only). While a skip
+    /// runs, of read or of all text, it stops that one, also between two
+    /// messages. Returns whether it did something.
     pub fn host_toggle_skip(&mut self) -> bool {
-        self.host_in_text() && self.press(Button::Bar(bar::SKIP)).is_ok()
+        let all = self.host_skips_all();
+        if all || self.ui.skip {
+            if !self.host_clear() || !matches!(self.state(), State::Text | State::Busy) {
+                return false;
+            }
+        } else if !self.host_in_text() {
+            return false;
+        }
+        let id = if all { bar::SKIP_ALL } else { bar::SKIP };
+        self.press(Button::Bar(id)).is_ok()
+    }
+
+    /// Skip of all text runs (not the jump to the next selection).
+    fn host_skips_all(&self) -> bool {
+        self.ui.nanairo.skip_all || (self.ui.skip && self.ui.skip_all && !self.skip_to_choice)
     }
 
     pub fn host_controls(&self) -> HostControls {
@@ -141,7 +157,7 @@ impl Session {
         let text = self.host_in_text();
         HostControls {
             auto_on: self.ui.auto,
-            skip_on: self.ui.skip,
+            skip_on: self.ui.skip || self.ui.nanairo.skip_all,
             can_auto: text,
             can_skip: text,
             can_quick_save: text && self.saves.is_some(),

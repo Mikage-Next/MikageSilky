@@ -365,6 +365,8 @@ impl MobileSession {
             vk::CONTROL => {
                 self.fast_keys.0 = down;
                 self.set_held();
+                // At messages it skips, read text or not.
+                self.session.set_ctrl(down);
                 return;
             }
             vk::SHIFT => {
@@ -462,8 +464,10 @@ impl MobileSession {
     pub fn set_focused(&mut self, focused: bool) {
         if !focused {
             self.held = 0;
-            self.fast_keys = (false, false);
-            self.session.set_held_keys(0, false);
+            // Ctrl stays: the app holds it for its Skip button, which stays
+            // lit while the app is away, and lets go of it itself.
+            self.fast_keys.1 = false;
+            self.set_held();
             self.session.flush_system();
         }
         self.dirty = true;

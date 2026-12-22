@@ -138,7 +138,7 @@ void silky_wheel(SilkySession *s, int32_t notches);
 /* Windows virtual-key code, down or up: 0x0D Enter, 0x20 Space (goes on),
  * 0x1B Escape, 0x2E Delete, 0x08 Backspace, 0x60 keypad 0, 0x25..0x28
  * arrows (held arrows walk on 同級生 Remake's map), 0x10 Shift and 0x11
- * Ctrl (faster walking). */
+ * Ctrl (faster walking; held Ctrl also skips messages, read or not). */
 void silky_key(SilkySession *s, int32_t vk, int32_t down);
 /* Typed text, where SILKY_CONTROL_WANTS_TEXT is set (the name entry). */
 void silky_text(SilkySession *s, const char *utf8);
