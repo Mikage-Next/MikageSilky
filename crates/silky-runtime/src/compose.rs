@@ -79,7 +79,9 @@ pub struct Compositor {
     glyphs: HashMap<usize, Entry<Glyph>>,
     rules: HashMap<usize, (Weak<Vec<u8>>, wgpu::TextureView, u64)>,
     lists: HashMap<usize, ListEntry>,
-    models: HashMap<usize, ModelEntry>,
+    /// By frame and tint.
+    models: HashMap<(usize, u32), ModelEntry>,
+    motion: crate::emote::motion::Painter,
     emote: EmoteGpu,
     /// Model ids whose textures the E-mote raster keeps, with the render
     /// they were last drawn in.
@@ -215,6 +217,7 @@ impl Compositor {
             rules: HashMap::new(),
             lists: HashMap::new(),
             models: HashMap::new(),
+            motion: Default::default(),
             emote,
             model_ids: HashMap::new(),
             tick: 0,
@@ -526,21 +529,39 @@ impl Compositor {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         m: &Arc<ModelFrame>,
+        tint: f32,
         frame: Frame,
     ) -> Option<(wgpu::BindGroup, [f32; 4])> {
-        let key = Arc::as_ptr(m) as usize;
+        let key = (Arc::as_ptr(m) as usize, tint.to_bits());
         let tick = self.tick;
-        self.model_ids.insert(m.id, tick);
         if let Some(e) = self.models.get_mut(&key) {
             e.used = tick;
             return Some((e.group.clone(), e.rect));
         }
+        if let Some((target, rect)) =
+            self.motion
+                .draw(&self.device, &self.queue, encoder, m, tint, frame.scale)
+        {
+            let group = self.group(&target.create_view(&Default::default()));
+            self.models.insert(
+                key,
+                ModelEntry {
+                    weak: Arc::downgrade(m),
+                    group: group.clone(),
+                    rect,
+                    used: tick,
+                },
+            );
+            return Some((group, rect));
+        }
+        let triangles = m.triangles();
+        self.model_ids.insert(m.id, tick);
         let ts = m.scale * frame.scale;
-        let [x0, y0, x1, y1] = m.bounds;
+        let [x0, y0, x1, y1] = triangles.bounds()?;
         let (left, top) = ((x0 * ts).floor(), (y0 * ts).floor());
         let width = ((x1 * ts).ceil() - left).clamp(1.0, 8192.0) as u32;
         let height = ((y1 * ts).ceil() - top).clamp(1.0, 8192.0) as u32;
-        self.emote.upload(m.id, &m.textures);
+        self.emote.upload(m.id, &triangles.textures);
         let target = self
             .emote
             .target(width, height, wgpu::TextureUsages::TEXTURE_BINDING);
@@ -550,7 +571,14 @@ impl Compositor {
             dy: -top,
             picture: m.picture,
         };
-        self.emote.encode(encoder, m.id, &m.draws, at, &target);
+        if tint == 1.0 {
+            self.emote
+                .encode(encoder, m.id, &triangles.draws, at, &target);
+        } else {
+            let mut draws = triangles.draws.clone();
+            crate::emote::tint(&mut draws, tint);
+            self.emote.encode(encoder, m.id, &draws, at, &target);
+        }
         let group = self.group(&target.create_view(&Default::default()));
         let x = m.origin.0 * frame.scale + left;
         let y = m.origin.1 * frame.scale + top;
@@ -747,8 +775,10 @@ impl Compositor {
                         KIND_MASK,
                     );
                 }
-                Op::Model(m) => {
-                    if let Some((group, rect)) = self.model(encoder, m, frame) {
+                Op::Model(m, look) => {
+                    if let Some((group, mut rect)) = self.model(encoder, m, look.tint, frame) {
+                        rect[0] += look.dx * frame.scale;
+                        rect[2] += look.dx * frame.scale;
                         push_quad(
                             &mut vertices,
                             &mut steps,
@@ -757,7 +787,7 @@ impl Compositor {
                             rect,
                             [0.0, 0.0, 1.0, 1.0],
                             [0.0, 0.0, 1.0, 1.0],
-                            [1.0; 4],
+                            [look.alpha as f32 / 255.0; 4],
                             0,
                         );
                     }

@@ -60,6 +60,27 @@ pub enum Placing {
     Zoomed { x: f32, y: f32, scale: f32 },
 }
 
+/// How an E-mote model is drawn.
+#[cfg(feature = "emote")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelLook {
+    /// Opacity of the finished picture.
+    pub alpha: u8,
+    /// Factor every sprite's colour is multiplied by before it blends.
+    pub tint: f32,
+    /// Sideways shift in game pixels.
+    pub dx: f32,
+}
+
+#[cfg(feature = "emote")]
+impl ModelLook {
+    pub const PLAIN: Self = Self {
+        alpha: 255,
+        tint: 1.0,
+        dx: 0.0,
+    };
+}
+
 /// One drawing step of a recorded canvas.
 #[derive(Clone)]
 pub enum Op {
@@ -90,7 +111,7 @@ pub enum Op {
     },
     /// An E-mote model as it stands.
     #[cfg(feature = "emote")]
-    Model(Arc<crate::emote::ModelFrame>),
+    Model(Arc<crate::emote::ModelFrame>, ModelLook),
     /// Two frames mixed, as [`Canvas::blend`]; replaces what was drawn.
     Blend {
         from: Arc<Vec<Op>>,
@@ -301,7 +322,7 @@ impl Canvas {
                     color,
                 } => self.draw_glyph(glyph, *x, *y, *sharp, *color),
                 #[cfg(feature = "emote")]
-                Op::Model(m) => self.draw_model(m),
+                Op::Model(m, look) => self.draw_model(m, *look),
                 Op::Blend {
                     from,
                     to,
@@ -1062,12 +1083,14 @@ impl Canvas {
 
     /// Draws an E-mote model as it stands.
     #[cfg(feature = "emote")]
-    pub fn draw_model(&mut self, m: &Arc<crate::emote::ModelFrame>) {
-        if self.record(Op::Model(m.clone())) {
+    pub fn draw_model(&mut self, m: &Arc<crate::emote::ModelFrame>, look: ModelLook) {
+        if look.alpha == 0 || self.record(Op::Model(m.clone(), look)) {
             return;
         }
-        if let Some((img, x, y)) = m.rasterize() {
-            self.draw(&Arc::new(img), x.round() as i32, y.round() as i32, false);
+        if let Some((img, x, y)) = m.rasterize_tinted(look.tint) {
+            let (x, y) = ((x + look.dx).round() as i32, y.round() as i32);
+            let part = (0, 0, img.width, img.height);
+            self.draw_part(&Arc::new(img), part, x, y, false, look.alpha);
         }
     }
 

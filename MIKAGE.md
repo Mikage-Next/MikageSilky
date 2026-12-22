@@ -14,10 +14,11 @@ for `_cht`). Pass `--lang zh-hans` to the player or the runner, or
 
 ## E-mote
 
-E-mote characters are drawn by Eluna, taken from the
-[Mikage-Next/eluna](https://github.com/Mikage-Next/eluna) fork, the `vendor/eluna`
-submodule as in silky-rs. Clone with `--recursive`, or run
-`git submodule update --init` after checkout.
+E-mote characters are drawn by
+[MikageMotion](https://github.com/Mikage-Next/MikageMotion), which Cargo
+fetches; silky-rs uses Eluna. The model's pose is worked out on the CPU, its
+meshes are bent on the GPU. To take a newer MikageMotion, change `rev` in the
+root `Cargo.toml`.
 
 ## mikage-silky (C interface)
 

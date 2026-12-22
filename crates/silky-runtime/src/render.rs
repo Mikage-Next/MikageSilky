@@ -17,6 +17,8 @@ use crate::{screen_size, Result};
 use silky_format::game::Title;
 
 pub use crate::canvas::Canvas;
+#[cfg(feature = "emote")]
+use crate::canvas::ModelLook;
 
 /// Horizontal offset of a character slot from the screen centre, and its
 /// stacking order (higher is drawn later), from the engine's slot table.
@@ -512,18 +514,15 @@ impl Renderer {
             };
             stage.apply(emote);
             if emote.visible {
-                if let Some(frame) = stage.frame() {
-                    match emote_fx(scene, key) {
-                        None => canvas.draw_model(&frame),
-                        Some(fx) => {
-                            // The colour byte works per mesh; the opacity on
-                            // the picture.
-                            if let Some((img, x, y)) = frame.rasterize_tinted(model_tint(fx.1)) {
-                                let dx = emote_shift(scene, key) as f32;
-                                draw_faded(canvas, &Arc::new(img), x + dx, y, Some((fx.0, 0x80)));
-                            }
-                        }
-                    }
+                if let Some(frame) = stage.frame(canvas.scale()) {
+                    // The colour byte works per mesh; the opacity on the
+                    // picture.
+                    let look = emote_fx(scene, key).map_or(ModelLook::PLAIN, |fx| ModelLook {
+                        alpha: fx.0,
+                        tint: model_tint(fx.1),
+                        dx: emote_shift(scene, key) as f32,
+                    });
+                    canvas.draw_model(&frame, look);
                 }
             }
         }

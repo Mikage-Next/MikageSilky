@@ -14,39 +14,6 @@ pub struct Texture {
 }
 
 impl Texture {
-    /// Halves the size (2x2 box filter, alpha weighted).
-    pub fn half(&self) -> Texture {
-        let (w, h) = ((self.width / 2).max(1), (self.height / 2).max(1));
-        let mut rgba = vec![0u8; (w * h * 4) as usize];
-        for y in 0..h {
-            for x in 0..w {
-                let mut acc = [0u32; 4];
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let sx = (x * 2 + dx).min(self.width - 1);
-                    let sy = (y * 2 + dy).min(self.height - 1);
-                    let i = ((sy * self.width + sx) * 4) as usize;
-                    let a = self.rgba[i + 3] as u32;
-                    for k in 0..3 {
-                        acc[k] += self.rgba[i + k] as u32 * a;
-                    }
-                    acc[3] += a;
-                }
-                let o = ((y * w + x) * 4) as usize;
-                if acc[3] > 0 {
-                    for k in 0..3 {
-                        rgba[o + k] = (acc[k] / acc[3]) as u8;
-                    }
-                }
-                rgba[o + 3] = (acc[3] / 4) as u8;
-            }
-        }
-        Texture {
-            width: w,
-            height: h,
-            rgba,
-        }
-    }
-
     /// Bilinear, clamped, straight RGBA in 0..1; (u, v) normalized.
     fn sample(&self, u: f32, v: f32) -> [f32; 4] {
         let fx = (u * self.width as f32 - 0.5).clamp(0.0, (self.width - 1) as f32);

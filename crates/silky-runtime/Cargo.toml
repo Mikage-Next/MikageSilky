@@ -9,17 +9,16 @@ repository.workspace = true
 
 [features]
 default = ["emote"]
-# E-mote characters through Eluna.
-emote = ["dep:eluna"]
+# E-mote characters through MikageMotion.
+emote = ["dep:mikage-motion"]
 # E-mote characters drawn with wgpu (Metal, Vulkan, D3D12) when a frontend
 # hands over a device; the software rasterizer stays for headless use.
-gpu = ["emote", "dep:wgpu", "dep:pollster", "dep:bytemuck"]
+gpu = ["emote", "dep:mikage-motion-wgpu", "dep:wgpu", "dep:pollster", "dep:bytemuck"]
 # Movies in ASF files (VC-1 and WMA Pro, as 先輩が私の妄想にドージンする ships
 # them) through a trimmed FFmpeg; build it with tools/ffmpeg/build.sh.
 ffmpeg = []
 
 [dependencies]
-eluna = { package = "eluna_rs", path = "../../vendor/eluna/crates/eluna", optional = true }
 bytemuck = { workspace = true, optional = true }
 chrono.workspace = true
 codepage = "0.1"
@@ -27,6 +26,8 @@ encoding_rs.workspace = true
 silky-format.workspace = true
 silky-vm.workspace = true
 fontdue.workspace = true
+mikage-motion = { workspace = true, optional = true }
+mikage-motion-wgpu = { workspace = true, optional = true }
 lewton.workspace = true
 png.workspace = true
 pollster = { workspace = true, optional = true }
