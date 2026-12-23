@@ -26,7 +26,7 @@
 
 ## 开始使用
 
-Windows、macOS、Linux、Android 和 iOS 的构建在 [Releases 页面](https://github.com/itsCheney/silky-rs/releases)。从源码构建需要 Rust 1.85 或更新版本。
+Windows、macOS、Linux、Android 和 iOS 的构建在 [Releases 页面](https://github.com/itsCheney/silky-rs/releases)。从源码构建需要 Rust 1.88 或更新版本。
 
 ```sh
 cargo build --release

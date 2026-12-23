@@ -100,8 +100,8 @@ impl GpuRaster {
         });
         let textured = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("emote"),
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
         });
         let below = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("emote below"),
@@ -118,29 +118,29 @@ impl GpuRaster {
         });
         let reading = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("emote buffered"),
-            bind_group_layouts: &[&layout, &below],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&layout), Some(&below)],
+            immediate_size: 0,
         });
         let plain = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("emote fill"),
             bind_group_layouts: &[],
-            push_constant_ranges: &[],
+            immediate_size: 0,
         });
         let attributes = wgpu::vertex_attr_array![
             0 => Float32x2, 1 => Float32x2, 2 => Float32x2,
             3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4
         ];
-        let buffers = [wgpu::VertexBufferLayout {
+        let buffers = [Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<GpuVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &attributes,
-        }];
+        })];
         let fill_attributes = wgpu::vertex_attr_array![0 => Float32x2];
-        let fill_buffers = [wgpu::VertexBufferLayout {
+        let fill_buffers = [Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<GpuVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &fill_attributes,
-        }];
+        })];
         let pipeline = |label: &str,
                         blend: Option<wgpu::BlendState>,
                         write: bool,
@@ -185,8 +185,8 @@ impl GpuRaster {
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: STENCIL,
-                    depth_write_enabled: false,
-                    depth_compare: wgpu::CompareFunction::Always,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
                     stencil: wgpu::StencilState {
                         front: stencil,
                         back: stencil,
@@ -196,7 +196,7 @@ impl GpuRaster {
                     bias: Default::default(),
                 }),
                 multisample: Default::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             })
         };
@@ -388,8 +388,8 @@ impl GpuRaster {
         self.queue.submit([encoder.finish()]);
         let slice = readback.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
-        let _ = self.device.poll(wgpu::PollType::Wait);
-        let mapped = slice.get_mapped_range();
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let mapped = slice.get_mapped_range().expect("mapped above");
         let mut out = Vec::with_capacity((width * height * 4) as usize);
         for y in 0..height as usize {
             let start = y * row as usize;
@@ -481,8 +481,10 @@ impl GpuRaster {
         let begin = |encoder: &'_ mut wgpu::CommandEncoder, first: bool| {
             let mut pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    multiview_mask: None,
                     label: Some("emote"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        depth_slice: None,
                         view: &color_view,
                         resolve_target: None,
                         ops: wgpu::Operations {

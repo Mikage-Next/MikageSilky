@@ -147,8 +147,8 @@ impl Compositor {
         let pipeline = |label, layout: &wgpu::BindGroupLayout, vs, fs, buffers: &[_], blend| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
-                bind_group_layouts: &[layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
             });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -172,7 +172,7 @@ impl Compositor {
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             })
         };
@@ -184,11 +184,11 @@ impl Compositor {
             &layout,
             "vs_quad",
             "fs_quad",
-            &[wgpu::VertexBufferLayout {
+            &[Some(wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<Vertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &attributes,
-            }],
+            })],
             Some(premultiplied),
         );
         let mix = pipeline("compose mix", &mix_layout, "vs_full", "fs_mix", &[], None);
@@ -196,7 +196,7 @@ impl Compositor {
             label: Some("compose"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
         let emote = EmoteGpu::new(device.clone(), queue.clone());
@@ -334,8 +334,8 @@ impl Compositor {
         self.queue.submit([encoder.finish()]);
         let slice = buffer.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
-        let _ = self.device.poll(wgpu::PollType::Wait);
-        let mapped = slice.get_mapped_range();
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let mapped = slice.get_mapped_range().expect("mapped above");
         let mut rgba = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h as usize {
             rgba.extend_from_slice(&mapped[y * row as usize..][..w as usize * 4]);
@@ -883,8 +883,10 @@ impl Compositor {
         });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                multiview_mask: None,
                 label: Some("compose"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {

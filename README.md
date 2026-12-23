@@ -26,7 +26,7 @@ Desktop: Windows first; macOS and Linux build and pass the tests in CI. Android 
 
 ## Getting started
 
-Builds for Windows, macOS, Linux, Android and iOS are on the [releases page](https://github.com/itsCheney/silky-rs/releases). To build from source you need Rust 1.85 or newer.
+Builds for Windows, macOS, Linux, Android and iOS are on the [releases page](https://github.com/itsCheney/silky-rs/releases). To build from source you need Rust 1.88 or newer.
 
 ```sh
 cargo build --release
