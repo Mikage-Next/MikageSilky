@@ -286,7 +286,7 @@ fn surface_target(view: *mut c_void) -> Option<wgpu::SurfaceTargetUnsafe> {
     };
     let view = std::ptr::NonNull::new(view)?;
     Some(wgpu::SurfaceTargetUnsafe::RawHandle {
-        raw_display_handle: RawDisplayHandle::UiKit(UiKitDisplayHandle::new()),
+        raw_display_handle: Some(RawDisplayHandle::UiKit(UiKitDisplayHandle::new())),
         raw_window_handle: RawWindowHandle::UiKit(UiKitWindowHandle::new(view)),
     })
 }

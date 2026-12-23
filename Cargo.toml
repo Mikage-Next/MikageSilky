@@ -14,12 +14,12 @@ silky-format = { path = "crates/silky-format" }
 silky-vm = { path = "crates/silky-vm" }
 silky-runtime = { path = "crates/silky-runtime" }
 silky-trace = { path = "crates/silky-trace" }
-mikage-motion = { git = "https://github.com/Mikage-Next/MikageMotion", rev = "715debc1900484269e38865b11339167bd1a6369" }
-mikage-motion-wgpu = { git = "https://github.com/Mikage-Next/MikageMotion", rev = "715debc1900484269e38865b11339167bd1a6369" }
+mikage-motion = { git = "https://github.com/Mikage-Next/MikageMotion", rev = "84b451a26f28ee4613959ef30aa0f352296dcc5d" }
+mikage-motion-wgpu = { git = "https://github.com/Mikage-Next/MikageMotion", rev = "84b451a26f28ee4613959ef30aa0f352296dcc5d", default-features = false, features = ["wgpu-30"] }
 anyhow = "1.0"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
-wgpu = "25"
+wgpu = "30.0.2"
 cc = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4.5", features = ["derive"] }

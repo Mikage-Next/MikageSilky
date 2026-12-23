@@ -107,7 +107,7 @@ pub fn device_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
         max_buffer_size,
         max_vertex_attributes,
         max_vertex_buffer_array_stride,
-        max_inter_stage_shader_components,
+        max_inter_stage_shader_variables,
         max_color_attachments,
         max_color_attachment_bytes_per_sample,
         max_compute_workgroup_storage_size,
@@ -116,7 +116,7 @@ pub fn device_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
         max_compute_workgroup_size_y,
         max_compute_workgroup_size_z,
         max_compute_workgroups_per_dimension,
-        max_push_constant_size,
+        max_immediate_size,
         max_non_sampler_bindings,
     );
     at_least!(
@@ -160,6 +160,7 @@ impl GpuView {
             wgpu::TextureFormat::Rgba8Unorm
         };
         let config = wgpu::SurfaceConfiguration {
+            color_space: Default::default(),
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: size.0.max(1),
@@ -201,8 +202,8 @@ impl GpuView {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("present"),
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
         });
         let make = |fs: &str| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -223,7 +224,7 @@ impl GpuView {
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             })
         };
@@ -283,13 +284,13 @@ impl GpuView {
             None => (self.upload(frame), &self.pipeline),
         };
         let output = match self.surface.get_current_texture() {
-            Ok(t) => t,
-            Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
                 return Ok(Shown::Skipped);
             }
-            Err(wgpu::SurfaceError::Timeout) => return Ok(Shown::Skipped),
-            Err(e) => return Err(e.into()),
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return Ok(Shown::Skipped),
+            wgpu::CurrentSurfaceTexture::Validation => return Err("surface validation failed".into()),
         };
         let view = output.texture.create_view(&Default::default());
         let mut encoder = self
@@ -299,8 +300,10 @@ impl GpuView {
             });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                multiview_mask: None,
                 label: Some("present"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -323,7 +326,7 @@ impl GpuView {
             }
         }
         self.queue.submit([encoder.finish()]);
-        output.present();
+        self.queue.present(output);
         Ok(Shown::Presented)
     }
 

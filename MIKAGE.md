@@ -29,9 +29,11 @@ into a view whose layer is a CAMetalLayer, and pull its sound. The header is
 `audio.rs` and `log.rs`. The few engine helpers it needs (button-bar
 commands, which buttons are usable) are in `crates/silky-runtime/src/mikage.rs`.
 
-Build the static library for the app:
+The app links seven engines into one library, so this fork draws with wgpu
+30.0.2 (silky-rs: 25), with MikageMotion's `wgpu-30` feature, and
+`mikage-silky` builds as an `rlib`. For a library of its own:
 
-    cargo build -p mikage-silky --release --target aarch64-apple-ios
+    cargo rustc -p mikage-silky --release --target aarch64-apple-ios --crate-type staticlib
 
 ## Headless runner
 
