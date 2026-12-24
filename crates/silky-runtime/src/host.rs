@@ -708,8 +708,14 @@ impl Runtime {
             vm.push(result);
             return;
         }
-        // 先輩が私の妄想にドージンする, きまぐれテンプテーション and
-        // バタフライシーカー: the result is the option's own number plus
+        let result = self.option_result(index);
+        vm.push(result);
+    }
+
+    /// What a selection returns for its option at `index` (from 0).
+    pub fn option_result(&self, index: usize) -> i32 {
+        // 先輩が私の妄想にドージンする, きまぐれテンプテーション,
+        // バタフライシーカー and 同級生 Remake: the result is the option's own number plus
         // one, so the scripts tell the options apart when some are hidden.
         // Elsewhere the numbers run 0, 1, 2... and the place in the list is
         // used.
@@ -718,13 +724,13 @@ impl Runtime {
             silky_format::game::Title::Doujin
                 | silky_format::game::Title::Kimaten1
                 | silky_format::game::Title::ButterflySeeker
+                | silky_format::game::Title::Doukyuusei
         ) {
             if let Some(&n) = self.option_numbers.get(index) {
-                vm.push(n + 1);
-                return;
+                return n + 1;
             }
         }
-        vm.push(index as i32 + 1);
+        index as i32 + 1
     }
 
     /// A left click at (`x`, `y`) game pixels on the mail forward screen,

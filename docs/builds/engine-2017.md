@@ -52,6 +52,7 @@ Addresses in `apeiria.exe` as linked (image base 0x400000), for `tools/trace/pro
 | `native` handler; pops the class, then a switch on class − 1 | 0x49e0a0 |
 | Breakpoint: class popped, statement still on the stack | 0x49e103 (`eax` = class, `esi` = the script object, its value stack a vector at its start) |
 | Return address of the script's own loop, read at `[[ebp]+4]` at the breakpoint. After a line the engine runs its `Voice.5` and `Game.11` again from elsewhere (return address 0x4b78dd), which the script did not ask for | 0x4b741a |
+| Right after the `native` handler returns, for results: the return address of the same loop is at `[ebp+4]` here | 0x4b2bfb (`edi` = the value stack) |
 | Value pop: copies the top value, 0x20 bytes; kind at +0 (0 number, 1 string), number at +4, `std::string` at +8 | 0x4b2e90 |
 | `message` handler (a breakpoint here marks each message) | 0x4b2c00 |
 
@@ -69,6 +70,8 @@ The spec for this build:
       "19": "Sprite", "20": "Screen", "21": "Script", "22": "BackLog", "23": "Movie", "24": "OneMes",
       "25": "Xml", "26": "Ui", "27": "Save", "28": "Wait", "29": "Game"}},
      "only": {"read": "[[ebp]+4]", "is": ["0x4b741a"]}},
+    {"at": "0x4b2bfb", "result": true, "vector": "edi",
+     "only": {"read": "[ebp+4]", "is": ["0x4b741a"]}},
     {"at": "0x4b2c00", "call": "message"}
   ]
 }

@@ -156,7 +156,7 @@ impl Runtime {
             return Ok(Flow::Continue);
         }
         if title == Title::Fuyukuru {
-            if let Some(flow) = self.fuyukuru_game(vm, &call) {
+            if let Some(flow) = self.fuyukuru_game(&call) {
                 return flow;
             }
         }
@@ -440,7 +440,6 @@ impl Runtime {
                     Err(e) => return Some(Err(e.into())),
                 };
                 self.text_table = Some((name, map));
-                vm.push(0);
             }
             (cmd::TEXT, 0, 1) => return Some(self.show_text(c.int(0).max(0) as usize)),
             // Extras screens, CG (30), scenes (31) and music (32); the
@@ -468,9 +467,14 @@ impl Runtime {
                     vm.push(v.clone());
                 }
                 let local = localized_name(&name, self.config.language);
-                let found = [Kind::Layer, Kind::Movie]
-                    .iter()
-                    .any(|&k| self.assets.exists(k, &local));
+                // ふゆから、くるる。 adds its three languages' suffix without a
+                // look at the files.
+                let always = self.assets.game().title == silky_format::game::Title::Fuyukuru
+                    && self.config.language != crate::assets::Language::Japanese;
+                let found = always
+                    || [Kind::Layer, Kind::Movie]
+                        .iter()
+                        .any(|&k| self.assets.exists(k, &local));
                 vm.push(if found { local } else { name }.as_str());
             }
             _ => return None,

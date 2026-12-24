@@ -31,7 +31,7 @@ divergence 1 at compared call 1 / 1:
   then they agree again (1 expected, 0 actual calls differ)
 ```
 
-Lines with `-` are in the expected trace only, `+` in the actual one; `#n` is the call's place in its trace. `diff` exits with 1 when the traces differ, so a script can check a route against a trace kept from a good run. Ticks of two runs seldom line up (under Wine the original runs about 2.5 times slower), so against the original leave `tick` out, `pc` too unless the probe reads it, and `result` (see below).
+Lines with `-` are in the expected trace only, `+` in the actual one; `#n` is the call's place in its trace. `diff` exits with 1 when the traces differ, so a script can check a route against a trace kept from a good run. Ticks of two runs seldom line up (under Wine the original runs about 2.5 times slower), so against the original leave `tick` out, `pc` too unless the probe reads it, and `result` unless the spec reads that (see below).
 
 ## The file
 
@@ -83,7 +83,7 @@ tools/trace/wine-setup.sh       # once per machine: packages, Xvfb :78, a Wine p
 tools/trace/original.sh --exe <game folder>/ButterflySeeker.exe --spec bs-1.0.1.0.json \
     --plan bs.json --ctrl --speed 4 --seconds 600 --out original.json --game ButterflySeeker
 silky-run snap <game folder> --lines 1010 --xml /Config/Movie/Play=0 --trace run.json
-silky-run diff original.json run.json --ignore tick,script,pc,result \
+silky-run diff original.json run.json --ignore tick,script,pc \
     --skip message,smessage,options,choose,BackLog.3 --leftovers
 ```
 
@@ -107,6 +107,7 @@ Each call is written as it happens, so a crash loses none. The summary also coun
 | `--stall N` | End the run after N seconds without a call (240; 0 never does) |
 | `--any-build` | Run a program whose SHA-256 is not the spec's |
 | `--no-draw` | Leave out the program's drawing (below) |
+| `--seed N` | The seed of a plan that plays at random (below) |
 | `--ctrl` | Hold Ctrl from the start, which skips text the program counts as read |
 | `--speed F` | Run the program's clock F times as fast |
 | `--clock`, `--tick ADDR` | Write the game clock in milliseconds, or a frame counter read at ADDR, as each call's `tick` |
@@ -186,6 +187,35 @@ A route is a `<name>.route.json` beside its trace:
 
 `check` sees what `diff` sees. The original's calls carry no message text, and with `--leftovers` a call that lost its first arguments still matches, so a clean result says the same calls came in the same order, not that the screen is right.
 
+#### Playing at random, and replaying
+
+A plan written step by step gets through a fixed story. Free roaming, maps and menus have too many ways for that, so there the plan can play at random:
+
+```json
+{"seed": 3,
+ "rules": [
+   {"on": "Game.16:0", "do": "wait 500", "pick": [
+      {"weight": 4, "do": "click 1530 978"},
+      {"weight": 5, "do": "click 1390 978; wait 500; click 60..1540 200..1000"}]},
+   {"on": "Game.20:30", "do": "wait 800", "picks": "8..14", "pick": [
+      "down left; wait 300..2500; up left", "down up; wait 300..2500; up up"]}
+ ]}
+```
+
+A number can be a range (`60..1540`), and a rule can run lists out of `pick` after its `do`: one of them, or as many as `picks` says, each as likely as its `weight` (1 by default). The same seed gives the same clicks at the same calls, `--seed` puts in another one, and the trace's notes name it. Start each run from the same saves, or the game itself may go another way.
+
+`silky-run snap --replay original.json` then takes the runtime the way the original's player went. Where a selection, a room, a map or a menu waits for the player, the answer is the result the original's call gave; everything else the runtime works out by itself, and `diff` compares it:
+
+```sh
+tools/trace/original.sh --exe <game folder>/doukyuusei.exe --spec doukyuusei.json --plan play.json --seed 3 \
+    --ctrl --no-draw --out original.json --game Doukyuusei
+silky-run snap <game folder> --lines 99999 --replay original.json --trace run.json
+silky-run diff original.json run.json --ignore tick,script,pc \
+    --skip message,smessage,options,choose,BackLog.3 --leftovers --max 5
+```
+
+The replay stops where the trace has no answer (usually its end), where the two ask different things, or where no option gives the original's result. The answers taken from the trace agree by themselves, so a replay does not check which button gives which answer; compare pictures for that. It needs a trace with results, so the spec needs a `result` breakpoint.
+
 ### The debugger probe
 
 `tools/trace/probe.py` runs the game's program under the Win32 debug API (on Windows, or under Wine with a 32-bit Windows Python), stops at the addresses a spec names, reads the call from registers and memory, and writes the same file with `producer.kind` `original`. The only write into the program is the breakpoint byte, put back after each hit.
@@ -215,15 +245,17 @@ One breakpoint is enough for every engine call: the place in the engine's `nativ
 | `breakpoints[].only` | `{"read": expr, "is": [...]}`: keep only the hits where the value read is one of these, such as the return address of the script's own loop, since the engine runs some calls itself |
 | `breakpoints[].sub`, `args`, `by_sub`, `script`, `pc` | Instead of `stack`: expressions for each value, with an argument `type` of `int`, `str`, `wstr` (UTF-16) or `string` (the address of an MSVC `std::string`) |
 | `breakpoints[].hold`, `carry`, `join`, `drop` | `hold` on a breakpoint with `args`: keep the values under that name and record no call. With `join` (a separator), a hit while they are still kept appends to them, each string joined to the new one by it. `carry` on a `stack` breakpoint, `{"hold": name, "calls": ["BackLog.3", ...]}`: give the kept values as arguments to the next such call. For text the engine takes without putting it on the value stack. `drop` on any breakpoint (`"drop": name`) throws the values kept under that name away when it is hit. |
+| `breakpoints[].result` | `true`: this place is right after a call, and the value on top of the stack is the call's result (agent only) |
+| `breakpoints[].vector` | The stack object at this place, where it is not at `stack.vector` |
 | `encoding` (top level, or in `stack` and in an argument) | How strings in the program's memory are decoded: `cp932` by default, `utf-8` for a build that converts the script's text when it pushes it |
 
-An expression is registers, numbers, `+` and `-`, and `[...]` for the 32-bit value at an address. A breakpoint with a plain `call` name and no arguments marks a place, such as the start and end of a routine to time. `--arm-after` lets the start-up run at full speed before the breakpoints go in; `--tick` names a frame counter to read at each call, and `--clock` writes the milliseconds since the start instead. `--live FILE` also writes each call to a file as it happens, one per line, for a script that drives the game (clicking, or skipping with Ctrl until some call comes) to watch. Both stop before the call runs, so they write no `result`. The addresses and layout for each build are in its page under [builds/](builds/README.md).
+An expression is registers, numbers, `+` and `-`, and `[...]` for the 32-bit value at an address. A breakpoint with a plain `call` name and no arguments marks a place, such as the start and end of a routine to time. `--arm-after` lets the start-up run at full speed before the breakpoints go in; `--tick` names a frame counter to read at each call, and `--clock` writes the milliseconds since the start instead. `--live FILE` also writes each call to a file as it happens, one per line, for a script that drives the game (clicking, or skipping with Ctrl until some call comes) to watch. Both stop before the call runs; the `result` comes from a second breakpoint after it. The addresses and layout for each build are in its page under [builds/](builds/README.md).
 
 `diff` counts a block of up to 8 calls repeated right after itself once (`--no-squash` keeps them): the scripts wait for sounds and fades in loops that run as often as the wait takes, which differs between runs and under Wine. The scripts also pick some sounds at random, so a call's string can differ between two runs of the original too.
 
 A handler that does not take all of a statement's values leaves the rest on the stack, under the next statements' values, until the script returns. The probe reads the whole stack, so the original's calls then carry those values in front.
 
-`--leftovers` makes `diff` allow for this: an original call matches a runtime call of the same name when the original's arguments end with the runtime's (extra leading values on the original side only). Repeated blocks are counted once in the same way, so a call that gains one more leftover each time counts once.
+`--leftovers` makes `diff` allow for this: an original call matches a runtime call of the same name when the original's arguments end with the runtime's (extra leading values on the original side only). A result on the original's side alone is such a value too. Repeated blocks are counted once in the same way, so a call that gains one more leftover each time counts once; the results compared are those of the last round.
 
 How far the original and `silky-run snap` have been compared this way:
 
@@ -231,6 +263,9 @@ How far the original and `silky-run snap` have been compared this way:
 | --- | --- | --- | --- |
 | ふゆから、くるる。 (2026 build) | Start, first choice (first option), to the first run scene; movies off | 24,926 | A random sound, three wait loops |
 | 同級生 (2022 build) | Start to the hero's room at the first free roam | 1,229 | Nothing |
+| 同級生 (2022 build), with results | Played at random from the first free roam: 142 answers in rooms, on the town map, at the clock and in selections | 3,676 | Whether the opening movie counts as played |
+| ふゆから、くるる。 (2026 build), with results | The first 6,000 calls | 5,372 | A random sound, three wait loops |
+| 景の海のアペイリア (2017 build), with results | The first 1,300 messages | 8,594 | A wait loop |
 | 景の海のアペイリア (2017 build) | Start to the beginning of `s0009.mes`; movies off | 56,225 | Two wait loops |
 
 The wait loops wait for a sound; the runtime leaves them at once because headless runs play none. The table counts engine calls with their arguments and order, after leaving out messages, options and (except on 同級生) `BackLog.3`, whose text only the runtime's trace carries. It says nothing of pictures or timing. The specs' `only` field drops the calls the engine repeats by itself, so `Voice.5` and the name calls are compared too.

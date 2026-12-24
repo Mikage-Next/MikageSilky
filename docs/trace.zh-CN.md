@@ -31,7 +31,7 @@ divergence 1 at compared call 1 / 1:
   then they agree again (1 expected, 0 actual calls differ)
 ```
 
-`-` 行只在期望的记录中，`+` 行只在实际的记录中；`#n` 是该调用在各自记录中的位置。两份记录不同时 `diff` 以 1 退出，因此脚本可以用一份正常运行时留下的记录来检查一条路线。两次运行的 tick 很少能对上（在 Wine 下原版大约慢 2.5 倍），所以和原版比较时排除 `tick`，探针不读 `pc` 时也排除 `pc`，并排除 `result`（见下文）。
+`-` 行只在期望的记录中，`+` 行只在实际的记录中；`#n` 是该调用在各自记录中的位置。两份记录不同时 `diff` 以 1 退出，因此脚本可以用一份正常运行时留下的记录来检查一条路线。两次运行的 tick 很少能对上（在 Wine 下原版大约慢 2.5 倍），所以和原版比较时排除 `tick`，探针不读 `pc` 时也排除 `pc`，`result` 也排除，除非 spec 会读返回值（见下文）。
 
 ## 文件
 
@@ -83,7 +83,7 @@ tools/trace/wine-setup.sh       # once per machine: packages, Xvfb :78, a Wine p
 tools/trace/original.sh --exe <游戏目录>/ButterflySeeker.exe --spec bs-1.0.1.0.json \
     --plan bs.json --ctrl --speed 4 --seconds 600 --out original.json --game ButterflySeeker
 silky-run snap <游戏目录> --lines 1010 --xml /Config/Movie/Play=0 --trace run.json
-silky-run diff original.json run.json --ignore tick,script,pc,result \
+silky-run diff original.json run.json --ignore tick,script,pc \
     --skip message,smessage,options,choose,BackLog.3 --leftovers
 ```
 
@@ -107,6 +107,7 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
 | `--stall N` | N 秒没有调用就结束运行（默认 240；0 表示不限） |
 | `--any-build` | 程序的 SHA-256 与 spec 不同也照样运行 |
 | `--no-draw` | 省去程序的绘图（见下文） |
+| `--seed N` | 随机操作的计划所用的种子（见下文） |
 | `--ctrl` | 从一开始就按住 Ctrl，快进程序认为已读的文本 |
 | `--speed F` | 让程序的时钟以 F 倍速走 |
 | `--clock`、`--tick ADDR` | 把游戏时钟（毫秒）或在 ADDR 读到的帧计数器写作每次调用的 `tick` |
@@ -186,6 +187,35 @@ FAIL doukyuusei/boot-to-room: 1228 calls, 0 known differences, 1 new, 0 gone, 2 
 
 `check` 能看到的和 `diff` 一样多。原版的调用不带消息文本；用了 `--leftovers`，缺了前几个参数的调用也算匹配。所以结果全对，说明的是同样的调用按同样的顺序出现，不代表画面正确。
 
+#### 随机操作与重放
+
+逐步写好的计划可以走完固定的剧情。自由行动、地图和菜单的走法太多，写不完，这时可以让计划随机操作：
+
+```json
+{"seed": 3,
+ "rules": [
+   {"on": "Game.16:0", "do": "wait 500", "pick": [
+      {"weight": 4, "do": "click 1530 978"},
+      {"weight": 5, "do": "click 1390 978; wait 500; click 60..1540 200..1000"}]},
+   {"on": "Game.20:30", "do": "wait 800", "picks": "8..14", "pick": [
+      "down left; wait 300..2500; up left", "down up; wait 300..2500; up up"]}
+ ]}
+```
+
+数字可以写成范围（`60..1540`）；规则执行完 `do` 之后，还可以从 `pick` 里抽动作来执行：抽一组，或者抽 `picks` 指定的次数，被抽中的机会按 `weight`（默认 1）计算。同一个种子在同样的调用处给出同样的点击，`--seed` 可以换一个种子，记录的注记里会写明。每次都要从同样的存档开始，否则游戏自己就可能走上另一条路。
+
+之后用 `silky-run snap --replay original.json` 让运行时照着原版玩家的走法再走一遍。遇到选择、房间、地图或菜单等玩家操作时，用原版那次调用的返回值作答；其余的都由运行时自己算出，再用 `diff` 比较：
+
+```sh
+tools/trace/original.sh --exe <游戏目录>/doukyuusei.exe --spec doukyuusei.json --plan play.json --seed 3 \
+    --ctrl --no-draw --out original.json --game Doukyuusei
+silky-run snap <游戏目录> --lines 99999 --replay original.json --trace run.json
+silky-run diff original.json run.json --ignore tick,script,pc \
+    --skip message,smessage,options,choose,BackLog.3 --leftovers --max 5
+```
+
+记录里没有答案（一般是到了结尾）、两边问的不是同一件事，或者没有哪个选项会给出原版的返回值时，重放就停下。从记录里取来的答案当然相同，所以重放查不出哪个按钮对应哪个答案，这要靠比较画面。重放需要带返回值的记录，也就是 spec 里要有 `result` 断点。
+
 ### 调试器探针
 
 `tools/trace/probe.py` 通过 Win32 调试 API 运行游戏程序（在 Windows 上，或在 Wine 中使用 32 位 Windows 版 Python），在 spec 指定的地址停下，从寄存器和内存读出调用，写出同样格式、`producer.kind` 为 `original` 的文件。对程序唯一的写入是断点字节，每次命中后立即恢复。
@@ -215,15 +245,17 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
 | `breakpoints[].only` | `{"read": 表达式, "is": [...]}`：只保留读到的值是其中之一的命中，例如脚本自身循环的返回地址，因为引擎会自己执行一些调用 |
 | `breakpoints[].sub`、`args`、`by_sub`、`script`、`pc` | 不用 `stack` 时，为每个值写表达式，参数 `type` 为 `int`、`str`、`wstr`（UTF-16）或 `string`（MSVC `std::string` 的地址） |
 | `breakpoints[].hold`、`carry`、`join`、`drop` | 带 `args` 的断点上的 `hold`：把值按该名字保存，不记录调用。有 `join`（分隔符）时，值还保存着的时候再次命中会追加，字符串之间用它连接。`stack` 断点上的 `carry`，`{"hold": 名字, "calls": ["BackLog.3", ...]}`：把保存的值作为参数交给下一个这样的调用。用于引擎接收、但不放到值栈上的文本。任何断点上的 `drop`（`"drop": 名字`）在命中时丢弃该名字保存的值。 |
+| `breakpoints[].result` | `true`：这里紧接在调用之后，栈顶的值就是该调用的返回值（仅 agent 支持） |
+| `breakpoints[].vector` | 栈对象在这个位置的地址，与 `stack.vector` 不同时填写 |
 | `encoding`（顶层，也可写在 `stack` 和参数里） | 程序内存里的字符串怎么解码：默认 `cp932`；引擎在压入脚本文本时会转换的版本用 `utf-8` |
 
-表达式由寄存器、数字、`+`、`-` 和表示该地址处 32 位值的 `[...]` 组成。只有 `call` 名字、没有参数的断点用来标记位置，例如一个函数的开头和结尾，以便计时。`--arm-after` 让启动过程全速运行，之后再下断点；`--tick` 指定每次调用时读取的帧计数器地址，`--clock` 则写入从启动起的毫秒数。`--live FILE` 还会把每个调用在发生时逐行写入文件，供驱动游戏的脚本（点击，或按住 Ctrl 快进直到某个调用出现）查看。两者都在调用执行前停下，因此不写 `result`。各版本的地址和布局见 [builds/](builds/README.zh-CN.md) 中对应的页面。
+表达式由寄存器、数字、`+`、`-` 和表示该地址处 32 位值的 `[...]` 组成。只有 `call` 名字、没有参数的断点用来标记位置，例如一个函数的开头和结尾，以便计时。`--arm-after` 让启动过程全速运行，之后再下断点；`--tick` 指定每次调用时读取的帧计数器地址，`--clock` 则写入从启动起的毫秒数。`--live FILE` 还会把每个调用在发生时逐行写入文件，供驱动游戏的脚本（点击，或按住 Ctrl 快进直到某个调用出现）查看。两者都在调用执行前停下；`result` 来自调用之后的第二个断点。各版本的地址和布局见 [builds/](builds/README.zh-CN.md) 中对应的页面。
 
 `diff` 会把紧接着重复出现的、最多 8 个调用组成的块只算一次（`--no-squash` 保留原样）：脚本用循环等待声音和渐变，循环次数取决于等待的时间，每次运行以及在 Wine 下都不相同。脚本还会随机选择一些音效，因此即使是原版的两次运行，某些调用的字符串也可能不同。
 
 没有取走语句全部值的处理函数会把剩下的值留在栈上，压在之后语句的值下面，直到脚本返回。探针读取整个栈，所以原版之后的调用前面会带着这些值。
 
-`--leftovers` 让 `diff` 容忍这种情况：名称相同的调用，只要原版的参数以运行时的参数结尾（多出的值只在原版一侧、位于最前面），就算匹配。重复的块也按同样方式只算一次，所以每次多带一个遗留值的同一个调用只算一次。
+`--leftovers` 让 `diff` 容忍这种情况：名称相同的调用，只要原版的参数以运行时的参数结尾（多出的值只在原版一侧、位于最前面），就算匹配。只有原版一侧才有的返回值也是这样的遗留值。重复的块也按同样方式只算一次，所以每次多带一个遗留值的同一个调用只算一次；返回值取最后一轮的来比较。
 
 目前用这个办法把原版和 `silky-run snap` 对照到了这里：
 
@@ -231,6 +263,9 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
 | --- | --- | --- | --- |
 | 《ふゆから、くるる。》（2026 年版） | 从启动经第一个选择（选第一项）到第一个奔跑场景；影片关闭 | 24,926 | 一个随机音效，三处等待循环 |
 | 《同級生》（2022 年版） | 从启动到第一次自由行动时主角的房间 | 1,229 | 无 |
+| 《同級生》（2022 年版），含返回值 | 从第一次自由行动开始随机操作：在房间、街道地图、时钟和选择中作答 142 次 | 3,676 | 片头影片算不算播放过 |
+| 《ふゆから、くるる。》（2026 年版），含返回值 | 最初 6,000 个调用 | 5,372 | 一个随机音效，三处等待循环 |
+| 《景の海のアペイリア》（2017 年版），含返回值 | 最初 1,300 条消息 | 8,594 | 一处等待循环 |
 | 《景の海のアペイリア》（2017 年版） | 从启动到 `s0009.mes` 开头；影片关闭 | 56,225 | 两处等待循环 |
 
 等待循环等的是声音；无界面运行不播放声音，所以运行时会立即离开。表里比的是引擎调用的参数和顺序，不含消息、选项，以及（《同級生》除外）`BackLog.3`，因为它的文本只有运行时的记录里才有。画面和时间不在比较之内。spec 的 `only` 字段会去掉引擎自己重复执行的调用，所以 `Voice.5` 和人名调用也参与了比较。

@@ -68,7 +68,8 @@ pub struct Projection {
     /// An expected call matches an actual call of the same name when its
     /// arguments end with the actual call's: the original leaves the
     /// values a handler did not take on the stack, and its later calls
-    /// carry them in front.
+    /// carry them in front. For the same reason a result on the expected
+    /// side alone is a value left over, not a difference.
     pub leftovers: bool,
 }
 
@@ -110,8 +111,19 @@ impl Projection {
             && e.script == a.script
             && e.pc == a.pc
             && e.call == a.call
-            && e.result == a.result
+            && (e.result == a.result || a.result.is_none())
             && e.args.ends_with(&a.args)
+    }
+
+    /// Whether two calls of one trace count as a repeat, whatever they
+    /// returned.
+    fn repeats(&self, x: &Call, y: &Call) -> bool {
+        let tail = |a: &[Arg], b: &[Arg]| self.leftovers && (a.ends_with(b) || b.ends_with(a));
+        x.tick == y.tick
+            && x.script == y.script
+            && x.pc == y.pc
+            && x.call == y.call
+            && (x.args == y.args || tail(&x.args, &y.args))
     }
 
     /// The compared form of a call.
@@ -159,9 +171,14 @@ impl Projection {
                 if n >= 2 * p
                     && (0..p).all(|k| {
                         let (x, y) = (&out[n - 2 * p + k].1, &out[n - p + k].1);
-                        x == y || (self.leftovers && (self.same_call(x, y) || self.same_call(y, x)))
+                        self.repeats(x, y)
                     })
                 {
+                    // The last round's results count: a wait loop ends on
+                    // the answer it waited for.
+                    for k in 0..p {
+                        out[n - 2 * p + k].1.result = out[n - p + k].1.result.take();
+                    }
                     out.truncate(n - p);
                     break;
                 }
@@ -546,6 +563,39 @@ mod tests {
             call("C.3", &[]),
         ];
         assert!(!diff(&b, &a, &p, Walk::default()).same());
+    }
+
+    #[test]
+    fn results() {
+        let r = |name: &str, result: Option<i32>| Call {
+            result: result.map(Arg::Int),
+            ..c(name, 1)
+        };
+        // A wait loop ends on the answer it waited for.
+        let e = [
+            r("U.1", Some(0)),
+            r("U.1", Some(0)),
+            r("U.1", Some(1)),
+            r("S.4", Some(3)),
+        ];
+        let a = [r("U.1", Some(1)), r("S.4", Some(3))];
+        let sq = Projection {
+            squash: true,
+            ..Projection::default()
+        };
+        assert!(diff(&e, &a, &sq, Walk::default()).same());
+        let b = [r("U.1", Some(0)), r("S.4", Some(3))];
+        assert!(!diff(&e, &b, &sq, Walk::default()).same());
+        // A value left over on the original's side is no result, but one
+        // the runtime alone gives, or another one, differs.
+        let left = Projection {
+            leftovers: true,
+            ..Projection::default()
+        };
+        let same = |x, y| diff(&[r("S.4", x)], &[r("S.4", y)], &left, Walk::default()).same();
+        assert!(same(Some(5), None));
+        assert!(!same(None, Some(5)));
+        assert!(!same(Some(4), Some(5)));
     }
 
     #[test]

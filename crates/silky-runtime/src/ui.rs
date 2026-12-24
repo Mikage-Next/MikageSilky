@@ -63,6 +63,8 @@ pub mod title {
     /// 先輩が私の妄想にドージンする: the extras page's first button, the
     /// doujinshi.
     pub const BODY_TOUCH: usize = 13;
+    /// 同級生 Remake: loads the quick save.
+    pub const QUICK_LOAD: usize = 14;
 
     /// きまぐれテンプテーション2: extras entries and the byte variable that
     /// unlocks each (from the executable's title menu): music
@@ -388,12 +390,14 @@ impl Ui {
                 .as_ref()
                 .map_or(true, |c| crate::games::kimaten1::window::enabled(c, a)),
             Button::Title(title::CONTINUE | title::LOAD) => self.has_saves,
+            Button::Title(title::QUICK_LOAD) => self.has_quick,
             // 同級生 Remake's menu: the flag list from the unlocked story
             // on, the map jump only where byte 7089 names a page (see
             // `games::doukyuusei::menu` and `jump::Jump::available`).
             Button::Bar(bar::SCHEDULE) if self.plate.is_some() => self.flag_list,
             Button::Bar(bar::MAP) if self.plate.is_some() => self.map_jump,
             Button::Bar(bar::BACKLOG) if self.plate.is_some() => self.has_log,
+            Button::Bar(bar::QUICK_LOAD) if self.plate.is_some() => self.has_quick,
             // きまぐれテンプテーション: while a scene of the scene list is
             // replayed (variable H 69) nothing is saved or loaded.
             Button::Bar(bar::SAVE | bar::QUICK_SAVE) => !self.k1_replay,
@@ -2388,13 +2392,14 @@ impl Layout {
                 self.language,
                 |id| {
                     use crate::games::doukyuusei::{picker, room::QUICK_LOAD, Panel};
-                    // The room's quick load is gray without a save.
+                    // The room's quick load is gray without a quick save.
                     let on = match p {
-                        Panel::Room(_) => id != QUICK_LOAD as i32 || ui.has_saves,
+                        Panel::Room(_) => id != QUICK_LOAD as i32 || ui.has_quick,
                         Panel::Name(n) => n.enabled(id),
                         Panel::Picker(k) => match id {
                             picker::BACKLOG => ui.has_log,
-                            picker::LOAD | picker::QUICK_LOAD => ui.has_saves,
+                            picker::LOAD => ui.has_saves,
+                            picker::QUICK_LOAD => ui.has_quick,
                             _ => k.enabled(id),
                         },
                         _ => true,

@@ -198,7 +198,20 @@ fn hit(st: &State, index: usize, regs: &Regs) {
 fn record(st: &State, inner: &mut Inner, index: usize, regs: &Regs) {
     let Some(spec) = &st.spec else { return };
     let bp = &spec.breakpoints[index];
-    let call = match bp.record(regs, &mut inner.held) {
+    let stop = if bp.is_result() {
+        // Its own line; the launcher puts it on the call before it.
+        match bp.returned(regs) {
+            Ok(Some(v)) => {
+                inner.lines.push(format!("{{\"result\":{}}}", v.json()));
+                return;
+            }
+            Ok(None) => return,
+            Err(e) => Err(e),
+        }
+    } else {
+        bp.record(regs, &mut inner.held)
+    };
+    let call = match stop {
         Ok(Some(c)) => c,
         Ok(None) => return,
         Err(e) => {
@@ -579,23 +592,15 @@ fn idle(st: &State) -> Vec<Action> {
         return Vec::new();
     }
     let mut inner = st.inner.lock().unwrap();
-    let Some((after, acts)) = inner
-        .plan
-        .as_ref()
-        .and_then(|p| p.idle_after.map(|a| (a, p.idle.clone())))
-    else {
+    let Some(after) = inner.plan.as_ref().and_then(|p| p.idle_after) else {
         return Vec::new();
     };
-    if calls == 0
-        || acts.is_empty()
-        || inner.idled.elapsed().as_millis() < after as u128
-        || quiet < after as u64
-    {
+    if calls == 0 || inner.idled.elapsed().as_millis() < after as u128 || quiet < after as u64 {
         return Vec::new();
     }
     inner.lines.push(format!("#idle at call {calls}"));
     inner.idled = Instant::now();
-    acts
+    inner.plan.as_mut().map(Plan::on_idle).unwrap_or_default()
 }
 
 fn flush(st: &State) {
@@ -712,13 +717,9 @@ fn start() -> Result<(), String> {
             .get("clock_hooks")
             .and_then(Value::as_bool)
             .unwrap_or(false)
-        || plan.as_ref().is_some_and(|p| {
-            p.rules
-                .iter()
-                .flat_map(|r| &r.actions)
-                .chain(&p.start)
-                .any(|a| matches!(a, Action::Speed(_)))
-        });
+        || plan
+            .as_ref()
+            .is_some_and(|p| p.all().iter().any(|a| matches!(a, Action::Speed(_))));
     let no_draw = cfg.get("no_draw").and_then(Value::as_bool).unwrap_or(false);
     draw::set(!no_draw);
     let hooked = unsafe { hooks::install(module, wants_clock, no_draw) };
@@ -776,6 +777,7 @@ fn start() -> Result<(), String> {
         spec,
     };
     let arm_now = st.arm_after == 0;
+    let seed = cfg.pointer("/plan/seed").and_then(Value::as_u64);
     STATE.set(st).map_err(|_| "started twice")?;
     let st = STATE.get().unwrap();
     unsafe {
@@ -783,6 +785,9 @@ fn start() -> Result<(), String> {
         if arm_now {
             arm(st);
         }
+    }
+    if let Some(seed) = seed {
+        note(format!("#seed {seed}"));
     }
     std::thread::spawn(writer_thread);
     std::thread::spawn(action_thread);

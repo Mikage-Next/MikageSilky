@@ -3934,6 +3934,7 @@ impl Session {
                 title::SETTINGS => self.open_settings(),
                 title::CONTINUE => self.load_latest()?,
                 title::LOAD => self.open_save_load(Mode::Load),
+                title::QUICK_LOAD => self.load(save::QUICK)?,
                 title::BACK => {
                     self.ui.title = Some(false);
                     self.ui.title_shown = self.ui.clock;

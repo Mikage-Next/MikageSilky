@@ -80,4 +80,7 @@ pub fn call_name(class: i32, sub: Option<i32>) -> String {
 pub(crate) struct Recorder {
     pub calls: Vec<Call>,
     pub tick: Option<u64>,
+    /// A call the host is still to answer: its index, and the size of the
+    /// stack where its statement began.
+    pub open: Option<(usize, usize)>,
 }

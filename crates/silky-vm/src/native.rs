@@ -68,7 +68,7 @@ pub fn class_name(class: i32) -> Option<&'static str> {
 pub fn returns_value(title: Title, engine: &Engine, class: i32, sub: i32) -> bool {
     if class == GAME {
         return match title {
-            Title::Fuyukuru => matches!(sub, 20 | 30 | 31 | 32 | 110 | 223 | 1006 | 1009),
+            Title::Fuyukuru => matches!(sub, 20 | 30 | 31 | 32 | 110 | 223 | 1009),
             // The common commands that return a value.
             Title::Unknown => matches!(sub, 20 | 30 | 31 | 32 | 110 | 223),
             // 景の海のアペイリア: provisional, from how its scripts use the

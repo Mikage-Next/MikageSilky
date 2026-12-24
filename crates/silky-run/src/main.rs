@@ -140,6 +140,12 @@ enum Command {
         /// docs/trace.md).
         #[arg(long)]
         trace: Option<PathBuf>,
+        /// Play the story as this trace of the original did: selections,
+        /// rooms, maps and menus are answered with the results it
+        /// recorded. The run stops where the trace gives no answer, or
+        /// where the two part.
+        #[arg(long)]
+        replay: Option<PathBuf>,
     },
     /// Compare two trace files and show where they part. Exits with 1 when
     /// they differ.
@@ -237,6 +243,7 @@ fn main() -> Result<()> {
             xml,
             renderer,
             trace,
+            replay,
         } => {
             let game = Game::open(&game)
                 .with_context(|| format!("cannot open game folder {}", game.display()))?;
@@ -252,9 +259,11 @@ fn main() -> Result<()> {
                 settle,
                 wait_frames,
                 xml,
+                replay: replay.map(|p| Replay::read(&p)).transpose()?,
             };
             let mut vm = Vm::new(Profile::default());
-            if trace.is_some() {
+            // A replay finds its place by the calls made.
+            if trace.is_some() || picks.replay.is_some() {
                 vm.trace_start();
             }
             let title = game.title;
@@ -462,6 +471,70 @@ impl K1Route {
     }
 }
 
+/// What the original's player did, from a trace with results: the calls
+/// that ask the player something, by name and in order.
+struct Replay {
+    calls: std::collections::HashMap<String, Vec<silky_trace::Call>>,
+}
+
+impl Replay {
+    fn read(path: &std::path::Path) -> Result<Self> {
+        let trace = silky_trace::Trace::read(path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        if trace.calls.iter().all(|c| c.result.is_none()) {
+            anyhow::bail!("{} has no results to replay", path.display());
+        }
+        let mut calls = std::collections::HashMap::<String, Vec<_>>::new();
+        for c in trace.calls {
+            calls.entry(c.call.clone()).or_default().push(c);
+        }
+        Ok(Self { calls })
+    }
+
+    /// Whether the player's answer at this pause comes from the trace. The
+    /// other screens return nothing, or are answered as without a replay.
+    fn answers(pause: &silky_runtime::Pause, rt: &silky_runtime::Runtime) -> bool {
+        use silky_runtime::{games::doukyuusei::Panel, Pause};
+        match pause {
+            Pause::Choice => {
+                !(rt.tutorial_up()
+                    || rt.notebook_up()
+                    || rt.case_allocation_up()
+                    || rt.fill_blank_up()
+                    || rt.search_select_up())
+                    && !rt.scene.mail_select.as_ref().is_some_and(|m| m.shown)
+            }
+            Pause::Actions | Pause::Map => true,
+            Pause::Panel => !matches!(
+                rt.panel,
+                Some(Panel::Name(_) | Panel::Notice(_) | Panel::Unlocked(_))
+            ),
+            _ => false,
+        }
+    }
+
+    /// The original's answer to the last of the calls made so far: the
+    /// result of its call of that name at the same place in their order.
+    fn answer(&self, made: &[silky_trace::Call]) -> Result<i32, String> {
+        let last = made.last().ok_or("no call yet")?;
+        let n = made.iter().filter(|c| c.call == last.call).count();
+        let theirs = self.calls.get(&last.call).and_then(|c| c.get(n - 1));
+        let place = format!("{} number {n}", last.call);
+        let theirs = theirs.ok_or(format!("the trace has no {place}"))?;
+        if !theirs.args.ends_with(&last.args) {
+            return Err(format!(
+                "{place} is {} in the trace, {} here",
+                silky_trace::show(theirs),
+                silky_trace::show(last)
+            ));
+        }
+        match theirs.result {
+            Some(silky_trace::Arg::Int(v)) => Ok(v),
+            _ => Err(format!("the trace has no answer to {place}")),
+        }
+    }
+}
+
 /// Playthroughs of きまぐれテンプテーション a `snap` without --path makes.
 const K1_PLAYS: usize = 30;
 
@@ -484,6 +557,8 @@ struct Picks {
     wait_frames: u64,
     /// Configuration values preset with `--xml`.
     xml: Vec<(String, i32)>,
+    /// A trace of the original to take the player's answers from.
+    replay: Option<Replay>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -499,6 +574,7 @@ fn snap(
 ) -> Result<()> {
     let (choose, path) = (picks.choose, &picks.path);
     let mut route = K1Route::from_env();
+    let mut replayed = 0;
     use silky_runtime::render::Renderer;
     use silky_runtime::text::TextRenderer;
     use silky_runtime::ui::{Layout, Ui};
@@ -599,6 +675,28 @@ fn snap(
         };
         match stop {
             Stop::Yield => match rt.pause.take() {
+                Some(p) if picks.replay.is_some() && Replay::answers(&p, &rt) => {
+                    let replay = picks.replay.as_ref().unwrap();
+                    let answer = match replay.answer(vm.trace_calls()) {
+                        Ok(a) => a,
+                        Err(why) => {
+                            println!("replay stopped after {replayed} answers: {why}");
+                            break;
+                        }
+                    };
+                    replayed += 1;
+                    match p {
+                        Pause::Choice => {
+                            let n = rt.choices.len();
+                            let Some(i) = (0..n).find(|&i| rt.option_result(i) == answer) else {
+                                println!("replay stopped: no option returns {answer}");
+                                break;
+                            };
+                            rt.answer_choice(vm, i);
+                        }
+                        _ => rt.answer_action(vm, answer),
+                    }
+                }
                 Some(Pause::Title) => {
                     if !path.is_empty() && title_saved {
                         println!("back to the title after {line_no} lines, from {script}");

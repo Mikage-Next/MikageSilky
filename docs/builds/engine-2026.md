@@ -22,6 +22,7 @@ Addresses in the program as linked (image base 0x400000), for `tools/trace/probe
 | Value pop: copies the top value, 0x4c bytes; kind at +0 (0 number, 1 string), number at +4, `std::string` at +0xc | 0x44cb20 |
 | Class 25 (`Xml`) and some others are handled inside the switch, not by their `CFunc` object | 0x42ffd9 |
 | Return address of the script's own loop, read at `[[ebp]+4]` at the breakpoint. When a new line starts the engine runs the previous line's `Voice.5` and `Game.23` again from elsewhere (return address 0x4a9b80), which the script did not ask for | 0x4a93c0 |
+| Right after the `native` handler returns, for results: the return address of the same loop is at `[ebp+4]` here | 0x44b77e (`edi` = the value stack) |
 
 The spec for this build:
 
@@ -36,7 +37,9 @@ The spec for this build:
       "13": "Anime", "14": "Flag", "15": "Music", "16": "Effect", "17": "HEffect", "18": "Voice",
       "19": "Sprite", "20": "Screen", "21": "Script", "22": "BackLog", "23": "Movie", "24": "OneMes",
       "25": "Xml", "26": "Ui", "27": "Save", "28": "Wait", "29": "Game"}},
-     "only": {"read": "[[ebp]+4]", "is": ["0x4a93c0"]}}
+     "only": {"read": "[[ebp]+4]", "is": ["0x4a93c0"]}},
+    {"at": "0x44b77e", "result": true, "vector": "edi",
+     "only": {"read": "[ebp+4]", "is": ["0x4a93c0"]}}
   ]
 }
 ```

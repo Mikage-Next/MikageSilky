@@ -24,6 +24,7 @@ Addresses in the program as linked (image base 0x400000), for `tools/trace/probe
 | `native` handler; pops the class | 0x43fa30 |
 | Breakpoint: class popped, statement still on the stack | 0x43fa7e (`esi` = class, `[ebp-0xb8]` = the value stack, a vector) |
 | Return address of the script's own loop, read at `[[ebp]+4]` at the breakpoint. After a line the engine runs its `Voice.5`, `Game.22` and `Game.24` again from elsewhere (return address 0x4ed70d), which the script did not ask for | 0x4ed04a |
+| Right after the `native` handler returns, for results: the return address of the same loop is at `[ebp+4]` here | 0x462547 (`edi` = the value stack) |
 | Value pop: the same 0x4c-byte values as [engine-2026](engine-2026.md) | 0x463490 |
 
 The spec for this build:
@@ -40,7 +41,9 @@ The spec for this build:
       "13": "Anime", "14": "Flag", "15": "Music", "16": "Effect", "17": "HEffect", "18": "Voice",
       "19": "Sprite", "20": "Screen", "21": "Script", "22": "BackLog", "23": "Movie", "24": "OneMes",
       "25": "Xml", "26": "Ui", "27": "Save", "28": "Wait", "29": "Game"}},
-     "only": {"read": "[[ebp]+4]", "is": ["0x4ed04a"]}}
+     "only": {"read": "[[ebp]+4]", "is": ["0x4ed04a"]}},
+    {"at": "0x462547", "result": true, "vector": "edi",
+     "only": {"read": "[ebp+4]", "is": ["0x4ed04a"]}}
   ]
 }
 ```

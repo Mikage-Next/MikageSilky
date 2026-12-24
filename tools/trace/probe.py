@@ -377,7 +377,8 @@ def run(opts, spec):
     encoding = spec.get("encoding", "cp932")
     image_base = int(str(spec.get("image_base", "0x400000")), 0)
     stack = Stack(spec["stack"], encoding) if spec.get("stack") else None
-    bps = [Breakpoint(b, encoding, stack) for b in spec["breakpoints"]]
+    # Results are read by the agent only.
+    bps = [Breakpoint(b, encoding, stack) for b in spec["breakpoints"] if not b.get("result")]
     si = STARTUPINFO(cb=ctypes.sizeof(STARTUPINFO))
     pi = PROCESS_INFORMATION()
     if not k32.CreateProcessW(opts.exe, None, None, None, False, DEBUG_ONLY_THIS_PROCESS,

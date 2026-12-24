@@ -17,8 +17,9 @@ impl SheetTitle {
         let extra_areas = area::parse(&assets.data("title2.area")?)?;
         const MAIN: [usize; 6] = [
             title::NEW_GAME,
-            title::CONTINUE,
+            // "Continue" opens the load screen.
             title::LOAD,
+            title::QUICK_LOAD,
             title::SETTINGS,
             title::EXTRAS,
             title::QUIT,

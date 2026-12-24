@@ -1,7 +1,7 @@
 //! ふゆから、くるる。's own `Game` commands and the engine calls it makes
 //! that need nothing here. Each is described in `docs/game-commands.md`.
 
-use silky_vm::{Flow, Vm};
+use silky_vm::Flow;
 
 use crate::games::Call;
 use crate::host::{FollowUp, Runtime};
@@ -37,11 +37,7 @@ const UI: i32 = 26;
 impl Runtime {
     /// ふゆから、くるる。's own `Game` commands. `None` for the others,
     /// which go on to the common set.
-    pub(crate) fn fuyukuru_game(
-        &mut self,
-        vm: &mut Vm,
-        c: &Call,
-    ) -> Option<silky_vm::Result<Flow>> {
+    pub(crate) fn fuyukuru_game(&mut self, c: &Call) -> Option<silky_vm::Result<Flow>> {
         let scene = &mut self.scene;
         match (c.command, c.sub, c.args.len()) {
             (cmd::RULE_FADE_OUT, rule, 2) => {
@@ -155,10 +151,13 @@ impl Runtime {
             // - 116 shows a picture again after a save is loaded (this
             //   runtime keeps the scene in the save); 1 takes it away.
             // - 1003 sets up the original's message window text.
-            // - 1006.11 clears a list of animations no script adds to;
-            //   it returns 0.
-            (10, 4 | 5, 0) | (12, 7, 0) | (961, 1, 1) | (116, 1, 0) | (1003, _, _) => {}
-            (1006, 11, 0) => vm.push(0),
+            // - 1006.11 clears a list of animations no script adds to.
+            (10, 4 | 5, 0)
+            | (12, 7, 0)
+            | (961, 1, 1)
+            | (116, 1, 0)
+            | (1003, _, _)
+            | (1006, 11, 0) => {}
             _ => return None,
         }
         self.done()

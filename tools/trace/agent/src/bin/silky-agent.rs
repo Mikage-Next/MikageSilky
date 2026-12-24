@@ -22,6 +22,7 @@ const USAGE: &str = "usage: silky-agent --exe PROGRAM --out TRACE.json [options]
   --plan FILE        rules: actions set off by calls or by a quiet spell
   --rule 'PAT=ACTS'  one more rule, as `Select.2=wait 300;click 640 400`
   --idle 'MS=ACTS'   actions when no call came for MS milliseconds
+  --seed N           the plan's seed, for one that plays at random
   --until PAT        end the run at the first call that matches
   --ctrl             hold Ctrl from the start (skip)
   --speed F          run the program's clock F times as fast
@@ -50,6 +51,7 @@ struct Opts {
     rules: Vec<String>,
     idle: Option<String>,
     until: Vec<String>,
+    seed: Option<u64>,
     ctrl: bool,
     no_draw: bool,
     speed: f64,
@@ -76,6 +78,7 @@ fn parse_args() -> Result<Opts, String> {
         rules: Vec::new(),
         idle: None,
         until: Vec::new(),
+        seed: None,
         ctrl: false,
         no_draw: false,
         speed: 1.0,
@@ -101,6 +104,7 @@ fn parse_args() -> Result<Opts, String> {
             "--rule" => o.rules.push(v()?),
             "--idle" => o.idle = Some(v()?),
             "--until" => o.until.push(v()?),
+            "--seed" => o.seed = Some(v()?.parse().map_err(|_| "bad --seed")?),
             "--ctrl" => o.ctrl = true,
             "--no-draw" => o.no_draw = true,
             "--speed" => o.speed = v()?.parse().map_err(|_| "bad --speed")?,
@@ -144,6 +148,9 @@ fn build_plan(o: &Opts) -> Result<Value, String> {
     let obj = plan
         .as_object_mut()
         .ok_or("the plan must be a JSON object")?;
+    if let Some(seed) = o.seed {
+        obj.insert("seed".into(), json!(seed));
+    }
     let rules = obj
         .entry("rules")
         .or_insert(json!([]))
@@ -283,7 +290,7 @@ fn run(o: &Opts) -> Result<bool, String> {
     let has_stop = {
         use silky_agent::plan::{Action, Plan};
         let p = Plan::parse(&plan)?;
-        p.rules.iter().any(|r| r.actions.contains(&Action::Stop))
+        p.all().contains(&Action::Stop)
     };
     let live = o.live.clone().unwrap_or_else(|| format!("{}.live", o.out));
     let cfg_path = format!("{}.agent.json", o.out);
@@ -446,6 +453,18 @@ fn run(o: &Opts) -> Result<bool, String> {
     }
 }
 
+/// Adds a line of the live file: a call, or the result of the call before
+/// it (its first, should there be more).
+fn push_line(calls: &mut Vec<String>, line: &str) {
+    if !line.starts_with("{\"result\":") {
+        calls.push(line.to_string());
+    } else if let Some(c) = calls.last_mut().filter(|c| !c.contains(",\"result\":")) {
+        c.pop();
+        c.push(',');
+        c.push_str(&line[1..]);
+    }
+}
+
 fn write_trace(
     o: &Opts,
     spec: Option<&Value>,
@@ -489,7 +508,7 @@ fn write_trace(
                 notes.push(n.to_string());
             }
         } else if !line.trim().is_empty() {
-            calls.push(line);
+            push_line(&mut calls, line);
         }
     }
     // The agent's own count; without one (a crash) what was written.

@@ -313,7 +313,8 @@ impl Stack {
         })
     }
 
-    fn read(&self, regs: &Regs) -> Result<Vec<Val>, String> {
+    /// The newest `limit` values, oldest first.
+    fn read(&self, regs: &Regs, limit: u32) -> Result<Vec<Val>, String> {
         let vec = eval(&self.vector, regs)?;
         let begin = u32_at(vec)?;
         let end = u32_at(vec + 4)?;
@@ -323,7 +324,7 @@ impl Stack {
         }
         let n = n as u32;
         let mut out = Vec::new();
-        for i in n.saturating_sub(self.limit)..n {
+        for i in n.saturating_sub(limit)..n {
             let e = begin + i * self.size;
             let k = u32_at(e + self.kind)?;
             out.push(match self.kinds.get(&k) {
@@ -369,6 +370,9 @@ impl Call {
 
 pub struct Breakpoint {
     pub at: u32,
+    /// This place is after the call: the value on top of the stack is
+    /// what the last call left for the script.
+    result: bool,
     call: String,
     call_by: Option<(Expr, HashMap<u32, String>)>,
     stack: Option<Stack>,
@@ -392,7 +396,24 @@ impl Breakpoint {
             .get("at")
             .and_then(num_value)
             .ok_or("breakpoint without at")?;
+        let result = v.get("result").and_then(Value::as_bool) == Some(true);
+        if result && stack.is_none() {
+            return Err(format!(
+                "breakpoint {at:#x}: result needs the top level stack"
+            ));
+        }
+        // Another place in the program may keep the stack elsewhere.
+        let mut stack = match stack {
+            Some(s) if result || v.get("stack").and_then(Value::as_bool) == Some(true) => {
+                Some(s.clone())
+            }
+            _ => None,
+        };
+        if let (Some(s), Some(at)) = (&mut stack, v.get("vector").and_then(Value::as_str)) {
+            s.vector = parse_expr(at)?;
+        }
         let (call, call_by) = match v.get("call") {
+            None if result => ("result".to_string(), None),
             Some(Value::String(s)) => (s.clone(), None),
             Some(Value::Object(o)) => {
                 let read = parse_expr(
@@ -465,13 +486,10 @@ impl Breakpoint {
         });
         Ok(Breakpoint {
             at,
+            result,
             call,
             call_by,
-            stack: if v.get("stack").and_then(Value::as_bool) == Some(true) {
-                stack.cloned()
-            } else {
-                None
-            },
+            stack,
             sub: expr("sub")?,
             args: args(v.get("args"))?,
             by_sub,
@@ -488,6 +506,22 @@ impl Breakpoint {
 
     pub fn label(&self) -> &str {
         &self.call
+    }
+
+    pub fn is_result(&self) -> bool {
+        self.result
+    }
+
+    /// At a `result` stop: what the last call left for the script. None
+    /// when the stop is not one of `only`, or the stack is empty.
+    pub fn returned(&self, regs: &Regs) -> Result<Option<Val>, String> {
+        if let Some((e, set)) = &self.only {
+            if !set.contains(&eval(e, regs)?) {
+                return Ok(None);
+            }
+        }
+        let stack = self.stack.as_ref().ok_or("no stack")?;
+        Ok(stack.read(regs, 1)?.pop())
     }
 
     /// The call at this stop, or None when the stop records nothing.
@@ -525,7 +559,7 @@ impl Breakpoint {
         let script = self.script.as_ref().map(|a| a.value(regs)).transpose()?;
         let pc = self.pc.as_ref().map(|e| eval(e, regs)).transpose()?;
         if let Some(stack) = &self.stack {
-            let mut values = stack.read(regs)?;
+            let mut values = stack.read(regs, stack.limit)?;
             if let Some(Val::Int(sub)) = values.last() {
                 name = format!("{name}.{sub}");
                 values.pop();
