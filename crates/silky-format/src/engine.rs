@@ -227,6 +227,14 @@ pub const BUILDS: &[Build] = &[
         sha256: "455c7ae5f9e335d1e7b27ccba1f55c05f701fc7fe6cfb8919c8d0c048e080956",
         profile: &ENGINE_2017,
     },
+    Build {
+        exe: "chaosnightmare.exe",
+        version: "1.0.0.0",
+        linked: 1534719174, // 2018-08-19 22:52:54
+        size: 3503104,
+        sha256: "89f911d627195c7d9a395adfb786cac439c4861c7fa03cdb7f7cdc08a15a600a",
+        profile: &ENGINE_2017,
+    },
     // 先輩が私の妄想にドージンする. Size and SHA-256 not recorded yet:
     // the copy read was not the file as shipped. The time stamp is that of
     // the program; the version is its version resource.

@@ -238,3 +238,20 @@ Accepted with nothing to do: `13.18`, `993` apart from `993.1`, `1003`, `961.1`,
 | `10008` | | Redraw: nothing to do, the runtime draws every frame | Read |
 
 Engine calls with their own meaning here: `Save.2`, `Save.4`, `Save.5` and `Save.6` keep and give back records of the script's string variables (see [games/butterflyseeker.md](games/butterflyseeker.md)). `BackLog.0` to `BackLog.2`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0`, `OneMes.2` and `Ui.2` to `Ui.4` do nothing, and so does `MesWnd.3` when no line is waiting.
+
+### バタフライシーカー ～カオスナイトメア～
+
+The fan disc uses the commands above and adds these (`games/butterflyseeker/commands.rs`, only for this game). See [games/chaosnightmare.md](games/chaosnightmare.md).
+
+| Call | Returns | Does | Source |
+| --- | --- | --- | --- |
+| `20.6`, `20.8` | | Third kind of search select: create, destroy. Nothing to do | Read |
+| `20.7(question)` | 6 when the key is complete, 7 skip, else the option picked | Judges each pick at once | Read |
+| `21.3(a, b, c)`, `21.5` | | Swap puzzle c: set up, destroy | Read |
+| `21.4(n)` | 1 right or 解決, 0 wrong, 2 skip | The sentence is filled already; keywords are dragged onto brackets to swap, 確定 checks them all | Read |
+| `21.6(a, b, c)`, `21.8` | | Find puzzle c: set up, destroy | Read |
+| `21.7(n)` | The number of the word found, 4 解決, 5 skip | Words hidden in the text are clicked | Read |
+| `25(n)` | | Tutorial screen n, 0 to 5 here | Read |
+| `990(n)` | As above | The disc's own pictures and one strip, 149 s; n is not used | Read |
+| `1002.3` | | `bg20c.akb`, then `bg20.akb`, slide across at twice their size, 640 frames; waits | Read |
+| `1002.4(direction, name)` | | One picture slides, to the right (0) or to the left; 640 frames; waits | Read |

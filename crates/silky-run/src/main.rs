@@ -731,7 +731,7 @@ fn snap(
     let st = silky_runtime::system::Settings::for_title(game.title);
     renderer.window = (st.window_color, st.window_opacity);
     let k1_game = game.title == silky_format::game::Title::Kimaten1;
-    let bs_game = game.title == silky_format::game::Title::ButterflySeeker && picks.title.is_none();
+    let bs_game = game.title.is_butterfly() && picks.title.is_none();
     let mut extras_after = false;
     let assets = Assets::new(game);
     let layout = Layout::load(&assets, language)?;
@@ -746,6 +746,7 @@ fn snap(
     let mut selections = 0usize;
     let mut asked = std::collections::HashSet::<(String, usize)>::new();
     let mut bs_selects = 0;
+    let mut bs_paged = false;
     let mut blinks = 0;
     let mut mail_selects = 0usize;
     let mut search_selects = 0usize;
@@ -812,7 +813,9 @@ fn snap(
                             // the run ends.
                             if bs_game && !extras_after {
                                 extras_after = true;
-                                rt.config.title_choice = 257;
+                                rt.config.title_choice = layout
+                                    .title_result(silky_runtime::ui::title::CG_MODE)
+                                    .unwrap_or(257);
                                 println!("extras with what the plays unlocked");
                             } else {
                                 break;
@@ -833,7 +836,7 @@ fn snap(
                         let path = out.join("title.png");
                         write_png(&path, &frame)?;
                         println!("{}", path.display());
-                        if layout.is_kimaten1() {
+                        if layout.is_kimaten1() || bs_game {
                             let mut frame =
                                 renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
                             let ui = Ui {
@@ -1245,19 +1248,22 @@ fn snap(
                         println!("{}", path.display());
                     }
                     // バタフライシーカー: the first ordinary selections are
-                    // saved with the first bar under the pointer and
-                    // without.
-                    if bs_selects < 3
+                    // saved without and with the pointer on the last
+                    // bar (with pages, on the last page).
+                    let paged = rt.choices.len() > 4;
+                    if (bs_selects < 3 || paged && !bs_paged)
                         && !mail
-                        && rt.assets.game().title == silky_format::game::Title::ButterflySeeker
+                        && rt.assets.game().title.is_butterfly()
                     {
+                        bs_paged |= paged;
                         bs_selects += 1;
-                        for (suffix, hover) in [("a", None), ("b", Some(0))] {
+                        for (suffix, hover) in [("a", None), ("b", Some(rt.choices.len() - 1))] {
                             let scene = settled(&rt.scene, picks.settle);
                             let mut frame = renderer.render(&scene, &mut rt.assets)?;
                             let ui = Ui {
                                 choices: rt.choices.clone(),
                                 hover: hover.map(silky_runtime::ui::Button::Choice),
+                                choice_page: hover.map_or(0, |h| h / 4),
                                 clock: 1000,
                                 ..Ui::default()
                             };

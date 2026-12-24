@@ -27,7 +27,6 @@ use std::sync::Arc;
 use silky_format::akb::Image;
 use silky_format::area::Area;
 
-use super::cgdata::{ENTRIES, PICTURES};
 use crate::assets::Assets;
 use crate::games::kimaten1::omake::Music;
 use crate::games::kimaten1::{Click, Look};
@@ -41,48 +40,113 @@ pub const CG_ANY: usize = 3002;
 pub const CG_UNLOCKED: usize = 3001;
 /// First byte of the scenes seen, the tracks heard and the endings seen.
 pub const SCENE_FIRST: usize = 3101;
-pub const MUSIC_FIRST: usize = 3051;
 pub const ENDING_FIRST: usize = 1010;
 /// Bytes that open the tabs of the four modes.
 pub const TAB_BYTES: [usize; MODES] = [3002, 3003, 3004, 3005];
-pub const SCENES: usize = 8;
 pub const ENDINGS: usize = 9;
 /// What the modes answer to leave to the title.
 pub const LEAVE: i32 = -1;
-/// The background music the modes start with when none plays.
-pub const BGM: &str = "bata_01.wav";
-
 pub const MODES: usize = 4;
-/// The tracks of the music mode, in list order.
-pub const TRACK_FILES: [&str; TRACKS] = [
-    "bata_01.wav",
-    "bata_02.wav",
-    "bata_03.wav",
-    "bata_04.wav",
-    "bata_05.wav",
-    "bata_06.wav",
-    "bata_07.wav",
-    "bata_08.wav",
-    "bata_09.wav",
-    "bata_10.wav",
-    "bata_11.wav",
-    "bata_12.wav",
-    "bata_13.wav",
-    "bata_14.wav",
-    "bata_15.wav",
-    "bata_16.wav",
-    "bata_17.wav",
-    "bata_18.wav",
-    "bata_19.wav",
-    "bata_20.wav",
-    "bata_21.wav",
-    "bata_22.wav",
-    "bata_23.wav",
-    "bata_24.wav",
-    "op_short3.wav",
-    "ed_short.wav",
-];
-pub const TRACKS: usize = 26;
+
+/// A picture of the CG mode: the bit that marks it seen, the background
+/// and the layers over it.
+pub type Picture = (usize, &'static str, &'static [&'static str]);
+
+/// What the modes hold, which is all that differs between the game and
+/// its fan disc.
+#[derive(Debug)]
+pub struct Book {
+    /// How many of the modes there are, in the order of the tabs.
+    pub modes: usize,
+    /// The entries of the CG pages: first picture, how many, thumbnails.
+    pub entries: &'static [(usize, usize, &'static str)],
+    pub pictures: &'static [Picture],
+    /// Backgrounds of 640 by 360 that are shown in the middle.
+    pub small: &'static [&'static str],
+    /// Layers that are shown lower than they are cut: name and pixels.
+    pub lowered: &'static [(&'static str, i32)],
+    pub cg_pages: usize,
+    /// Left edges of the CG mode's page back, page forward and first page
+    /// button.
+    pub cg_buttons: [i32; 3],
+    pub scenes: usize,
+    pub scene_look: SceneLook,
+    /// The tracks of the music mode in list order, the byte that tells
+    /// whether the first was heard, and its place in the picture of the
+    /// titles.
+    pub tracks: &'static [&'static str],
+    pub first_heard: usize,
+    pub first_title: usize,
+    /// The music the modes start with when none plays.
+    pub bgm: &'static str,
+}
+
+/// How the scene mode lays out its cells.
+#[derive(Debug)]
+pub struct SceneLook {
+    pub cells: usize,
+    pub pages: usize,
+    /// The first cell and the steps to the next one right and below.
+    pub origin: (i32, i32),
+    pub step: (i32, i32),
+    /// Size of the picture in a cell; the frame is 3 pixels wider all
+    /// around.
+    pub picture: (u32, u32),
+}
+
+/// The extras of the game itself.
+pub static BOOK: Book = Book {
+    modes: 4,
+    entries: &super::cgdata::ENTRIES,
+    pictures: &super::cgdata::PICTURES,
+    small: &[
+        "ev17_01", "ev17_02", "ev17_03", "ev17_04", "ev24_01", "ev24_02", "ev24_03", "ev24_04",
+        "ev46_01", "ev46_02", "ev46_03", "ev46_04", "ev60_01", "ev60_02", "ev60_03", "ev60_04",
+        "end_01", "end_02", "bg04s", "bg08s", "bg18s", "bg19s", "ev15_07", "ev70_09",
+    ],
+    lowered: &[],
+    cg_pages: 7,
+    cg_buttons: [409, 799, 514],
+    scenes: 8,
+    scene_look: SceneLook {
+        cells: 4,
+        pages: 2,
+        origin: (290, 177),
+        step: (370, 200),
+        picture: (324, 180),
+    },
+    tracks: &[
+        "bata_01.wav",
+        "bata_02.wav",
+        "bata_03.wav",
+        "bata_04.wav",
+        "bata_05.wav",
+        "bata_06.wav",
+        "bata_07.wav",
+        "bata_08.wav",
+        "bata_09.wav",
+        "bata_10.wav",
+        "bata_11.wav",
+        "bata_12.wav",
+        "bata_13.wav",
+        "bata_14.wav",
+        "bata_15.wav",
+        "bata_16.wav",
+        "bata_17.wav",
+        "bata_18.wav",
+        "bata_19.wav",
+        "bata_20.wav",
+        "bata_21.wav",
+        "bata_22.wav",
+        "bata_23.wav",
+        "bata_24.wav",
+        "op_short3.wav",
+        "ed_short.wav",
+    ],
+    first_heard: 3051,
+    first_title: 0,
+    bgm: "bata_01.wav",
+};
 
 const BACKGROUNDS: [&str; MODES] = [
     "cgmode_bg.akb",
@@ -103,13 +167,11 @@ const AREAS: [&str; MODES] = [
     "ENDMODE.AREA",
 ];
 const CG_CELLS: usize = 12;
-const CG_PAGES: usize = 7;
-const SCENE_CELLS: usize = 4;
-const SCENE_PAGES: usize = 2;
 const MUSIC_ROWS: usize = 8;
-const SCROLL_MAX: usize = TRACKS - MUSIC_ROWS;
-const VOLUME_LEFT: i32 = 631;
-const VOLUME_SPAN: f32 = 345.0;
+/// The volume bar: where the middle of its knob starts and how far it
+/// goes.
+const VOLUME_LEFT: i32 = 642;
+const VOLUME_SPAN: f32 = 343.0;
 const BACK: i32 = 0x300;
 const OK_SOUND: &str = "ses_001.wav";
 const CANCEL_SOUND: &str = "ses_002.wav";
@@ -120,17 +182,12 @@ const VOLUME: i32 = 0x200;
 /// The picture shown full screen.
 const PICTURE: i32 = 0x900;
 
-/// The file of track `i` (from 0).
-pub fn track_file(i: usize) -> String {
-    TRACK_FILES[i].to_string()
-}
-
 /// What the screen starts from: the bytes of the script.
 #[derive(Debug, Clone, Default)]
 pub struct Saved {
     pub seen: Vec<u8>,
-    pub scenes: [u8; SCENES],
-    pub tracks: [u8; TRACKS],
+    pub scenes: Vec<u8>,
+    pub tracks: Vec<u8>,
     pub endings: [u8; ENDINGS],
     pub tabs: [u8; MODES],
     pub volume: f32,
@@ -138,7 +195,7 @@ pub struct Saved {
 
 /// What the CG mode shows over its pages: the grid of the pictures of an
 /// entry (and the page of it) or one picture full screen (an index of
-/// [`PICTURES`], which belongs to `entry`).
+/// the book's pictures, which belongs to `entry`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Viewer {
     Grid { entry: usize, page: usize },
@@ -150,18 +207,11 @@ const GRID_CELLS: usize = 12;
 /// Second id of the grid's page buttons are `PREV` and `NEXT`; a press on
 /// this stands for a player who clicks on until the grid is back.
 const CLICK_ON: i32 = 0x901;
-/// Backgrounds the full screen view draws at (320, 180) as they are only
-/// 640 by 360.
-const SMALL: [&str; 24] = [
-    "ev17_01", "ev17_02", "ev17_03", "ev17_04", "ev24_01", "ev24_02", "ev24_03", "ev24_04",
-    "ev46_01", "ev46_02", "ev46_03", "ev46_04", "ev60_01", "ev60_02", "ev60_03", "ev60_04",
-    "end_01", "end_02", "bg04s", "bg08s", "bg18s", "bg19s", "ev15_07", "ev70_09",
-];
-
 #[derive(Debug, Clone)]
 pub struct Omake {
+    book: &'static Book,
     mode: usize,
-    areas: [Vec<Area>; MODES],
+    areas: Vec<Vec<Area>>,
     saved: Saved,
     page: usize,
     scene_page: usize,
@@ -180,15 +230,17 @@ pub struct Omake {
     hover_since: Cell<(Option<i32>, u64)>,
 }
 
-/// Whether picture `i` (an index of [`PICTURES`]) is seen in `bits`.
-pub fn is_seen(bits: &[u8], i: usize) -> bool {
-    let bit = PICTURES[i].0;
+/// Whether picture `i` (an index of the book's pictures) is seen in `bits`.
+fn is_seen(book: &Book, bits: &[u8], i: usize) -> bool {
+    let bit = book.pictures[i].0;
     bits.get(bit / 8).is_some_and(|b| b & (1 << (bit % 8)) != 0)
 }
 
 /// Pictures seen.
-pub fn seen_count(bits: &[u8]) -> usize {
-    (0..PICTURES.len()).filter(|&i| is_seen(bits, i)).count()
+fn seen_count(book: &Book, bits: &[u8]) -> usize {
+    (0..book.pictures.len())
+        .filter(|&i| is_seen(book, bits, i))
+        .count()
 }
 
 /// The completion in percent as the modes show it: 0 with nothing seen,
@@ -208,6 +260,7 @@ pub fn percent(seen: usize, total: usize) -> u32 {
 /// compared without case and extension. A background that is not one of
 /// the table still opens the CG mode's tab.
 pub fn register<'a>(
+    book: &Book,
     bytes: &[u8],
     background: &str,
     layers: impl Iterator<Item = &'a str>,
@@ -221,7 +274,7 @@ pub fn register<'a>(
     }
     let bg = norm(background);
     let layers: Vec<String> = layers.map(norm).collect();
-    let Some(&(bit, ..)) = PICTURES.iter().find(|(_, b, l)| {
+    let Some(&(bit, ..)) = book.pictures.iter().find(|(_, b, l)| {
         *b == bg && l.len() == layers.len() && l.iter().zip(&layers).all(|(a, b)| a == b)
     }) else {
         return vec![(CG_ANY, 1)];
@@ -231,22 +284,25 @@ pub fn register<'a>(
     vec![(at, byte), (CG_UNLOCKED, 1), (CG_ANY, 1)]
 }
 
-/// The first picture of entry `e` that is seen, as an index of [`PICTURES`].
-fn first_seen(bits: &[u8], e: usize) -> Option<usize> {
-    let (first, count, _) = ENTRIES[e];
-    (first..first + count).find(|&i| is_seen(bits, i))
+/// The first picture of entry `e` that is seen, as an index of the pictures.
+fn first_seen(book: &Book, bits: &[u8], e: usize) -> Option<usize> {
+    let (first, count, _) = book.entries[e];
+    (first..first + count).find(|&i| is_seen(book, bits, i))
 }
 
-fn seen_in(bits: &[u8], e: usize) -> usize {
-    let (first, count, _) = ENTRIES[e];
-    (first..first + count).filter(|&i| is_seen(bits, i)).count()
+fn seen_in(book: &Book, bits: &[u8], e: usize) -> usize {
+    let (first, count, _) = book.entries[e];
+    (first..first + count)
+        .filter(|&i| is_seen(book, bits, i))
+        .count()
 }
 
 impl Omake {
-    pub fn open(mode: usize, areas: [Vec<Area>; MODES], saved: Saved) -> Self {
+    pub fn open(book: &'static Book, mode: usize, areas: Vec<Vec<Area>>, saved: Saved) -> Self {
         let volume = saved.volume;
         Self {
-            mode: mode.min(MODES - 1),
+            book,
+            mode: mode.min(book.modes - 1),
             areas,
             saved,
             page: 0,
@@ -264,14 +320,18 @@ impl Omake {
         }
     }
 
-    /// The names of the area files, in the order of the modes.
-    pub fn area_files() -> [&'static str; MODES] {
-        AREAS
+    /// The names of the area files of a book's modes, in their order.
+    pub fn area_files(book: &Book) -> &'static [&'static str] {
+        &AREAS[..book.modes]
     }
 
     /// The mode on show (0 CG, 1 scene, 2 music, 3 ending list).
     pub fn mode(&self) -> usize {
         self.mode
+    }
+
+    fn scroll_max(&self) -> usize {
+        self.book.tracks.len() - MUSIC_ROWS
     }
 
     fn tab_open(&self, k: usize) -> bool {
@@ -280,12 +340,12 @@ impl Omake {
 
     fn cell_entry(&self, cell: i32) -> Option<usize> {
         let e = self.page * CG_CELLS + usize::try_from(cell).ok()?;
-        (cell < CG_CELLS as i32 && e < ENTRIES.len()).then_some(e)
+        (cell < CG_CELLS as i32 && e < self.book.entries.len()).then_some(e)
     }
 
     fn cell_scene(&self, cell: i32) -> Option<usize> {
-        let s = self.scene_page * SCENE_CELLS + usize::try_from(cell).ok()?;
-        (cell < SCENE_CELLS as i32 && s < SCENES).then_some(s)
+        let s = self.scene_page * self.book.scene_look.cells + usize::try_from(cell).ok()?;
+        (cell < self.book.scene_look.cells as i32 && s < self.book.scenes).then_some(s)
     }
 
     /// The element under (x, y).
@@ -302,15 +362,15 @@ impl Omake {
     }
 
     /// Pictures of an entry on a page of the grid.
-    fn grid_count(entry: usize, page: usize) -> usize {
-        ENTRIES[entry]
+    fn grid_count(&self, entry: usize, page: usize) -> usize {
+        self.book.entries[entry]
             .1
             .saturating_sub(page * GRID_CELLS)
             .min(GRID_CELLS)
     }
 
-    fn grid_pages(entry: usize) -> usize {
-        ENTRIES[entry].1.div_ceil(GRID_CELLS)
+    fn grid_pages(&self, entry: usize) -> usize {
+        self.book.entries[entry].1.div_ceil(GRID_CELLS)
     }
 
     /// Where the grid starts: the cells are centred as a block.
@@ -331,7 +391,7 @@ impl Omake {
         if inside(1165, 658, 48, 48) {
             return Some(BACK);
         }
-        if Self::grid_pages(entry) > 1 {
+        if self.grid_pages(entry) > 1 {
             if inside(442, 600, 88, 68) {
                 return Some(PREV);
             }
@@ -339,7 +399,7 @@ impl Omake {
                 return Some(NEXT);
             }
         }
-        let n = Self::grid_count(entry, page);
+        let n = self.grid_count(entry, page);
         let (x0, y0) = Self::grid_origin(n);
         (0..n)
             .find(|&i| {
@@ -359,14 +419,15 @@ impl Omake {
             Some(Viewer::Grid { entry, page }) => {
                 return match id {
                     0..=11 => {
-                        (id as usize) < Self::grid_count(entry, page)
+                        (id as usize) < self.grid_count(entry, page)
                             && is_seen(
+                                self.book,
                                 &self.saved.seen,
-                                ENTRIES[entry].0 + page * GRID_CELLS + id as usize,
+                                self.book.entries[entry].0 + page * GRID_CELLS + id as usize,
                             )
                     }
                     PREV => page > 0,
-                    NEXT => page + 1 < Self::grid_pages(entry),
+                    NEXT => page + 1 < self.grid_pages(entry),
                     _ => true,
                 };
             }
@@ -376,15 +437,15 @@ impl Omake {
             (_, 0xa00..=0xa03) => self.tab_open((id & 0xff) as usize),
             (0, 0..=11) => self
                 .cell_entry(id)
-                .is_some_and(|e| first_seen(&self.saved.seen, e).is_some()),
+                .is_some_and(|e| first_seen(self.book, &self.saved.seen, e).is_some()),
             (0, PREV) => self.page > 0,
-            (0, NEXT) => self.page + 1 < CG_PAGES,
+            (0, NEXT) => self.page + 1 < self.book.cg_pages,
             (0, 0x200..=0x206) => true,
             (1, 0..=3) => self
                 .cell_scene(id)
                 .is_some_and(|s| self.saved.scenes[s] != 0),
             (1, PREV) => self.scene_page > 0,
-            (1, NEXT) => self.scene_page + 1 < SCENE_PAGES,
+            (1, NEXT) => self.scene_page + 1 < self.book.scene_look.pages,
             (1, 0x200..=0x201) => true,
             (2, 0..=7) => self
                 .saved
@@ -392,7 +453,7 @@ impl Omake {
                 .get(self.scroll + id as usize)
                 .is_some_and(|&t| t == 1),
             (2, PREV) => self.scroll > 0,
-            (2, NEXT) => self.scroll < SCROLL_MAX,
+            (2, NEXT) => self.scroll < self.scroll_max(),
             (3, 0..=8) => self.saved.endings[id as usize] != 0,
             _ => true,
         }
@@ -418,7 +479,7 @@ impl Omake {
                         self.toured[1] = true;
                         self.viewer = Some(Viewer::Full {
                             entry,
-                            shown: ENTRIES[entry].0 + page * GRID_CELLS + id as usize,
+                            shown: self.book.entries[entry].0 + page * GRID_CELLS + id as usize,
                         });
                     }
                     PREV | NEXT if works => {
@@ -447,7 +508,7 @@ impl Omake {
                     // The mode loop of the executable starts the first
                     // theme whenever no sound plays as a mode begins.
                     if std::mem::take(&mut self.silent) {
-                        self.music = Some(Music::Play(BGM.to_string()));
+                        self.music = Some(Music::Play(self.book.bgm.to_string()));
                     }
                 }
                 return Click::None;
@@ -471,7 +532,7 @@ impl Omake {
                     }
                 }
                 PREV if self.page > 0 => self.page -= 1,
-                NEXT if self.page + 1 < CG_PAGES => self.page += 1,
+                NEXT if self.page + 1 < self.book.cg_pages => self.page += 1,
                 0x200..=0x206 => {
                     if self.page == (id & 0xff) as usize {
                         self.sound = None;
@@ -487,7 +548,7 @@ impl Omake {
                     }
                 }
                 PREV if self.scene_page > 0 => self.scene_page -= 1,
-                NEXT if self.scene_page + 1 < SCENE_PAGES => self.scene_page += 1,
+                NEXT if self.scene_page + 1 < self.book.scene_look.pages => self.scene_page += 1,
                 0x200..=0x201 => {
                     if self.scene_page == (id & 0xff) as usize {
                         self.sound = None;
@@ -513,15 +574,21 @@ impl Omake {
         let Some(Viewer::Full { entry, shown }) = self.viewer else {
             return;
         };
-        let next = (shown + 1..PICTURES.len()).find(|&i| is_seen(&self.saved.seen, i));
+        let next = (shown + 1..self.book.pictures.len())
+            .find(|&i| is_seen(self.book, &self.saved.seen, i));
         self.viewer = Some(match next {
             Some(i) => Viewer::Full {
-                entry: ENTRIES.iter().rposition(|e| e.0 <= i).unwrap_or(entry),
+                entry: self
+                    .book
+                    .entries
+                    .iter()
+                    .rposition(|e| e.0 <= i)
+                    .unwrap_or(entry),
                 shown: i,
             },
             None => Viewer::Grid {
                 entry,
-                page: (shown - ENTRIES[entry].0) / GRID_CELLS,
+                page: (shown - self.book.entries[entry].0) / GRID_CELLS,
             },
         });
     }
@@ -540,11 +607,11 @@ impl Omake {
                 } else {
                     self.playing = Some(track);
                     self.silent = false;
-                    self.music = Some(Music::Play(track_file(track)));
+                    self.music = Some(Music::Play(self.book.tracks[track].to_string()));
                 }
             }
             PREV if self.scroll > 0 => self.scroll -= 1,
-            NEXT if self.scroll < SCROLL_MAX => self.scroll += 1,
+            NEXT if self.scroll < self.scroll_max() => self.scroll += 1,
             _ => {}
         }
     }
@@ -557,8 +624,8 @@ impl Omake {
         }
         match id {
             SCROLLBAR => {
-                let t = (y as f32 - 210.0 - 20.0) * SCROLL_MAX as f32 / 294.0;
-                self.scroll = (t.round().max(0.0) as usize).min(SCROLL_MAX);
+                let t = (y as f32 - 210.0 - 20.0) * self.scroll_max() as f32 / 294.0;
+                self.scroll = (t.round().max(0.0) as usize).min(self.scroll_max());
             }
             VOLUME => {
                 let px = (x - VOLUME_LEFT) as f32;
@@ -654,7 +721,7 @@ impl Omake {
     /// shown yet, in order; `None` once all have been shown.
     fn tour(&self) -> Option<usize> {
         let next = self.mode + 1;
-        (next < MODES && self.saved.tabs[next] != 0).then_some(next)
+        (next < self.book.modes && self.saved.tabs[next] != 0).then_some(next)
     }
 
     // ---- drawing ----
@@ -662,9 +729,9 @@ impl Omake {
     pub fn draw(&self, canvas: &mut Canvas, assets: &mut Assets, look: &Look) -> Result<()> {
         if let Some(Viewer::Full { shown, .. }) = self.viewer {
             canvas.fill(0, 0, 1280, 720, [0, 0, 0, 255]);
-            let (_, bg, layers) = PICTURES[shown];
+            let (_, bg, layers) = self.book.pictures[shown];
             if let Ok(img) = assets.image(&format!("{bg}.akb")) {
-                let (x, y) = if SMALL.contains(&bg) {
+                let (x, y) = if self.book.small.contains(&bg) {
                     (320, 180)
                 } else {
                     (0, 0)
@@ -673,7 +740,8 @@ impl Omake {
             }
             for name in layers {
                 if let Ok(img) = assets.image(&format!("{name}.akb")) {
-                    canvas.draw(&img, 0, 0, true);
+                    let y = self.book.lowered.iter().find(|l| l.0 == *name);
+                    canvas.draw(&img, 0, y.map_or(0, |l| l.1), true);
                 }
             }
             return Ok(());
@@ -720,7 +788,7 @@ impl Omake {
 
     /// Tabs and the back button.
     fn draw_common(&self, canvas: &mut Canvas, sheet: &Arc<Image>, look: &Look) {
-        for k in 0..MODES {
+        for k in 0..self.book.modes {
             let st = if k == self.mode {
                 2
             } else if self.tab_open(k) {
@@ -807,15 +875,15 @@ impl Omake {
         entry: usize,
         page: usize,
     ) -> Result<()> {
-        let (first, _, file) = ENTRIES[entry];
-        let n = Self::grid_count(entry, page);
+        let (first, _, file) = self.book.entries[entry];
+        let n = self.grid_count(entry, page);
         let (x0, y0) = Self::grid_origin(n);
         let tiles = assets.image(&format!("{file}.akb")).ok();
         for i in 0..n {
             let id = i as i32;
             let (cx, cy) = (x0 + 240 * (i % 4) as i32, y0 + 140 * (i / 4) as i32);
             let v = page * GRID_CELLS + i;
-            if !is_seen(&self.saved.seen, first + v) {
+            if !is_seen(self.book, &self.saved.seen, first + v) {
                 canvas.draw_part(sheet, (236, 396, 232, 132), cx, cy, false, 255);
                 continue;
             }
@@ -836,7 +904,7 @@ impl Omake {
                 canvas.draw_part(sheet, (236, 132, 232, 132), cx, cy, false, 255);
             }
         }
-        let pages = Self::grid_pages(entry);
+        let pages = self.grid_pages(entry);
         if pages > 1 {
             canvas.draw_part(
                 sheet,
@@ -882,7 +950,11 @@ impl Omake {
         look: &Look,
     ) -> Result<()> {
         let seen = &self.saved.seen;
-        self.draw_percent(canvas, sheet, percent(seen_count(seen), PICTURES.len()));
+        self.draw_percent(
+            canvas,
+            sheet,
+            percent(seen_count(self.book, seen), self.book.pictures.len()),
+        );
         let thumbs = assets
             .image(&format!("cgmode_thm{:02}.akb", self.page))
             .ok();
@@ -895,11 +967,11 @@ impl Omake {
             };
             let (cx, cy) = (172 + 240 * (cell % 4) as i32, 162 + 140 * (cell / 4) as i32);
             let id = cell as i32;
-            let Some(t) = first_seen(seen, e) else {
+            let Some(t) = first_seen(self.book, seen, e) else {
                 canvas.draw_part(sheet, (236, 396, 232, 132), cx, cy, false, 255);
                 continue;
             };
-            let (first, count, file) = ENTRIES[e];
+            let (first, count, file) = self.book.entries[e];
             let v = t - first;
             // The page's thumbnail sheet shows the first picture; the
             // entry's own file holds a tile per picture.
@@ -922,7 +994,7 @@ impl Omake {
                 );
             }
             if count != 1 {
-                let n = seen_in(seen, e) as u32;
+                let n = seen_in(self.book, seen, e) as u32;
                 let total = format!("/{count}");
                 let mut x = cx + 226 - 19 * total.len() as i32;
                 for ch in total.bytes() {
@@ -954,7 +1026,7 @@ impl Omake {
         canvas.draw_part(
             sheet,
             (544, self.state(look, PREV) * 68, 88, 68),
-            409,
+            self.book.cg_buttons[0],
             600,
             false,
             255,
@@ -962,12 +1034,19 @@ impl Omake {
         canvas.draw_part(
             sheet,
             (632, self.state(look, NEXT) * 68, 88, 68),
-            799,
+            self.book.cg_buttons[1],
             600,
             false,
             255,
         );
-        self.page_buttons(canvas, sheet, look, self.page, CG_PAGES, 514);
+        self.page_buttons(
+            canvas,
+            sheet,
+            look,
+            self.page,
+            self.book.cg_pages,
+            self.book.cg_buttons[2],
+        );
         Ok(())
     }
 
@@ -979,30 +1058,46 @@ impl Omake {
         look: &Look,
     ) -> Result<()> {
         let n = self.saved.scenes.iter().filter(|&&b| b != 0).count();
-        self.draw_percent(canvas, sheet, percent(n, SCENES));
+        self.draw_percent(canvas, sheet, percent(n, self.book.scenes));
+        let book = self.book;
+        let at = &book.scene_look;
+        let (w, h) = at.picture;
+        let frame = (w + 6, h + 6);
         let thumbs = assets.image("scene_thumb.akb").ok();
         let (was, since) = self.hover_since.get();
-        let over = look.hover.filter(|&h| (0..SCENE_CELLS as i32).contains(&h));
+        let over = look
+            .hover
+            .filter(|&h| (0..self.book.scene_look.cells as i32).contains(&h));
         let since = if was != over {
             self.hover_since.set((over, look.ms));
             look.ms
         } else {
             since
         };
-        for cell in 0..SCENE_CELLS {
+        for cell in 0..self.book.scene_look.cells {
             let Some(s) = self.cell_scene(cell as i32) else {
                 continue;
             };
-            let (cx, cy) = (290 + 370 * (cell % 2) as i32, 177 + 200 * (cell / 2) as i32);
+            let (cx, cy) = (
+                at.origin.0 + at.step.0 * (cell % 2) as i32,
+                at.origin.1 + at.step.1 * (cell / 2) as i32,
+            );
             let id = cell as i32;
             if self.saved.scenes[s] == 0 {
-                canvas.draw_part(sheet, (1138, 558, 330, 186), cx, cy, false, 255);
+                canvas.draw_part(
+                    sheet,
+                    (1138, 3 * frame.1, frame.0, frame.1),
+                    cx,
+                    cy,
+                    false,
+                    255,
+                );
                 continue;
             }
             if let Some(img) = &thumbs {
                 canvas.draw_part(
                     img,
-                    ((s % 2) as u32 * 324, (s / 2) as u32 * 180, 324, 180),
+                    ((s % 2) as u32 * w, (s / 2) as u32 * h, w, h),
                     cx + 3,
                     cy + 3,
                     false,
@@ -1012,41 +1107,30 @@ impl Omake {
             // The scene under the pointer plays its own thumbnail: the
             // frames of its strip, one after the other.
             if over == Some(id) {
-                if let Ok(moving) = assets.image(&format!("scene_thumb{:02}.akb", s + 1)) {
-                    let frames = (moving.width / 324).max(1);
+                if let Ok(moving) = assets.image(&format!("scene_thumb{:02}.akb", s)) {
+                    let frames = (moving.width / w).max(1);
                     let dt = look.ms.saturating_sub(since) + 500;
                     let cur = ((dt / 2000) % frames as u64) as u32;
                     let inside = dt % 2000;
-                    canvas.draw_part(
-                        &moving,
-                        (cur * 324, 0, 324, 180),
-                        cx + 3,
-                        cy + 3,
-                        false,
-                        255,
-                    );
+                    canvas.draw_part(&moving, (cur * w, 0, w, h), cx + 3, cy + 3, false, 255);
                     if inside >= 1000 {
                         let next = (cur + 1) % frames;
                         let a = ((inside - 1000) * 255 / 1000) as u8;
-                        canvas.draw_part(
-                            &moving,
-                            (next * 324, 0, 324, 180),
-                            cx + 3,
-                            cy + 3,
-                            false,
-                            a,
-                        );
+                        canvas.draw_part(&moving, (next * w, 0, w, h), cx + 3, cy + 3, false, a);
                     }
                 }
             }
             let row = if look.pressed == Some(id) {
-                372
+                2 * frame.1
             } else if over == Some(id) {
-                186
+                frame.1
             } else {
                 0
             };
-            canvas.draw_part(sheet, (1138, row, 330, 186), cx, cy, false, 255);
+            canvas.draw_part(sheet, (1138, row, frame.0, frame.1), cx, cy, false, 255);
+        }
+        if at.pages < 2 {
+            return Ok(());
         }
         canvas.draw_part(
             sheet,
@@ -1064,7 +1148,14 @@ impl Omake {
             false,
             255,
         );
-        self.page_buttons(canvas, sheet, look, self.scene_page, SCENE_PAGES, 609);
+        self.page_buttons(
+            canvas,
+            sheet,
+            look,
+            self.scene_page,
+            self.book.scene_look.pages,
+            609,
+        );
         Ok(())
     }
 
@@ -1078,6 +1169,7 @@ impl Omake {
         let list = assets.image("music_list.akb")?;
         for row in 0..MUSIC_ROWS {
             let track = self.scroll + row;
+            let title = track + self.book.first_title;
             let state = if self.saved.tracks[track] != 1 {
                 3
             } else if self.playing == Some(track) {
@@ -1090,8 +1182,8 @@ impl Omake {
             canvas.draw_part(
                 &list,
                 (
-                    (track % 3) as u32 * 580,
-                    ((track / 3) as u32 * 4 + state) * 45,
+                    (title % 3) as u32 * 580,
+                    ((title / 3) as u32 * 4 + state) * 45,
                     580,
                     45,
                 ),
@@ -1128,13 +1220,15 @@ impl Omake {
             sheet,
             (236, st * 40, 20, 40),
             985,
-            210 + (self.scroll as i32 * 294) / SCROLL_MAX as i32,
+            210 + (self.scroll as i32 * 294) / self.scroll_max() as i32,
             false,
             255,
         );
-        let fill = (self.volume * VOLUME_SPAN).round().max(0.0) as u32;
-        canvas.draw_part(sheet, (384, 0, 345, 27), VOLUME_LEFT, 629, false, 255);
-        canvas.draw_part(sheet, (384, 27, fill, 27), VOLUME_LEFT, 629, false, 255);
+        let filled = (self.volume * VOLUME_SPAN + 0.5).max(0.0) as i32;
+        let st = self.state(look, VOLUME).min(2);
+        canvas.draw_part(sheet, (384, 0, 344, 27), 632, 629, false, 255);
+        canvas.draw_part(sheet, (384, 27, filled as u32, 27), 632, 629, false, 255);
+        canvas.draw_part(sheet, (236, st * 40, 20, 40), 623 + filled, 623, false, 255);
         Ok(())
     }
 
@@ -1192,6 +1286,9 @@ impl Omake {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::games::butterflyseeker::cgdata::{ENTRIES, PICTURES};
+
+    const BGM: &str = BOOK.bgm;
 
     #[test]
     fn tables_agree() {
@@ -1202,9 +1299,8 @@ mod tests {
             next += count;
         }
         assert_eq!(next, PICTURES.len());
-        assert!(ENTRIES.len() <= CG_CELLS * CG_PAGES);
+        assert!(ENTRIES.len() <= CG_CELLS * BOOK.cg_pages);
         assert!(PICTURES.windows(2).all(|w| w[0].0 < w[1].0));
-        assert_eq!(TRACK_FILES.len(), TRACKS);
     }
 
     #[test]
@@ -1220,47 +1316,44 @@ mod tests {
     fn registers_a_picture_with_its_layers() {
         let mut bytes = vec![0u8; 4000];
         // Picture 1: a background alone; picture 5: one layer over one.
-        let set = register(&bytes, "EV01_02.AKB", std::iter::empty());
+        let set = register(&BOOK, &bytes, "EV01_02.AKB", std::iter::empty());
         assert_eq!(set[0], (CG_SEEN, 2));
         for (i, v) in set {
             bytes[i] = v;
         }
         assert_eq!(bytes[CG_ANY], 1);
-        assert!(is_seen(&bytes[CG_SEEN..], 1));
-        assert!(!is_seen(&bytes[CG_SEEN..], 0));
-        let set = register(&bytes, "ev01_03", ["ev01_03_h01.akb"].into_iter());
+        assert!(is_seen(&BOOK, &bytes[CG_SEEN..], 1));
+        assert!(!is_seen(&BOOK, &bytes[CG_SEEN..], 0));
+        let set = register(&BOOK, &bytes, "ev01_03", ["ev01_03_h01.akb"].into_iter());
         assert_eq!(set[0], (CG_SEEN, 2 | 1 << 5));
         // A background the table lacks only opens the tab.
         assert_eq!(
-            register(&bytes, "bg01", std::iter::empty()),
+            register(&BOOK, &bytes, "bg01", std::iter::empty()),
             vec![(CG_ANY, 1)]
         );
-        assert!(register(&bytes, "", std::iter::empty()).is_empty());
+        assert!(register(&BOOK, &bytes, "", std::iter::empty()).is_empty());
     }
 
     #[test]
     fn entries_show_their_first_seen_picture() {
         let mut bits = vec![0u8; 90];
-        assert_eq!(first_seen(&bits, 0), None);
+        assert_eq!(first_seen(&BOOK, &bits, 0), None);
         bits[0] |= 1 << 4;
         bits[0] |= 1 << 2;
-        assert_eq!(first_seen(&bits, 0), Some(2));
-        assert_eq!(seen_in(&bits, 0), 2);
+        assert_eq!(first_seen(&BOOK, &bits, 0), Some(2));
+        assert_eq!(seen_in(&BOOK, &bits, 0), 2);
     }
 
     fn screen(mode: usize) -> Omake {
         let mut saved = Saved::default();
-        saved.tracks = [1; TRACKS];
+        saved.tracks = vec![1; BOOK.tracks.len()];
+        saved.scenes = vec![0; BOOK.scenes];
         saved.tabs = [1; MODES];
         saved.scenes[1] = 1;
         saved.scenes[5] = 1;
         saved.endings[2] = 1;
         saved.seen = vec![0b101; 90];
-        Omake::open(
-            mode,
-            [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
-            saved,
-        )
+        Omake::open(&BOOK, mode, vec![Vec::new(); MODES], saved)
     }
 
     #[test]
@@ -1335,11 +1428,11 @@ mod tests {
         o.page = 3;
         o.click(0);
         assert_eq!(o.viewer, Some(Viewer::Grid { entry: 36, page: 0 }));
-        assert_eq!(Omake::grid_pages(36), 2);
+        assert_eq!(o.grid_pages(36), 2);
         assert!(!o.enabled(PREV) && o.enabled(NEXT));
         o.click(NEXT);
         assert_eq!(o.viewer, Some(Viewer::Grid { entry: 36, page: 1 }));
-        assert_eq!(Omake::grid_count(36, 1), 11);
+        assert_eq!(o.grid_count(36, 1), 11);
         assert!(o.enabled(PREV) && !o.enabled(NEXT));
         // Hits: a cell and the back button.
         let (x0, y0) = Omake::grid_origin(11);
@@ -1360,7 +1453,7 @@ mod tests {
         for _ in 0..30 {
             o.click(NEXT);
         }
-        assert_eq!(o.scroll, SCROLL_MAX);
+        assert_eq!(o.scroll, o.scroll_max());
         assert!(!o.enabled(NEXT));
         o.click(7);
         assert!(matches!(o.take_music(), Some(Music::Play(f)) if f == "ed_short.wav"));

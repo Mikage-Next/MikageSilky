@@ -724,6 +724,7 @@ impl Runtime {
             silky_format::game::Title::Doujin
                 | silky_format::game::Title::Kimaten1
                 | silky_format::game::Title::ButterflySeeker
+                | silky_format::game::Title::ChaosNightmare
                 | silky_format::game::Title::Doukyuusei
         ) {
             if let Some(&n) = self.option_numbers.get(index) {
@@ -1756,7 +1757,7 @@ impl Host for Runtime {
                 // script stops the music before showing it (`Music.2`); the
                 // executable keeps the text apart, so it stays for the next
                 // `MesWnd.3`.
-                if title == Title::ButterflySeeker
+                if title.is_butterfly()
                     && class == MUSIC
                     && sub == sound::STOP
                     && args.len() > 1
@@ -1784,7 +1785,7 @@ impl Host for Runtime {
                         return Ok(Flow::Continue);
                     }
                 }
-                if class == SAVE && title == Title::ButterflySeeker {
+                if class == SAVE && title.is_butterfly() {
                     if let Some(r) = self.scene.store.records_call(vm, sub, &args) {
                         if let Some(v) = r {
                             vm.push(v);
@@ -1837,7 +1838,7 @@ impl Host for Runtime {
                 // バタフライシーカー: Select.0(-1) clears the option list
                 // before a script registers a new one (read from how the
                 // scripts use it, not from the executable).
-                if title == Title::ButterflySeeker && class == native::SELECT && sub == 0 {
+                if title.is_butterfly() && class == native::SELECT && sub == 0 {
                     vm.option_labels.clear();
                     self.option_count = 0;
                     self.option_numbers.clear();
@@ -1852,7 +1853,7 @@ impl Host for Runtime {
                     Title::Kimaten1 => crate::games::kimaten1::commands::nothing_to_do(class, sub),
                     Title::Nanairo => crate::games::nanairo::commands::nothing_to_do(class, sub),
                     Title::Doujin => crate::games::doujin::commands::nothing_to_do(class, sub),
-                    Title::ButterflySeeker => {
+                    Title::ButterflySeeker | Title::ChaosNightmare => {
                         crate::games::butterflyseeker::commands::nothing_to_do(class, sub)
                     }
                     // Select.0(-1): the engine readies the layers its

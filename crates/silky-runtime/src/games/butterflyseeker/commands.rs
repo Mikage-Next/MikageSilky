@@ -30,7 +30,8 @@ const BAND: i32 = 19;
 const PLATE: i32 = 24;
 /// A tutorial screen (n), modal.
 const TUTORIAL: i32 = 25;
-/// 1 (frames, to, from): mosaic; 2: slush flash.
+/// 1 (frames, to, from): mosaic; 2: slush flash; on the fan disc 3 and 4
+/// (direction, picture): slides.
 const SCREEN_EFFECT: i32 = 1002;
 /// Search select screens: 0 and 3 create one, 1 and 4 run it with a file
 /// and return the answer, 2 and 5 drop it.
@@ -78,7 +79,10 @@ const SHARED_COMMANDS: &[i32] = &[PORTRAIT, SPEAKER, PICTURE, CHARACTER, TITLE];
 const RETURNS_FOR_SUB: &[(i32, i32)] = &[
     (SEARCH_SELECT, 1),
     (SEARCH_SELECT, 4),
+    (SEARCH_SELECT, 7),
     (FILL_BLANK, 1),
+    (FILL_BLANK, 4),
+    (FILL_BLANK, 7),
     (CASE_ALLOCATION, 1),
     (ANIMATIONS, 0),
 ];
@@ -91,6 +95,20 @@ pub(crate) fn nothing_to_do(class: i32, sub: i32) -> bool {
 }
 
 impl Runtime {
+    /// The running game is カオスナイトメア.
+    pub(crate) fn fan_disc(&self) -> bool {
+        self.assets.game().title == silky_format::game::Title::ChaosNightmare
+    }
+
+    /// What the extras hold.
+    pub(crate) fn extras_book(&self) -> &'static super::omake::Book {
+        if self.fan_disc() {
+            &crate::games::chaosnightmare::cgdata::BOOK
+        } else {
+            &super::omake::BOOK
+        }
+    }
+
     /// This game's own commands, from the values of the statement (the
     /// command popped). `None` hands the call to the common set.
     pub(crate) fn butterflyseeker_game(
@@ -132,6 +150,7 @@ impl Runtime {
         if let Some(flow) = self.butterflyseeker_overlay(vm, c) {
             return Some(flow);
         }
+        use super::fillblank::Mode;
         match (c.command, c.sub, c.args.len()) {
             // 0 and 3 create the screen, 2 and 5 drop it: it lives while
             // it runs.
@@ -142,10 +161,33 @@ impl Runtime {
                 let question = c.str(0)?;
                 Some(self.open_search_select(vm, &question))
             }
-            // (a, b, puzzle): sets the puzzle up.
+            // The fan disc's third kind: every pick goes to the script at
+            // once, as the number of the option (6: solved, 7: skip).
+            (SEARCH_SELECT, 6 | 8, 0) if self.fan_disc() => self.done(),
+            (SEARCH_SELECT, 7, 1) if self.fan_disc() => {
+                let question = c.str(0)?;
+                let flow = self.open_search_select(vm, &question);
+                if let Some(s) = &mut self.scene.search_select {
+                    s.each_pick = true;
+                }
+                Some(flow)
+            }
+            // (a, b, puzzle): sets the puzzle up. The fan disc has two
+            // kinds more: 3 to 5, whose blanks start out filled, and 6 to
+            // 8, whose keywords are clicked in the sentence.
             (FILL_BLANK, 0, 3) => {
                 let (a, puzzle) = (c.int(0), c.int(2));
-                self.open_fill_blank(vm, a, puzzle)
+                self.open_fill_blank(vm, Mode::from_arg(a), a, puzzle)
+            }
+            (FILL_BLANK, 3 | 6, 3) if self.fan_disc() => {
+                let (a, puzzle) = (c.int(0), c.int(2));
+                let mode = if c.sub == 3 { Mode::Swap } else { Mode::Find };
+                self.open_fill_blank(vm, mode, a, puzzle)
+            }
+            (FILL_BLANK, 4 | 7, 1) if self.fan_disc() => self.run_fill_blank(vm),
+            (FILL_BLANK, 5 | 8, 0) if self.fan_disc() => {
+                self.scene.fill_blank = None;
+                self.done()
             }
             // (0): runs the puzzle and returns 1 (right), 0 (wrong) or 2
             // (skip).
@@ -372,13 +414,15 @@ impl Runtime {
     fn open_fill_blank(
         &mut self,
         vm: &mut Vm,
+        mode: super::fillblank::Mode,
         arg: i32,
         puzzle: i32,
     ) -> Option<silky_vm::Result<Flow>> {
         use super::fillblank::FillBlank;
+        let fan = self.fan_disc();
         self.scene.fill_blank = usize::try_from(puzzle)
             .ok()
-            .and_then(|p| FillBlank::open(p, arg, |i| vm.var_b(i)))
+            .and_then(|p| FillBlank::open(p, fan, mode, arg, |i| vm.var_b(i)))
             .map(|mut f| {
                 f.skip_enabled = super::skip_flag(vm);
                 f
@@ -466,7 +510,7 @@ impl Runtime {
             .scene
             .fill_blank
             .as_mut()
-            .filter(|s| s.shown && s.busy())?;
+            .filter(|s| s.shown && (s.busy() || s.blinks()))?;
         let result = s.advance(ms)?;
         self.end_fill_blank(vm, result);
         Some(true)
@@ -828,6 +872,7 @@ impl Runtime {
             Band, BandAnim, BandKind, Bg30, Monitor, Mosaic, Plate, Tutorial, View,
             BAND_FADE_FRAMES, PLATE_FRAMES, SLUSH_FRAMES, SQUASH_FRAMES,
         };
+        use crate::games::chaosnightmare::pan::Pan;
         let skip = self.scene_skip();
         let o = &mut self.scene.bsfx;
         match (c.command, c.sub, c.args.len()) {
@@ -1024,6 +1069,21 @@ impl Runtime {
                 o.slush = Some(0);
                 return self.overlay_wait(2 * SLUSH_FRAMES);
             }
+            // The fan disc's slides: a pair of pictures, or (direction,
+            // picture).
+            (SCREEN_EFFECT, 3, 0) | (SCREEN_EFFECT, 4, 2) => {
+                if skip {
+                    return self.done();
+                }
+                let pan = if c.sub == 3 {
+                    Pan::pair()
+                } else {
+                    Pan::one(c.str(1)?, c.int(0))
+                };
+                let frames = pan.frames();
+                o.pan = Some(pan);
+                return self.overlay_wait(frames);
+            }
             // (n): the picture counts as seen in the CG mode.
             (PICTURE, 13, 1) => {
                 let n = c.int(0).max(0) as usize;
@@ -1059,42 +1119,44 @@ impl Runtime {
     /// Opens the extras on mode `mode`.
     fn open_extras(&mut self, vm: &mut Vm, mode: usize) -> Option<silky_vm::Result<Flow>> {
         use super::omake::{self, Omake, Saved};
-        let areas = Omake::area_files().map(|name| {
-            self.assets
-                .data(name)
-                .ok()
-                .and_then(|d| silky_format::area::parse(&d).ok())
-        });
-        let [Some(a), Some(b), Some(c), Some(d)] = areas else {
+        let book = self.extras_book();
+        let areas: Option<Vec<_>> = Omake::area_files(book)
+            .iter()
+            .map(|name| {
+                let data = self.assets.data(name).ok()?;
+                silky_format::area::parse(&data).ok()
+            })
+            .collect();
+        let Some(areas) = areas else {
             vm.push(omake::LEAVE);
             return self.done();
         };
+        let last_bit = book.pictures.last().map_or(0, |p| p.0);
         let mut saved = Saved {
-            seen: (0..super::cgdata::PICTURES.len().div_ceil(8) + 1)
+            seen: (0..=last_bit / 8)
                 .map(|i| vm.var_b(omake::CG_SEEN + i))
+                .collect(),
+            scenes: (0..book.scenes)
+                .map(|i| vm.var_b(omake::SCENE_FIRST + i))
+                .collect(),
+            tracks: (0..book.tracks.len())
+                .map(|i| vm.var_b(book.first_heard + i))
                 .collect(),
             volume: self.system.settings.music,
             ..Saved::default()
         };
-        for (i, s) in saved.scenes.iter_mut().enumerate() {
-            *s = vm.var_b(omake::SCENE_FIRST + i);
-        }
-        for (i, t) in saved.tracks.iter_mut().enumerate() {
-            *t = vm.var_b(omake::MUSIC_FIRST + i);
-        }
         for (i, e) in saved.endings.iter_mut().enumerate() {
             *e = vm.var_b(omake::ENDING_FIRST + i);
         }
         for (t, b) in saved.tabs.iter_mut().zip(omake::TAB_BYTES) {
             *t = vm.var_b(b);
         }
-        // Whenever a mode begins with no music playing, the first theme
-        // starts.
+        // Whenever a mode begins with no music playing, a theme starts.
         if !self.audio.is_playing(crate::audio::Bus::Music, 0) {
-            let _ = self.play_music(omake::BGM);
+            let _ = self.play_music(book.bgm);
         }
         self.k1 = Some(crate::games::kimaten1::Screen::Butterfly(Box::new(
-            Omake::open(mode, [a, b, c, d], saved),
+            Omake::open(book, mode, areas, saved),
         )));
         self.wait_for(crate::host::Pause::Kimaten1)
     }

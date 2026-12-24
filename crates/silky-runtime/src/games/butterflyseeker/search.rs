@@ -110,7 +110,7 @@ pub struct SearchOption {
 /// What a press that ends the screen leaves behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finish {
-    /// 1 right, 0 wrong, 2 skip.
+    /// 1 right, 0 wrong, 2 skip; see [`SearchSelect::each_pick`].
     pub result: i32,
     pub sound: &'static str,
     /// Byte variables to write: (index, value).
@@ -126,6 +126,9 @@ pub struct SearchSelect {
     pub key: [u8; SLOTS],
     /// How many picks the key holds.
     pub required: usize,
+    /// The fan disc's kind: a pick ends the screen and goes to the script
+    /// as the option's number, 確定 and 解決 give 6 and skip 7.
+    pub each_pick: bool,
     /// Option numbers picked.
     pub selected: Vec<i32>,
     /// Option count the evaluation walks.
@@ -180,6 +183,7 @@ impl SearchSelect {
             options,
             key,
             required,
+            each_pick: false,
             selected,
             count: count.min(MAX_COUNT),
             skip_enabled: false,
@@ -247,33 +251,50 @@ impl SearchSelect {
         (required == hits, writes)
     }
 
+    /// What a right answer gives the script.
+    fn solved(&self) -> i32 {
+        if self.each_pick {
+            6
+        } else {
+            1
+        }
+    }
+
     /// Presses the area `id`: the finish when that ends the screen.
     pub fn click(&mut self, id: i32) -> Option<Finish> {
         match id {
             OK_AREA if self.ok_enabled() => {
                 let (right, writes) = self.evaluate();
                 Some(Finish {
-                    result: right as i32,
+                    result: if right { self.solved() } else { 0 },
                     sound: if right { SOUND_RIGHT } else { SOUND_WRONG },
                     writes,
                 })
             }
             // Works at once, without a check.
             SOLVE_AREA => Some(Finish {
-                result: 1,
+                result: self.solved(),
                 sound: SOUND_RIGHT,
                 writes: Vec::new(),
             }),
             SKIP_AREA if self.skip_enabled => Some(Finish {
-                result: 2,
+                result: if self.each_pick { 7 } else { 2 },
                 sound: SOUND_RIGHT,
                 writes: Vec::new(),
             }),
             0.. if (id as usize) < self.options.len() => {
                 let n = self.options[id as usize].number;
-                if self.toggle(n) {
-                    self.pending_sound = Some(SOUND_CLICK);
+                if !self.toggle(n) {
+                    return None;
                 }
+                if self.each_pick && self.is_selected(n) {
+                    return Some(Finish {
+                        result: n,
+                        sound: SOUND_CLICK,
+                        writes: Vec::new(),
+                    });
+                }
+                self.pending_sound = Some(SOUND_CLICK);
                 None
             }
             _ => None,
@@ -389,6 +410,16 @@ impl SearchSelect {
             .map(|o| o.number)
             .filter(|&n| usize::try_from(n).is_ok_and(|n| self.key.get(n) == Some(&1)))
             .collect();
+        if self.each_pick {
+            // One pick of the key at a time, as the script asks again.
+            let next = self
+                .options
+                .iter()
+                .position(|o| right.contains(&o.number) && !self.is_selected(o.number));
+            if let Some(f) = next.and_then(|k| self.click(k as i32)) {
+                return f;
+            }
+        }
         self.selected = right;
         self.click(OK_AREA)
             .or_else(|| self.click(SOLVE_AREA))

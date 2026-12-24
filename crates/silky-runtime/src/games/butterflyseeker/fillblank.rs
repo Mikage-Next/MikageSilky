@@ -14,6 +14,7 @@ use crate::canvas::Canvas;
 use crate::text::TextRenderer;
 
 pub use super::fillblank_data::PUZZLES;
+use crate::games::chaosnightmare::puzzles::PUZZLES as FAN_PUZZLES;
 
 /// Sheet with the holes, the bar and the buttons.
 pub const SHEET: &str = "reasona_p.akb";
@@ -74,6 +75,17 @@ const HOLE_SRC_Y: u32 = 693;
 const BAR_H: u32 = 100;
 const BAR_CAP: u32 = 71;
 const PROMPT_SIZE: f32 = 32.0;
+/// How much smaller the glyphs are than the size asked for.
+const GLYPH_LESS: f32 = 4.0;
+const RED: [u8; 4] = [255, 0, 0, 255];
+const YELLOW: [u8; 4] = [255, 255, 0, 255];
+/// The small brackets of a phrase that stands in its blank.
+const PHRASE_CAP: (i32, i32) = (16, 26);
+const PHRASE_SRC: (u32, u32, u32) = (103, 129, 819);
+/// The room on both sides of such a phrase.
+const PHRASE_MARGIN: i32 = 17;
+/// Milliseconds between the two looks of the brackets that blink.
+const BLINK_MS: u64 = 400;
 const CLOUD_TEXT_SIZE: f32 = 20.0;
 /// Sizes of the three cloud classes: (source x, width, height, text top,
 /// characters per line, held scale).
@@ -137,7 +149,8 @@ pub struct Blank {
     pub keywords: &'static [(&'static str, bool)],
 }
 
-/// How the screen works, by the first argument of `Game.21.0`.
+/// How the screen works, by the first argument of `Game.21.0`; the last
+/// two are screens of the fan disc, set up by 21.3 and 21.6.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     /// 0 and 3: one blank after the other, each keyword drop is judged at
@@ -149,6 +162,13 @@ pub enum Mode {
     /// 2: the conditions sit in the sentence; the one dragged out is
     /// judged against the bytes 10+n.
     Remove,
+    /// As [`Mode::Confirm`], with the blanks filled from the start: a
+    /// keyword can go onto a filled blank, whose old one goes back to the
+    /// clouds, and a wrong answer clears nothing.
+    Swap,
+    /// The keywords stand in the sentence. A click on one gives the
+    /// script its number.
+    Find,
 }
 
 impl Mode {
@@ -158,6 +178,11 @@ impl Mode {
             2 => Mode::Remove,
             _ => Mode::Sequential,
         }
+    }
+
+    /// 確定 judges all blanks at once.
+    pub fn confirms(self) -> bool {
+        matches!(self, Mode::Confirm | Mode::Swap)
     }
 }
 
@@ -228,7 +253,9 @@ fn advance(c: char, size: i32) -> i32 {
     }
 }
 
-/// Draws text one character per cell, as the game lays it out.
+/// Draws text one character per cell of `size`, bold with a black edge as
+/// all of the engine's text: the glyphs are four pixels smaller than the
+/// size asked for.
 pub(super) fn draw_cells(
     canvas: &mut Canvas,
     t: &TextRenderer,
@@ -238,11 +265,13 @@ pub(super) fn draw_cells(
     size: f32,
     color: [u8; 4],
 ) {
-    draw_cells_spaced(canvas, t, text, x, base, size, size as i32, color);
+    let glyph = size - GLYPH_LESS;
+    draw_cells_spaced(canvas, t, text, x, base, glyph, size, color);
 }
 
-/// Like `draw_cells`, with a cell width of its own (`cell`; half of it for
-/// ASCII) apart from the glyph size.
+/// Like `draw_cells`, with the glyph size itself and a cell width of its
+/// own (`cell`; half of it for ASCII). `base` is where glyphs of the full
+/// size would stand; the smaller ones stand 3 pixels higher, 1 to the right.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_cells_spaced(
     canvas: &mut Canvas,
@@ -250,16 +279,14 @@ pub(super) fn draw_cells_spaced(
     text: &str,
     x: f32,
     base: f32,
-    size: f32,
-    cell: i32,
+    glyph: f32,
+    cell: f32,
     color: [u8; 4],
 ) {
-    let mut at = x;
-    for c in text.chars() {
-        let mut buf = [0u8; 4];
-        t.draw_plain(canvas, c.encode_utf8(&mut buf), at, base, size, color);
-        at += advance(c, cell) as f32;
-    }
+    let edge = [0, 0, 0, color[3]];
+    t.with_fixed_cells(cell / glyph, |t| {
+        t.draw_bold_edged(canvas, text, x + 1.0, base - 3.0, glyph, color, edge)
+    });
 }
 
 /// Number of lines the game counts to centre the sentence: a pass over the
@@ -360,6 +387,8 @@ pub struct Drag {
 #[serde(default)]
 pub struct FillBlank {
     pub puzzle: usize,
+    /// The puzzle is one of the fan disc's.
+    pub fan: bool,
     /// The first argument of `Game.21.0`.
     pub arg: i32,
     pub mode: Mode,
@@ -379,6 +408,9 @@ pub struct FillBlank {
     /// Milliseconds since a right drop began its white flash.
     #[serde(skip)]
     pub flash: Option<u64>,
+    /// Milliseconds the screen has been up, for the brackets that blink.
+    #[serde(skip)]
+    pub clock: u64,
     /// The last right drop solved the puzzle: the finished sentence stays
     /// for 2 s after the flash, then this answer goes to the script.
     #[serde(skip)]
@@ -387,14 +419,31 @@ pub struct FillBlank {
     pub drag: Option<Drag>,
     #[serde(skip)]
     pub hover: Option<Target>,
+    /// The keywords the pointer was on, whose brackets are gone.
+    #[serde(skip)]
+    pub touched: [bool; SLOTS],
+}
+
+/// The puzzles of the first game or of the fan disc.
+fn table(fan: bool) -> &'static [Puzzle] {
+    if fan {
+        &FAN_PUZZLES
+    } else {
+        &PUZZLES
+    }
 }
 
 impl FillBlank {
     /// Sets the screen up from the call's arguments and the byte
     /// variables. `None` for a puzzle the table does not hold.
-    pub fn open(puzzle: usize, arg: i32, bytes: impl Fn(usize) -> u8) -> Option<Self> {
-        let data = PUZZLES.get(puzzle)?;
-        let mode = Mode::from_arg(arg);
+    pub fn open(
+        puzzle: usize,
+        fan: bool,
+        mode: Mode,
+        arg: i32,
+        bytes: impl Fn(usize) -> u8,
+    ) -> Option<Self> {
+        let data = table(fan).get(puzzle)?;
         let bytes: Vec<u8> = (0..0x80).map(&bytes).collect();
         let count = data.count.min(SLOTS);
         let mut fills = [None; SLOTS];
@@ -418,12 +467,14 @@ impl FillBlank {
         let filled = fills[..count].iter().filter(|f| f.is_some()).count();
         let current = match mode {
             Mode::Remove => 0,
-            Mode::Confirm => filled,
+            Mode::Confirm | Mode::Swap => filled,
+            Mode::Find => 0,
             Mode::Sequential if filled == count => filled.saturating_sub(1),
             Mode::Sequential => filled,
         };
         Some(Self {
             puzzle,
+            fan,
             arg,
             mode,
             solved: bytes[SOLVED] == 1,
@@ -433,14 +484,17 @@ impl FillBlank {
             skip_enabled: false,
             shown: false,
             flash: None,
+            clock: 0,
             ending: None,
             drag: None,
             hover: None,
+            touched: [false; SLOTS],
         })
     }
 
     pub fn data(&self) -> &'static Puzzle {
-        &PUZZLES[self.puzzle.min(PUZZLES.len() - 1)]
+        let table = table(self.fan);
+        &table[self.puzzle.min(table.len() - 1)]
     }
 
     pub fn count(&self) -> usize {
@@ -491,7 +545,7 @@ impl FillBlank {
 
     /// 確定 works with every blank filled.
     pub fn ok_enabled(&self) -> bool {
-        self.mode == Mode::Confirm && self.all_filled()
+        self.mode.confirms() && self.all_filled()
     }
 
     fn is_placed(&self, kw: usize) -> bool {
@@ -500,7 +554,7 @@ impl FillBlank {
 
     /// The keywords whose clouds are up, in order.
     pub fn clouds(&self) -> Vec<usize> {
-        if self.solved {
+        if self.solved || self.mode == Mode::Find {
             return Vec::new();
         }
         (0..self.keywords().len())
@@ -510,8 +564,8 @@ impl FillBlank {
                     && !(self.mode == Mode::Sequential && self.fills[self.current] == Some(k))
                     && match self.mode {
                         Mode::Sequential => self.byte(HIDDEN + k) != 0 || k >= HIDDEN_COUNT,
-                        Mode::Confirm => self.byte(TRIED + k) != 1,
-                        Mode::Remove => true,
+                        Mode::Confirm | Mode::Swap => self.byte(TRIED + k) != 1,
+                        Mode::Remove | Mode::Find => true,
                     }
             })
             .collect()
@@ -611,7 +665,7 @@ impl FillBlank {
                 x = 0;
             }
         }
-        let count = measured_lines(self.data().template, cell, line_h);
+        let count = measured_lines(&self.written(), cell, line_h);
         let mut y = (TEXT_AREA - line_h * count) / 2 + TEXT_TOP;
         let mut items = Vec::new();
         for line in &lines {
@@ -640,6 +694,7 @@ impl FillBlank {
                         // The blank's picture is centred on the glyph cell.
                         let high = match (&content, style) {
                             (None, HoleStyle::Letter(_)) => LETTER_H,
+                            (Some(_), _) if !filled && self.mode != Mode::Find => PHRASE_CAP.1,
                             _ => CAP_H,
                         };
                         items.push(Item::Hole(HoleRect {
@@ -660,6 +715,36 @@ impl FillBlank {
         items
     }
 
+    /// The template with the keywords in their blanks, as the lines are
+    /// counted.
+    fn written(&self) -> String {
+        let mut out = String::new();
+        for piece in parse_template(self.data().template) {
+            match piece {
+                Piece::Char(c) => out.push(c),
+                Piece::Break => out.push('\\'),
+                Piece::Hole {
+                    blank,
+                    style,
+                    initial,
+                } => match (self.hole_state(blank, initial.as_deref()), style) {
+                    ((Some(text), true), _) if self.plain() => out.push_str(&text),
+                    ((Some(text), true), _) => {
+                        if self.mode != Mode::Find || self.found(blank) {
+                            out.push_str(&format!(" {text} "));
+                        } else {
+                            out.push_str(&text);
+                        }
+                    }
+                    ((Some(text), false), _) => out.push_str(&format!("#{text}#")),
+                    ((None, _), HoleStyle::Star) => out.push('*'),
+                    ((None, _), HoleStyle::Letter(i)) => out.push((b'A' + i as u8) as char),
+                },
+            }
+        }
+        out
+    }
+
     /// (text shown, filled by the player) of a blank.
     fn hole_state(&self, blank: usize, initial: Option<&str>) -> (Option<String>, bool) {
         match self.fills.get(blank).copied().flatten() {
@@ -670,10 +755,33 @@ impl FillBlank {
         }
     }
 
+    /// A placed keyword that reads as part of the sentence: any in a
+    /// puzzle that judges each drop, and all in a finished sentence.
+    fn plain(&self) -> bool {
+        self.mode == Mode::Sequential || (self.ending.is_some() && self.mode != Mode::Swap)
+    }
+
+    /// 確定 found the keyword in the blank right: it has no brackets.
+    fn settled(&self, blank: usize) -> bool {
+        self.mode.confirms() && self.byte(KEY_PLACED + blank) == self.byte(blank)
+    }
+
     /// Width of a blank's picture.
     fn hole_width(&self, blank: usize, style: HoleStyle, initial: Option<&str>, cell: i32) -> i32 {
         match self.hole_state(blank, initial).0 {
-            Some(text) => 2 * CAP_W + text.chars().map(|c| advance(c, cell)).sum::<i32>(),
+            // Plain text; a found one has a space on both sides.
+            Some(text) if self.mode == Mode::Find => {
+                let spaces = if self.found(blank) { cell } else { 0 };
+                spaces + text.chars().map(|c| advance(c, cell)).sum::<i32>()
+            }
+            Some(text) => {
+                let spaces = match self.hole_state(blank, initial).1 {
+                    false => 2 * PHRASE_MARGIN,
+                    true if self.plain() => 0,
+                    true => cell,
+                };
+                spaces + text.chars().map(|c| advance(c, cell)).sum::<i32>()
+            }
             None => match style {
                 HoleStyle::Star => HOLE_W,
                 HoleStyle::Letter(_) => LETTER_W,
@@ -758,8 +866,13 @@ impl FillBlank {
         self.holes().iter().find_map(|h| {
             let b = h.rect;
             let hit = a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3;
-            (hit && !h.filled).then_some(h.blank)
+            (hit && (!h.filled || self.mode == Mode::Swap)).then_some(h.blank)
         })
+    }
+
+    /// Whether the picture changes by itself: brackets that blink.
+    pub fn blinks(&self) -> bool {
+        self.mode == Mode::Swap
     }
 
     /// A flash or the held finish takes no input.
@@ -771,6 +884,7 @@ impl FillBlank {
     /// is changed under it), then, when the puzzle is solved, 2 s of the
     /// finished sentence. The answer when that is over.
     pub fn advance(&mut self, ms: u64) -> Option<i32> {
+        self.clock += ms;
         let t = self.flash.as_mut()?;
         *t += ms;
         if *t >= FLASH_MS {
@@ -807,7 +921,11 @@ impl FillBlank {
             return true;
         }
         let t = self.target_at(x, y);
-        std::mem::replace(&mut self.hover, t) != t
+        let old = std::mem::replace(&mut self.hover, t);
+        if let (true, Some(Target::Placed(b))) = (old != t, old) {
+            self.touched[b.min(SLOTS - 1)] = true;
+        }
+        old != t
     }
 
     /// Left button down at (`x`, `y`): picks a keyword up or presses a
@@ -821,7 +939,7 @@ impl FillBlank {
                 self.drag = Some(Drag { keyword: k, x, y });
                 None
             }
-            Target::Placed(blank) if self.arg != 0 => {
+            Target::Placed(blank) if self.mode != Mode::Find && self.arg != 0 => {
                 let kw = self.fills[blank].take()?;
                 self.current = self.current.saturating_sub(1);
                 self.drag = Some(Drag { keyword: kw, x, y });
@@ -855,6 +973,33 @@ impl FillBlank {
     /// Clicks a button.
     pub fn click(&mut self, t: Target) -> Option<Outcome> {
         match t {
+            Target::Placed(kw) if self.mode == Mode::Find && !self.found(kw) => {
+                let mut out = Outcome {
+                    sound: Some(SOUND_RIGHT),
+                    result: Some(kw as i32),
+                    ..Outcome::default()
+                };
+                self.write(&mut out, KEY_PLACED + kw, kw as u8);
+                Some(out)
+            }
+            // The fan disc's screen answers with the numbers after its
+            // four keywords.
+            Target::Solve if self.mode == Mode::Find => {
+                let mut out = Outcome {
+                    sound: Some(SOUND_RIGHT),
+                    result: Some(4),
+                    ..Outcome::default()
+                };
+                for i in 0..4 {
+                    self.write(&mut out, KEY_PLACED + i, i as u8);
+                }
+                Some(out)
+            }
+            Target::Skip if self.skip_enabled && self.mode == Mode::Find => Some(Outcome {
+                sound: Some(SOUND_RIGHT),
+                result: Some(5),
+                ..Outcome::default()
+            }),
             Target::Ok if self.ok_enabled() => Some(self.confirm()),
             Target::Solve => Some(Outcome {
                 sound: Some(SOUND_RIGHT),
@@ -874,10 +1019,10 @@ impl FillBlank {
     pub fn drop_keyword(&mut self, kw: usize, hole: Option<usize>) -> Option<Outcome> {
         match (self.mode, hole) {
             (Mode::Sequential, Some(_)) => Some(self.judge_next(kw)),
-            (Mode::Confirm | Mode::Remove, Some(blank)) if blank < self.count() => {
+            (Mode::Confirm | Mode::Swap | Mode::Remove, Some(blank)) if blank < self.count() => {
                 let mut out = Outcome::default();
                 self.place(blank, kw);
-                if self.mode == Mode::Confirm {
+                if self.mode.confirms() {
                     self.write(&mut out, PROGRESS + blank, kw as u8 + 1);
                 }
                 Some(out)
@@ -888,8 +1033,14 @@ impl FillBlank {
     }
 
     fn place(&mut self, blank: usize, kw: usize) {
-        self.fills[blank] = Some(kw);
-        self.current += 1;
+        if self.fills[blank].replace(kw).is_none() {
+            self.current += 1;
+        }
+    }
+
+    /// [`Mode::Find`]: the keyword was clicked before.
+    fn found(&self, kw: usize) -> bool {
+        self.byte(KEY_PLACED + kw) as usize == kw
     }
 
     /// Sequential: the keyword for the current blank.
@@ -929,6 +1080,9 @@ impl FillBlank {
                 self.write(&mut out, KEY_PLACED + i, key);
             } else {
                 all = false;
+                if self.mode == Mode::Swap {
+                    continue;
+                }
                 self.fills[i] = None;
                 self.write(&mut out, PROGRESS + i, 0);
                 let flagged = self.keywords().get(kw).is_some_and(|k| k.1);
@@ -980,6 +1134,25 @@ impl FillBlank {
                     total.merge(self.judge_next(kw));
                 }
             }
+            Mode::Swap => {
+                for i in 0..self.count() {
+                    let key = self.byte(i) as usize;
+                    if key < self.keywords().len() {
+                        self.fills[i] = Some(key);
+                    }
+                }
+                match self.click(Target::Ok) {
+                    Some(o) if o.result == Some(1) => total.merge(o),
+                    _ => total.merge(solve(self)),
+                }
+            }
+            Mode::Find => {
+                let next = (0..self.count()).find(|&k| !self.found(k));
+                match next.and_then(|k| self.click(Target::Placed(k))) {
+                    Some(o) => total.merge(o),
+                    None => total.merge(solve(self)),
+                }
+            }
             Mode::Confirm => {
                 for i in 0..self.count() {
                     let key = self.byte(i) as usize;
@@ -1013,7 +1186,8 @@ impl FillBlank {
                 }
                 self.current = self.count().saturating_sub(1);
             }
-            Mode::Confirm => {
+            Mode::Find => {}
+            Mode::Confirm | Mode::Swap => {
                 for i in 0..self.count() {
                     let key = self.byte(i) as usize;
                     self.fills[i] = (key < self.keywords().len()).then_some(key);
@@ -1033,6 +1207,7 @@ impl FillBlank {
     fn tip(&self) -> Option<&'static str> {
         Some(match self.hover? {
             Target::Hole(_) => "ムシクイ箇所までドラッグしてください",
+            Target::Placed(_) if self.mode == Mode::Find => "キーワードを選択してください",
             Target::Placed(_) => "キーワードをドラッグすると文章から外す事が出来ます",
             Target::Ok => "解答を確定し、正否を判定します",
             Target::Solve => "この推理を解決します",
@@ -1106,8 +1281,8 @@ impl FillBlank {
             );
         }
         // The sentence.
-        let size = self.data().text.0 as f32;
-        let cell = self.data().text.1 as i32;
+        let (size, cell) = (self.data().text.0 as i32, self.data().text.1 as f32);
+        let (glyph, ascent) = (size as f32 - GLYPH_LESS, size - size / 8);
         let hover_hole = match (self.hover, self.drag) {
             (_, Some(d)) => self.hole_under(&d),
             (Some(Target::Hole(b)), _) | (Some(Target::Placed(b)), _) => Some(b),
@@ -1117,7 +1292,7 @@ impl FillBlank {
             match item {
                 Item::Text(x, y, s) => {
                     if let Some(t) = text {
-                        draw_cells_spaced(canvas, t, &s, x as f32, y as f32, size, cell, white);
+                        draw_cells_spaced(canvas, t, &s, x as f32, y as f32, glyph, cell, white);
                     }
                 }
                 Item::Hole(h) => {
@@ -1129,53 +1304,76 @@ impl FillBlank {
                         && !h.filled;
                     let (x, y, w, _) = h.rect;
                     match (&h.content, h.style) {
-                        (Some(s), _) => {
-                            // An empty blank showing its marks takes the
-                            // same rows as the plain picture: grey while it
-                            // waits, white when asked for, red under the
-                            // pointer.
-                            let row = match (h.filled, waiting) {
-                                (true, _) => look,
-                                (false, true) => 0,
-                                (false, false) => look + 1,
-                            };
-                            let sy = HOLE_SRC_Y + CAP_H as u32 * row;
-                            canvas.draw_part(
-                                &sheet,
-                                (266, sy, CAP_W as u32, CAP_H as u32),
-                                x,
-                                y,
-                                false,
-                                255,
-                            );
-                            canvas.draw_part(
-                                &sheet,
-                                (334, sy, CAP_W as u32, CAP_H as u32),
-                                x + w - CAP_W,
-                                y,
-                                false,
-                                255,
-                            );
-                            if let Some(t) = text {
-                                let color = if h.filled {
-                                    [255, 224, 120, 255]
-                                } else if waiting {
-                                    // The grey row is white at 191.
-                                    [255, 255, 255, 191]
-                                } else {
-                                    white
+                        (Some(s), _) if self.mode == Mode::Find => {
+                            let found = self.found(h.blank);
+                            if !found {
+                                // Brackets about the keyword: white, red
+                                // under the pointer, gone after it.
+                                let row = match (look, self.touched[h.blank.min(SLOTS - 1)]) {
+                                    (1, _) => Some(1),
+                                    (_, false) => Some(0),
+                                    _ => None,
                                 };
-                                let base = h.cell_top + size as i32 - size as i32 / 8;
-                                draw_cells_spaced(
-                                    canvas,
-                                    t,
-                                    s,
-                                    (x + CAP_W) as f32,
-                                    base as f32,
-                                    size,
-                                    cell,
-                                    color,
-                                );
+                                if let Some(row) = row {
+                                    let sy = HOLE_SRC_Y + CAP_H as u32 * row;
+                                    let size = (CAP_W as u32, CAP_H as u32);
+                                    let left = (266, sy, size.0, size.1);
+                                    canvas.draw_part(&sheet, left, x - 8, y, false, 255);
+                                    let right = (334, sy, size.0, size.1);
+                                    canvas.draw_part(&sheet, right, x + w - 30, y, false, 255);
+                                }
+                            }
+                            if let Some(t) = text {
+                                let (dx, color) = if found {
+                                    (cell as i32 / 2, RED)
+                                } else {
+                                    (0, white)
+                                };
+                                let base = h.cell_top + ascent;
+                                let (x, y) = ((x + dx) as f32, base as f32);
+                                draw_cells_spaced(canvas, t, s, x, y, glyph, cell, color);
+                            }
+                        }
+                        (Some(s), _) if !h.filled => {
+                            // A phrase to replace, yellow; a keyword held
+                            // over it brings small brackets.
+                            if look == 1 {
+                                let (cw, ch) = PHRASE_CAP;
+                                let sy = PHRASE_SRC.2 + ch as u32;
+                                for (sx, x) in [(PHRASE_SRC.0, x), (PHRASE_SRC.1, x + w - cw)] {
+                                    let src = (sx, sy, cw as u32, ch as u32);
+                                    canvas.draw_part(&sheet, src, x, y, false, 255);
+                                }
+                            }
+                            if let Some(t) = text {
+                                let x = (x + PHRASE_MARGIN) as f32;
+                                let base = (h.cell_top + ascent) as f32;
+                                draw_cells_spaced(canvas, t, s, x, base, glyph, cell, YELLOW);
+                            }
+                        }
+                        (Some(s), _) => {
+                            let plain = self.plain();
+                            if let Some(t) = text {
+                                let x = if plain { x } else { x + cell as i32 / 2 };
+                                let base = (h.cell_top + ascent) as f32;
+                                draw_cells_spaced(canvas, t, s, x as f32, base, glyph, cell, RED);
+                            }
+                            // Brackets over it until it is known to be
+                            // right; the fan disc's blink white and red.
+                            if !plain && !self.settled(h.blank) {
+                                let row = match self.mode {
+                                    Mode::Swap if look == 0 => {
+                                        1 + (self.clock / BLINK_MS % 2) as u32
+                                    }
+                                    Mode::Swap => 2,
+                                    _ => look,
+                                };
+                                let sy = HOLE_SRC_Y + CAP_H as u32 * row;
+                                let size = (CAP_W as u32, CAP_H as u32);
+                                for (sx, x) in [(266, x), (334, x + w - 36)] {
+                                    let src = (sx, sy, size.0, size.1);
+                                    canvas.draw_part(&sheet, src, x, y, false, 255);
+                                }
                             }
                         }
                         (None, HoleStyle::Star) => {
@@ -1221,12 +1419,13 @@ impl FillBlank {
                         .map(|c| advance(c, CLOUD_TEXT_SIZE as i32))
                         .sum::<i32>() as f32
                         * scale;
-                    draw_cells(
+                    draw_cells_spaced(
                         canvas,
                         t,
                         &line,
                         d.x as f32 - lw / 2.0,
                         d.y as f32 - dh / 2.0 + top + (row as f32 + 1.0) * size - 1.0,
+                        (CLOUD_TEXT_SIZE - GLYPH_LESS) * scale,
                         size,
                         [255, 255, 255, 128],
                     );
@@ -1244,7 +1443,7 @@ impl FillBlank {
             (Target::Solve, SOLVE_RECT, SOLVE_SRC, true),
             (Target::Skip, SKIP_RECT, SKIP_SRC, self.skip_enabled),
         ];
-        if self.mode == Mode::Confirm {
+        if self.mode.confirms() {
             buttons.push((Target::Ok, OK_RECT, OK_SRC, self.ok_enabled()));
         }
         for (t, rect, src, on) in buttons {
@@ -1390,7 +1589,7 @@ mod tests {
     }
 
     fn open(puzzle: usize, arg: i32, set: &[(usize, u8)]) -> FillBlank {
-        let mut f = FillBlank::open(puzzle, arg, bytes(set)).unwrap();
+        let mut f = FillBlank::open(puzzle, false, Mode::from_arg(arg), arg, bytes(set)).unwrap();
         f.shown = true;
         f
     }

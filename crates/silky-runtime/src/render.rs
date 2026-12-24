@@ -113,7 +113,7 @@ impl TextLayout {
             // バタフライシーカー: the text box of the executable (27 cells
             // of 28 pixels, lines 40 apart), bold with a black edge; not
             // compared under Wine yet.
-            Title::ButterflySeeker => Self {
+            Title::ButterflySeeker | Title::ChaosNightmare => Self {
                 left: butterflyseeker::window::TEXT_LEFT,
                 baseline: butterflyseeker::window::TEXT_BASELINE,
                 width: butterflyseeker::window::TEXT_WIDTH,
@@ -435,7 +435,7 @@ impl Renderer {
         let mut lines = Vec::new();
         let mut at = 0;
         for para in plain.split('\n') {
-            let wrapped = if self.title == Title::ButterflySeeker {
+            let wrapped = if self.title.is_butterfly() {
                 butterflyseeker::window::wrap(para, |c| tr.advance(c, l.size))
             } else {
                 tr.wrap(para, l.size, l.width)
@@ -881,8 +881,13 @@ impl Renderer {
             let jolt = scene.jolts.get(slot).copied().unwrap_or_default();
             let (dx, top) = if self.title.is_apeiria() {
                 crate::games::apeiria::characters::place(*slot, &c.body, s)
-            } else if self.title == Title::ButterflySeeker {
-                crate::games::butterflyseeker::figures::place(*slot, &c.body, c.scale)
+            } else if self.title.is_butterfly() {
+                let last = if self.title == Title::ButterflySeeker {
+                    b'i'
+                } else {
+                    b'j'
+                };
+                crate::games::butterflyseeker::figures::place(*slot, &c.body, c.scale, last)
             } else {
                 (slot_layout(*slot).0, 300.0 - 700.0 * s)
             };
@@ -1159,7 +1164,7 @@ impl Renderer {
                     self.draw_edged(tr, &mut canvas, name, l.left, y);
                 }
             }
-        } else if scene.text.is_some() && window && self.title == Title::ButterflySeeker {
+        } else if scene.text.is_some() && window && self.title.is_butterfly() {
             use butterflyseeker::window;
             let parts = assets.image(window::SHEET)?;
             let (color, opacity) = self.window;

@@ -42,11 +42,44 @@ const EXTRAS: [(i32, usize, (u32, u32)); 5] = [
     (259, title::VIEWER, (900, 8 * ROW)),
     (260, title::NOTEBOOK, (0, 12 * ROW)),
 ];
-/// The strip at the left edge of the panel and where it goes.
-const STRIP: ((u32, u32), (i32, i32), (u32, u32)) = ((300, 588), (294, 466), (27, 245));
+/// The strip at the left edge of a panel: its place on the sheet, where it
+/// goes and its size.
+type Strip = ((u32, u32), (i32, i32), (u32, u32));
+const STRIP: Strip = ((300, 588), (294, 466), (27, 245));
+
+/// The panel of the fan disc has no ending list. Its entries are numbered
+/// from 257, and the menu answers one more than the game's for each.
+const FAN_UNLOCKS: [(usize, usize); 4] = [
+    (title::CG_MODE, 3002),
+    (title::SCENE_MODE, 3003),
+    (title::MUSIC_MODE, 3004),
+    (title::NOTEBOOK, 3006),
+];
+const FAN_EXTRAS: [(i32, usize, (u32, u32)); 4] = [
+    (257, title::CG_MODE, (0, 8 * ROW)),
+    (258, title::SCENE_MODE, (300, 8 * ROW)),
+    (259, title::MUSIC_MODE, (600, 8 * ROW)),
+    (260, title::NOTEBOOK, (0, 12 * ROW)),
+];
+const FAN_STRIP: Strip = ((627, 588), (334, 514), (27, 196));
+
+fn fan_result(entry: usize) -> Option<i32> {
+    match entry {
+        title::CG_MODE | title::SCENE_MODE | title::MUSIC_MODE => {
+            title::result(entry).map(|r| r + 1)
+        }
+        _ => title::result(entry),
+    }
+}
 
 impl SheetTitle {
     pub(crate) fn load_butterflyseeker(assets: &Assets) -> Result<Self> {
+        let fan = assets.game().title == silky_format::game::Title::ChaosNightmare;
+        let (panel, (src, dst, size)) = if fan {
+            (FAN_EXTRAS.as_slice(), FAN_STRIP)
+        } else {
+            (EXTRAS.as_slice(), STRIP)
+        };
         let main_areas = area::parse(&assets.data("title.area")?)?;
         let extra_areas = area::parse(&assets.data("title2.area")?)?;
         let cell = |entry: Option<usize>, a: Area, src: (u32, u32)| TitleCell {
@@ -78,13 +111,12 @@ impl SheetTitle {
                 extras.push(cell(None, a, src));
             }
         }
-        for &(id, entry, src) in &EXTRAS {
+        for &(id, entry, src) in panel {
             let Some(&a) = extra_areas.iter().find(|a| a.id == id) else {
                 continue;
             };
             extras.push(TitleCell::on_area(Some(entry), a, src, ROW));
         }
-        let (src, dst, size) = STRIP;
         extras.push(TitleCell {
             entry: None,
             area: Area {
@@ -105,8 +137,8 @@ impl SheetTitle {
             extras,
             sheet: "title_p.akb",
             localized: false,
-            unlocks: &UNLOCKS,
-            result: None,
+            unlocks: if fan { &FAN_UNLOCKS } else { &UNLOCKS },
+            result: fan.then_some(fan_result as fn(usize) -> Option<i32>),
             fade_ms: FADE_MS,
         })
     }

@@ -622,6 +622,16 @@ const WAIT_POS: (i32, i32) = (1215, 607);
 const WAIT_POS_2021: (i32, i32) = (1183, 576);
 const WAIT_FRAME_MS: u64 = 100;
 
+/// The button of a bar on バタフライシーカー's selection.
+fn bs_choice(h: crate::games::butterflyseeker::select::Hit) -> Button {
+    use crate::games::butterflyseeker::select::{Hit, NEXT, PREV};
+    match h {
+        Hit::Bar(i) => Button::Choice(i),
+        Hit::Prev => Button::ChoicePage(PREV),
+        Hit::Next => Button::ChoicePage(NEXT),
+    }
+}
+
 /// Selection options of きまぐれテンプテーション2: bars of 692 x 76 on the
 /// sheet, rows by state. Their place on screen is provisional.
 const CHOICE_SHEET: (u32, u32) = (2, 440);
@@ -1991,7 +2001,8 @@ impl Layout {
         let sheet_title = match assets.game().title {
             silky_format::game::Title::Nanairo => Some(SheetTitle::load_nanairo(assets)?),
             silky_format::game::Title::Doujin => Some(SheetTitle::load_doujin(assets)?),
-            silky_format::game::Title::ButterflySeeker => {
+            silky_format::game::Title::ButterflySeeker
+            | silky_format::game::Title::ChaosNightmare => {
                 Some(SheetTitle::load_butterflyseeker(assets)?)
             }
             _ => None,
@@ -2023,7 +2034,7 @@ impl Layout {
             } else {
                 None
             },
-            bs: if assets.game().title == silky_format::game::Title::ButterflySeeker {
+            bs: if assets.game().title.is_butterfly() {
                 Some(crate::games::butterflyseeker::window::Bar::load(assets)?)
             } else {
                 None
@@ -2093,7 +2104,7 @@ impl Layout {
             if ui.clock.saturating_sub(ui.choice_since) < select::FADE_MS {
                 return None;
             }
-            return select::hit(ui.choices.len(), x, y).map(Button::Choice);
+            return select::hit(ui.choices.len(), ui.choice_page, x, y).map(bs_choice);
         }
         if !ui.choices.is_empty() && self.kimaten2.is_none() && self.ring.is_none() {
             let bars = ChoiceBars::new(&ui.choices);
@@ -2277,30 +2288,23 @@ impl Layout {
         if let (false, Some(_)) = (ui.choices.is_empty(), &self.bs) {
             use crate::games::butterflyseeker::select;
             let sheet = assets.image(select::SHEET)?;
-            let n = ui.choices.len();
             let alpha = select::fade(ui.clock.saturating_sub(ui.choice_since));
-            for (i, label) in ui.choices.iter().take(select::shown(n)).enumerate() {
-                let state = ui.state(Button::Choice(i), true, false) as u32;
-                let top = select::top(n, i);
-                canvas.draw_part(
-                    &sheet,
-                    (
-                        0,
-                        select::row(state),
-                        select::WIDTH as u32,
-                        select::HEIGHT as u32,
-                    ),
-                    select::LEFT,
-                    top,
-                    false,
-                    alpha,
-                );
+            for (h, top) in select::bars(ui.choices.len(), ui.choice_page) {
+                let label = match h {
+                    select::Hit::Bar(i) => ui.choices[i].as_str(),
+                    select::Hit::Prev => "▲",
+                    select::Hit::Next => "▼",
+                };
+                let state = ui.state(bs_choice(h), true, false) as u32;
+                let (w, h) = (select::WIDTH as u32, select::HEIGHT as u32);
+                let part = (0, select::row(state), w, h);
+                canvas.draw_part(&sheet, part, select::LEFT, top, false, alpha);
                 if let Some(tr) = text {
                     tr.draw_bold_edged(
                         canvas,
                         label,
                         select::text_left(label) as f32,
-                        select::baseline(n, i) as f32,
+                        select::baseline(top) as f32,
                         select::TEXT_SIZE,
                         [255, 255, 255, alpha],
                         [0, 0, 0, alpha],

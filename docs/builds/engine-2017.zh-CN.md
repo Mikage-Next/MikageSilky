@@ -2,7 +2,7 @@
 
 [English](engine-2017.md) | 简体中文
 
-五个程序所用的引擎，都用 Visual Studio 2013 链接。除特别标注外，均从可执行文件读出。
+六个程序所用的引擎，都用 Visual Studio 2013 链接。除特别标注外，均从可执行文件读出。
 
 | 程序 | 版本 | 链接时间（UTC） | SHA-256 |
 | --- | --- | --- | --- |
@@ -12,8 +12,9 @@
 | `nanairo.exe`（なないろリンカネーション） | 1.0.0.2 | 2014-09-09 19:27:20 | 尚未记录 |
 | `ButterflySeeker.exe`（バタフライシーカー，更新 1.0.1.0） | 1.0.1.0 | 2018-03-27 03:54:10 | `4eb6b44c84917f37e7e50bf1892ff71b5d91213d8a108bc1851e49929786790a` |
 | `ButterflySeeker.exe`（购买者特典剧本补丁） | 1.0.2.0 | 2018-04-23 10:30:16 | `455c7ae5f9e335d1e7b27ccba1f55c05f701fc7fe6cfb8919c8d0c048e080956` |
+| `ChaosNightmare.exe`（バタフライシーカー ～カオスナイトメア～） | 1.0.0.0 | 2018-08-19 22:52:54 | `89f911d627195c7d9a395adfb786cac439c4861c7fa03cdb7f7cdc08a15a600a` |
 
-`casablanca.exe` 大小为 1,559,040 字节。它的引擎代码和 `apeiria.exe` 相同，所以下面的差异对两者都成立。trace 探针地址只给出 `apeiria.exe`、`casablanca.exe`、`nanairo.exe`、`kimaten.exe` 和 `ButterflySeeker.exe` 1.0.1.0 的。
+`casablanca.exe` 大小为 1,559,040 字节。它的引擎代码和 `apeiria.exe` 相同，所以下面的差异对两者都成立。trace 探针地址只给出 `apeiria.exe`、`casablanca.exe`、`nanairo.exe`、`kimaten.exe`、`ButterflySeeker.exe` 1.0.1.0 和 `ChaosNightmare.exe` 的。
 
 `kimaten.exe` 大小为 2,039,808 字节。在检查过的几处（图层 5 上的 `Sprite.1`、`BackLog`、`Movie.3`、`HEffect`），它的引擎调用与下表一致；它的 `Game` 命令见 [kimaten1.zh-CN.md](../games/kimaten1.zh-CN.md)。
 
@@ -27,6 +28,8 @@
 - `START.MES` 用 `Sprite.0(4048, 2048, 5)` 创建图层 5，所以存放处宽 2048、高 4048，不是正方形。
 
 它的 `Game` 命令见 [butterflyseeker.zh-CN.md](../games/butterflyseeker.zh-CN.md)。
+
+它的 Fan Disc `ChaosNightmare.exe` 大小为 3,503,104 字节，引擎调用相同，也有同样的四处不同。它的 `Game` 命令新增的部分见 [chaosnightmare.zh-CN.md](../games/chaosnightmare.zh-CN.md)。
 
 ## 与 engine-2026 的不同
 
@@ -165,6 +168,39 @@
 }
 ```
 
+### ChaosNightmare.exe
+
+`ChaosNightmare.exe` 1.0.0.0 链接后的地址（映像基址 0x400000），已在 Wine 下用全部剧情检查。值栈与 `ButterflySeeker.exe` 相同。
+
+| 内容 | 位置 |
+| --- | --- |
+| 脚本操作码 switch | 0x4b8035（字节表 0x4b83d4） |
+| `native` 处理函数 | 0x4a3620 |
+| 断点：类号已弹出，语句仍在栈上 | 0x4a3683（`eax` = 类号，`esi` = 执行对象） |
+| 脚本自身循环的返回地址，在断点处从 `[[ebp]+4]` 读取；引擎自己的重复调用来自 0x4bcf1d | 0x4bca5a |
+| `native` 处理函数刚返回之后，用来读结果 | 0x4b819b（`edi` = 值栈） |
+| `message` 处理函数（在此下断点可标记每条消息） | 0x4a57e0 |
+
+这个版本的 spec：
+
+```json
+{
+  "name": "chaosnightmare 1.0.0.0 (2018)",
+  "sha256": "89f911d627195c7d9a395adfb786cac439c4861c7fa03cdb7f7cdc08a15a600a",
+  "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
+  "breakpoints": [
+    {"at": "0x4a3683", "stack": true, "only": {"read": "[[ebp]+4]", "is": ["0x4bca5a"]},
+     "call": {"read": "eax", "names": {
+      "1": "Select", "2": "MesWnd", "3": "Shake", "10": "Font", "11": "Value", "12": "Mouse",
+      "13": "Anime", "14": "Flag", "15": "Music", "16": "Effect", "17": "HEffect", "18": "Voice",
+      "19": "Sprite", "20": "Screen", "21": "Script", "22": "BackLog", "23": "Movie", "24": "OneMes",
+      "25": "Xml", "26": "Ui", "27": "Save", "28": "Wait", "29": "Game"}}},
+    {"at": "0x4b819b", "result": true, "vector": "edi", "only": {"read": "[ebp+4]", "is": ["0x4bca5a"]}},
+    {"at": "0x4a57e0", "call": "message"}
+  ]
+}
+```
+
 ## 安装文件和存档
 
 `apeiria.exe` 从 `AppData\Roaming\SilkysPlus\apeiria` 读取 `apeiria_inst.xml`，其中 `InstallPath` 没有设置时立即停止；存档和设置在它旁边的 `Save` 文件夹中。`casablanca.exe` 同样从 `AppData\Roaming\SilkysPlus\casablanca` 读取 `casablanca_inst.xml`，它的设置和存档也在旁边的 `Save` 文件夹中（设置文件 `Save\casablanca.xml`）。把那里 `onemes.dat` 的每一位都设为 1 后，按住 Ctrl 就能把剧情快进到要记录的地方。
@@ -176,3 +212,4 @@
 - [きまぐれテンプテーション](../games/kimaten1.zh-CN.md)
 - [なないろリンカネーション](../games/nanairo.zh-CN.md)
 - [バタフライシーカー](../games/butterflyseeker.zh-CN.md)
+- [バタフライシーカー ～カオスナイトメア～](../games/chaosnightmare.zh-CN.md)

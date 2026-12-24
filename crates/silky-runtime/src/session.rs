@@ -4108,9 +4108,7 @@ impl Session {
             }
             Button::Choice(i) => {
                 // バタフライシーカー: a click on a bar plays the OK sound.
-                if self.rt.assets.game().title == silky_format::game::Title::ButterflySeeker
-                    && !self.ui.choices.is_empty()
-                {
+                if self.rt.assets.game().title.is_butterfly() && !self.ui.choices.is_empty() {
                     let _ = self
                         .rt
                         .play_sound(crate::games::butterflyseeker::select::SOUND);
@@ -4631,7 +4629,7 @@ impl Session {
             .scene
             .fill_blank
             .as_ref()
-            .is_some_and(|f| f.shown && f.busy())
+            .is_some_and(|f| f.shown && (f.busy() || f.blinks()))
         {
             self.base = None;
             self.frame = None;

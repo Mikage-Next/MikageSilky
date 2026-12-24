@@ -16,6 +16,7 @@
 
 pub mod apeiria;
 pub mod butterflyseeker;
+pub mod chaosnightmare;
 pub mod doujin;
 pub mod doukyuusei;
 pub mod fuyukuru;
@@ -128,7 +129,7 @@ impl Runtime {
                 return Ok(Flow::Continue);
             }
         }
-        if title == Title::ButterflySeeker {
+        if title.is_butterfly() {
             if let Some(flow) = self.butterflyseeker_game(vm, command, &args) {
                 return flow;
             }
