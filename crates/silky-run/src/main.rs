@@ -12,6 +12,8 @@ use silky_format::map::MapFile;
 use silky_format::mes::{Profile, Script};
 use silky_vm::native::{self, script, GAME, SCRIPT};
 
+mod play;
+
 /// Native class of the backlog.
 const BACKLOG: i32 = 22;
 use silky_vm::{Flow, Host, Stop, Value, Vm};
@@ -147,6 +149,48 @@ enum Command {
         #[arg(long)]
         replay: Option<PathBuf>,
     },
+    /// Play a plan of clicks, keys, waits and screenshots, the same the
+    /// agent plays on the original program (see docs/trace.md).
+    Play {
+        /// Game folder (with Patch.xml or the archives), or a disc image (.iso).
+        game: PathBuf,
+        /// The plan.
+        #[arg(long)]
+        plan: PathBuf,
+        /// The plan's seed, for one that plays at random.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Hold Ctrl from the start.
+        #[arg(long)]
+        ctrl: bool,
+        /// Size of the window the plan's places are in, `1600x1200`. The
+        /// picture lies in it as large as it fits. Default: the game's
+        /// screen.
+        #[arg(long, value_parser = parse_size)]
+        client: Option<(u32, u32)>,
+        /// End the run after this much game time, in seconds.
+        #[arg(long, default_value_t = 600)]
+        seconds: u64,
+        /// Folder for the plan's screenshots.
+        #[arg(long, default_value = "shots")]
+        shots: PathBuf,
+        /// Height of the screenshots in pixels.
+        #[arg(long, default_value_t = 1080)]
+        height: u32,
+        /// Folder with the saves to start from; without one there are none
+        /// and nothing is kept.
+        #[arg(long)]
+        saves: Option<PathBuf>,
+        /// Text language, as for `snap`.
+        #[arg(long)]
+        lang: Option<String>,
+        /// Font file for the message text; repeat for fallbacks.
+        #[arg(long)]
+        font: Vec<PathBuf>,
+        /// Write the engine calls of the run to this trace file.
+        #[arg(long)]
+        trace: Option<PathBuf>,
+    },
     /// Compare two trace files and show where they part. Exits with 1 when
     /// they differ.
     Diff {
@@ -275,6 +319,55 @@ fn main() -> Result<()> {
             }
             result
         }
+        Command::Play {
+            game,
+            plan,
+            seed,
+            ctrl,
+            client,
+            seconds,
+            shots,
+            height,
+            saves,
+            lang,
+            font,
+            trace,
+        } => {
+            let text = std::fs::read_to_string(&plan)
+                .with_context(|| format!("reading {}", plan.display()))?;
+            let mut plan: serde_json::Value = serde_json::from_str(&text)
+                .with_context(|| format!("reading {}", plan.display()))?;
+            if let Some(seed) = seed {
+                plan["seed"] = seed.into();
+            }
+            let mut plan = silky_trace::plan::Plan::parse(&plan).map_err(anyhow::Error::msg)?;
+            if ctrl {
+                let ctrl = silky_trace::plan::parse_action("down ctrl").unwrap();
+                plan.start.insert(0, ctrl);
+            }
+            let game = Game::open(&game)
+                .with_context(|| format!("cannot open game folder {}", game.display()))?;
+            let title = game.title;
+            let config = silky_runtime::Config {
+                language: pick_language(&silky_runtime::assets::languages(&game), lang)?,
+                ..Default::default()
+            };
+            std::fs::create_dir_all(&shots)?;
+            let mut session =
+                silky_runtime::session::Session::new(game, config, load_font(&font)?, "start.mes")?;
+            session.set_output_height(height);
+            if let Some(dir) = saves {
+                session.set_saves(silky_runtime::save::Saves::new(dir));
+            }
+            let mut play = play::Play::new(session, plan, client, &shots)?;
+            let end = play.run(seconds);
+            // As with `snap`, the trace is written even after an error.
+            if let Some(path) = trace {
+                write_trace(&mut play.session_mut().vm, "silky-run play", title, &path)?;
+            }
+            println!("ended: {}", end?);
+            Ok(())
+        }
         Command::Diff {
             expected,
             actual,
@@ -324,6 +417,27 @@ fn parse_xml(s: &str) -> std::result::Result<(String, i32), String> {
         .ok_or_else(|| format!("{s}: expected PATH=VALUE"))?;
     let value = value.parse().map_err(|e| format!("{s}: bad value ({e})"))?;
     Ok((path.to_string(), value))
+}
+
+/// `1600x1200`.
+fn parse_size(s: &str) -> std::result::Result<(u32, u32), String> {
+    s.split_once('x')
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .filter(|&(w, h)| w > 0 && h > 0)
+        .ok_or_else(|| format!("{s}: expected WIDTHxHEIGHT"))
+}
+
+/// The font files given, or none when frames go without message text.
+fn load_font(fonts: &[PathBuf]) -> Result<Option<silky_runtime::text::TextRenderer>> {
+    if fonts.is_empty() {
+        println!("no --font given: frames are saved without message text");
+        return Ok(None);
+    }
+    let files = fonts
+        .iter()
+        .map(|f| std::fs::read(f).with_context(|| format!("reading {}", f.display())))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some(silky_runtime::text::TextRenderer::new(&files)?))
 }
 
 /// Writes the calls `vm` recorded to a trace file. The command line goes
@@ -576,32 +690,16 @@ fn snap(
     let mut route = K1Route::from_env();
     let mut replayed = 0;
     use silky_runtime::render::Renderer;
-    use silky_runtime::text::TextRenderer;
     use silky_runtime::ui::{Layout, Ui};
     use silky_runtime::{Assets, Config, Pause, Runtime};
 
     std::fs::create_dir_all(out)?;
-    let text = if fonts.is_empty() {
-        println!("no --font given: frames are saved without message text");
-        None
-    } else {
-        let files = fonts
-            .iter()
-            .map(|f| std::fs::read(f).with_context(|| format!("reading {}", f.display())))
-            .collect::<Result<Vec<_>>>()?;
-        Some(TextRenderer::new(&files)?)
-    };
+    let text = load_font(fonts)?;
     // The screens of きまぐれテンプテーション write their own labels and
     // help lines, so they get a renderer of their own.
-    let k1_text = match (&text, fonts.is_empty()) {
-        (Some(_), false) => {
-            let files = fonts
-                .iter()
-                .map(|f| std::fs::read(f).with_context(|| format!("reading {}", f.display())))
-                .collect::<Result<Vec<_>>>()?;
-            Some(TextRenderer::new(&files)?)
-        }
-        _ => None,
+    let k1_text = match text {
+        Some(_) => load_font(fonts)?,
+        None => None,
     };
     let mut renderer = Renderer::new(text, language);
     match picks.renderer.as_str() {

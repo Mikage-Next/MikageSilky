@@ -185,7 +185,7 @@ FAIL doukyuusei/boot-to-room: 1228 calls, 0 known differences, 1 new, 0 gone, 2 
 
 `record` 让原版重新跑一遍这条路线。每次运行都会改动游戏的存档，而 Ctrl 能快进哪些文本由已读标记决定，所以它先把 `start` 里的文件放好：`game/` 是游戏目录，`appdata/` 是前缀里的 `%APPDATA%`；文件可以是路线旁边某个文件的副本，可以是一段文本（其中的 `{game}` 换成游戏目录的 Windows 路径），也可以是 `size` 个值为 `fill` 的字节。`replace` 里的目录会先清空；不是 `record` 放进去的存档会移到一边，不会删除。`--` 之后的选项交给 agent。它从不覆盖已保存的记录：先用 `diff` 对照新记录，再自己复制过去。
 
-`check` 能看到的和 `diff` 一样多。原版的调用不带消息文本；用了 `--leftovers`，缺了前几个参数的调用也算匹配。所以结果全对，说明的是同样的调用按同样的顺序出现，不代表画面正确。
+`check` 能看到的和 `diff` 一样多。随机操作的路线，`snap` 里用 `--replay` 加上旁边的记录（`["--lines", "99999", "--replay", "roam-3.json"]`），见下文。原版的调用不带消息文本；用了 `--leftovers`，缺了前几个参数的调用也算匹配。所以结果全对，说明的是同样的调用按同样的顺序出现，不代表画面正确。
 
 #### 随机操作与重放
 
@@ -215,6 +215,17 @@ silky-run diff original.json run.json --ignore tick,script,pc \
 ```
 
 记录里没有答案（一般是到了结尾）、两边问的不是同一件事，或者没有哪个选项会给出原版的返回值时，重放就停下。从记录里取来的答案当然相同，所以重放查不出哪个按钮对应哪个答案，这要靠比较画面。重放需要带返回值的记录，也就是 spec 里要有 `result` 断点。
+
+重放跳过了玩家这一侧：哪个按钮给出哪个答案，指针移上去时什么会亮起来，面板怎样滑入。这些可以用 `silky-run play` 检查：它照着计划点击，并保存同样的截图：
+
+```sh
+tools/trace/original.sh --exe <游戏目录>/doukyuusei.exe --spec doukyuusei.json --plan room.json --ctrl --shots original
+silky-run play <游戏目录> --plan room.json --ctrl --font ipag.ttf --shots ours --trace ours.json
+```
+
+`tools/trace/shots.py original ours --sheet differences.png`（需要 Pillow 和 NumPy）列出每对截图相差多少，并把有差异的并排放在一张图里。小差异是正常的：Wine 和运行时缩放图片、绘制文字的方式略有不同。
+
+它不开窗口，也不用真的等：计划里的等待按计划的速度算作游戏时间，在 Wine 下要几分钟的流程几秒就跑完。如果计划里的坐标不是按游戏自己的画面写的，用 `--client 1600x1200` 说明当时窗口有多大。`--saves` 指定开始时的存档；没有存档时，“继续”和读档按钮是灰的，原版也是这样。随机计划也能这样跑，但只有两边在同一时刻接受点击时才会走在一起；较长的随机流程用 `--replay`，单个画面用 `play`。
 
 ### 调试器探针
 

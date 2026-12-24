@@ -9,6 +9,7 @@
 //! Nothing in the runtime depends on this crate.
 
 pub mod diff;
+pub mod plan;
 
 use std::path::Path;
 

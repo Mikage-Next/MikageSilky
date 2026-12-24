@@ -35,6 +35,7 @@ silky-run snap <游戏目录> --title 257 --lines 0,20,60   # 先輩が私の妄
 
 ```sh
 silky-run snap <游戏目录> --path 0,1 --lines 300 --trace run.json   # 同时写出调用记录
+silky-run play <游戏目录> --plan room.json --shots shots            # 照着计划点击（见 trace.zh-CN.md）
 silky-run diff good.json run.json --max 5                           # 两份记录从哪里开始不同
 ```
 

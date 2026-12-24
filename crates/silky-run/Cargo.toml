@@ -25,3 +25,4 @@ clap.workspace = true
 silky-runtime.workspace = true
 silky-trace.workspace = true
 png.workspace = true
+serde_json.workspace = true

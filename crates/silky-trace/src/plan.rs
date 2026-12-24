@@ -1,7 +1,8 @@
-//! The plan: what the agent does when a call comes, or when no call comes
-//! for a while. Rules are matched against each recorded call inside the
-//! program, so a click or a key comes at the same point of the script on
-//! every run.
+//! The plan: what is pressed when a call comes, or when no call comes for a
+//! while. Rules are matched against each recorded call, so a click or a key
+//! comes at the same point of the script on every run. The agent
+//! (`tools/trace/agent`, which takes this file by its path) plays a plan on
+//! the original program, `silky-run play` on the runtime.
 //!
 //! ```json
 //! {"rules": [
@@ -17,8 +18,6 @@
 //! same numbers and picks at the same calls.
 
 use serde_json::Value;
-
-use crate::spec::Call;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -142,18 +141,11 @@ impl Pattern {
         }
     }
 
-    pub fn matches(&self, call: &Call) -> bool {
-        let name_ok = call.name == self.name
-            || (call.name.len() > self.name.len()
-                && call.name.starts_with(&self.name)
-                && call.name.as_bytes()[self.name.len()] == b'.');
-        if !name_ok {
-            return false;
-        }
-        match &self.arg {
-            None => true,
-            Some(a) => call.args.first().map(|v| v.text() == *a).unwrap_or(false),
-        }
+    /// Whether a call of this name, with this first argument, matches.
+    pub fn matches(&self, name: &str, first: Option<&str>) -> bool {
+        let rest = name.strip_prefix(self.name.as_str());
+        rest.is_some_and(|r| r.is_empty() || r.starts_with('.'))
+            && self.arg.as_deref().is_none_or(|a| first == Some(a))
     }
 }
 
@@ -374,11 +366,12 @@ impl Plan {
         })
     }
 
-    /// The actions the call sets off, in rule order.
-    pub fn on_call(&mut self, call: &Call) -> Vec<(usize, Vec<Action>)> {
+    /// The actions a call sets off, in rule order: its name and its first
+    /// argument as text.
+    pub fn on_call(&mut self, name: &str, first: Option<&str>) -> Vec<(usize, Vec<Action>)> {
         let mut out = Vec::new();
         for (i, r) in self.rules.iter_mut().enumerate() {
-            if r.fired >= r.times || !r.on.matches(call) {
+            if r.fired >= r.times || !r.on.matches(name, first) {
                 continue;
             }
             r.seen += 1;
@@ -413,16 +406,16 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::Val;
     use serde_json::json;
 
-    fn call(name: &str, arg: i32) -> Call {
-        Call {
-            script: None,
-            pc: None,
-            name: name.into(),
-            args: vec![Val::Int(arg)],
-        }
+    #[test]
+    fn patterns() {
+        let m = |p: &str, name, first| Pattern::parse(p).matches(name, first);
+        assert!(m("Game", "Game.16", Some("1")));
+        assert!(m("Game.16:1", "Game.16", Some("1")));
+        assert!(!m("Game.1", "Game.16", Some("1")));
+        assert!(!m("Game.16:0", "Game.16", Some("1")));
+        assert!(!m("Game.16:0", "Game.16", None));
     }
 
     #[test]
@@ -440,11 +433,11 @@ mod tests {
         let play = |seed: u64, idle: bool| {
             let mut p = plan(seed);
             let mut out = Vec::new();
-            for i in 0..40 {
+            for _ in 0..40 {
                 if idle {
                     assert_eq!(p.on_idle().len(), 1);
                 }
-                let fired = p.on_call(&call("Game.16", i));
+                let fired = p.on_call("Game.16", None);
                 assert_eq!(fired[0].1[0], Action::Wait(500));
                 assert!((3..=13).contains(&fired[0].1.len()));
                 out.extend(fired[0].1.clone());

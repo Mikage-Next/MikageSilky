@@ -15,6 +15,7 @@
 
 pub mod draw;
 pub mod hooks;
+#[path = "../../../../crates/silky-trace/src/plan.rs"]
 pub mod plan;
 pub mod spec;
 pub mod win;
@@ -236,7 +237,7 @@ fn record(st: &State, inner: &mut Inner, index: usize, regs: &Regs) {
     inner.last_call = Instant::now();
     let n = inner.calls;
     if let Some(plan) = &mut inner.plan {
-        let fired = plan.on_call(&call);
+        let fired = plan.on_call(&call.name, call.args.first().map(|a| a.text()).as_deref());
         if !fired.is_empty() {
             let mut q = st.actions.lock().unwrap();
             for (rule, acts) in fired {

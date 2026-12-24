@@ -35,6 +35,7 @@ silky-run snap <game folder> --title 257 --lines 0,20,60   # 先輩が私の妄�
 
 ```sh
 silky-run snap <game folder> --path 0,1 --lines 300 --trace run.json   # also write a trace
+silky-run play <game folder> --plan room.json --shots shots            # click through a plan (see trace.md)
 silky-run diff good.json run.json --max 5                              # where two traces part
 ```
 

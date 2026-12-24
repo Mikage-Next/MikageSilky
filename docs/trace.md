@@ -185,7 +185,7 @@ A route is a `<name>.route.json` beside its trace:
 
 `record` runs the original on the route again. A run changes the game's saves, and the read marks decide what Ctrl skips, so it first puts the files of `start` in place: `game/` is the game folder, `appdata/` the prefix's `%APPDATA%`; a file is a copy of one beside the route, a text with `{game}` in it replaced by the game folder's Windows path, or `size` bytes of `fill`. The folders in `replace` are emptied first; saves that were not put there by `record` are moved aside, not deleted. Options after `--` go to the agent. It never writes over the saved trace: compare the new one with `diff` and copy it yourself.
 
-`check` sees what `diff` sees. The original's calls carry no message text, and with `--leftovers` a call that lost its first arguments still matches, so a clean result says the same calls came in the same order, not that the screen is right.
+`check` sees what `diff` sees. For a route that plays at random, `snap` takes `--replay` and the trace beside the route (`["--lines", "99999", "--replay", "roam-3.json"]`), see below. The original's calls carry no message text, and with `--leftovers` a call that lost its first arguments still matches, so a clean result says the same calls came in the same order, not that the screen is right.
 
 #### Playing at random, and replaying
 
@@ -215,6 +215,17 @@ silky-run diff original.json run.json --ignore tick,script,pc \
 ```
 
 The replay stops where the trace has no answer (usually its end), where the two ask different things, or where no option gives the original's result. The answers taken from the trace agree by themselves, so a replay does not check which button gives which answer; compare pictures for that. It needs a trace with results, so the spec needs a `result` breakpoint.
+
+A replay skips the player's side: which button gives which answer, what lights up under the pointer, how a panel slides in. For that `silky-run play` plays the plan itself, clicks and all, and saves the same screenshots:
+
+```sh
+tools/trace/original.sh --exe <game folder>/doukyuusei.exe --spec doukyuusei.json --plan room.json --ctrl --shots original
+silky-run play <game folder> --plan room.json --ctrl --font ipag.ttf --shots ours --trace ours.json
+```
+
+`tools/trace/shots.py original ours --sheet differences.png` (Pillow and NumPy) lists how far each pair is apart and puts the pairs that differ side by side. Small differences are normal: Wine and the runtime scale pictures and draw letters a little differently.
+
+There is no window and no waiting: the plan's waits pass as game time at the plan's speed, so a run of minutes under Wine takes seconds. `--client 1600x1200` says how large the window was that the plan's places are in, where that is not the game's own screen. `--saves` gives it the saves to start from; Continue and Load are gray without any, in the original too. A plan at random plays as well, but the two only stay together while both take a click at the same moment; use `--replay` for long random runs and `play` for one screen at a time.
 
 ### The debugger probe
 

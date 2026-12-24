@@ -2453,6 +2453,7 @@ dependencies = [
  "anyhow",
  "clap",
  "png 0.17.16",
+ "serde_json",
  "silky-format",
  "silky-runtime",
  "silky-trace",

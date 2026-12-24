@@ -89,10 +89,13 @@ def read_known(path):
 def check(route, folder, silky_run, out, accept):
     """Runs one route: (passed, lines to print)."""
     start = time.monotonic()
+    out = out.resolve()
     run = out / f"{route.dir.name}-{route.name}.json"
+    # From the route's folder, so that `--replay` can name the trace there.
     snap = subprocess.run(
-        [silky_run, "snap", folder, *route.data["snap"], "--trace", run, "--out", out / "frames"],
-        capture_output=True, text=True,
+        [Path(silky_run).resolve(), "snap", folder.resolve(), *route.data["snap"],
+         "--trace", run, "--out", out / "frames"],
+        capture_output=True, text=True, cwd=route.dir,
     )
     if snap.returncode != 0 or not run.is_file():
         tail = (snap.stderr or snap.stdout).strip().splitlines()[-5:]
