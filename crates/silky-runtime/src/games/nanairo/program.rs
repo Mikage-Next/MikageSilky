@@ -189,11 +189,11 @@ impl Program {
 const RT_DIALOG: u16 = 5;
 
 /// The parts of a PE file this needs: its sections and resources.
-struct Pe<'a> {
+pub(crate) struct Pe<'a> {
     data: &'a [u8],
-    base: u64,
+    pub(crate) base: u64,
     /// Virtual address, virtual size, file offset, file size, flags.
-    sections: Vec<(u32, u32, u32, u32, u32)>,
+    pub(crate) sections: Vec<(u32, u32, u32, u32, u32)>,
     resources: u32,
 }
 
@@ -206,7 +206,7 @@ fn u32_at(d: &[u8], o: usize) -> Option<u32> {
 }
 
 impl<'a> Pe<'a> {
-    fn parse(data: &'a [u8]) -> Option<Self> {
+    pub(crate) fn parse(data: &'a [u8]) -> Option<Self> {
         if data.get(..2)? != b"MZ" {
             return None;
         }
@@ -247,7 +247,7 @@ impl<'a> Pe<'a> {
     }
 
     /// The file offset of a relative virtual address.
-    fn offset(&self, rva: u32) -> Option<usize> {
+    pub(crate) fn offset(&self, rva: u32) -> Option<usize> {
         self.sections
             .iter()
             .find_map(|&(va, vsize, raw, rsize, _)| {

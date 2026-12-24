@@ -40,6 +40,29 @@ const FLUSH: i32 = 1005;
 const QUAKE: i32 = 993;
 /// 景の海のアペイリア ～カサブランカの騎士～: the staff roll.
 const STAFF: i32 = 990;
+/// 言の葉舞い散る夏の風鈴 has its own: up and down once, then still.
+const KOTONATSU_QUAKE_STEPS: [[(i32, i32); 8]; 2] = [
+    [
+        (0, 4),
+        (0, -4),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+    ],
+    [
+        (0, 16),
+        (0, -16),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+    ],
+];
 /// Offsets of the shaken screen, eight steps for each kind of shake
 /// (`Game.993` sub 2), read from the program.
 const QUAKE_STEPS: [[(i32, i32); 8]; 2] = [
@@ -70,6 +93,8 @@ const TIMERS: i32 = 1006;
 const AUTO_SAVE: i32 = 14;
 /// Voice bus channels of `LONG_VOICE` channel 0.
 const LONG_VOICE_CHANNELS: i32 = 200;
+const LONG_VOICE_COUNT: i32 = 16;
+const LONG_VOICE_FADE_MS: u32 = 60 * 16;
 use crate::audio::Bus;
 use crate::games::cmd::{CHARACTER, PICTURE, PORTRAIT};
 use silky_format::game::Kind;
@@ -77,7 +102,7 @@ use silky_format::game::Kind;
 impl Runtime {
     /// Waits while the effects just started play out, if they make the
     /// script wait.
-    fn effect_wait(&mut self) -> Option<silky_vm::Result<Flow>> {
+    pub(crate) fn effect_wait(&mut self) -> Option<silky_vm::Result<Flow>> {
         match self.scene.effects.blocking_ms() {
             Some(ms) if ms > 0 => {
                 self.wait_for(crate::host::Pause::Transition(crate::host::Transition {
@@ -123,16 +148,25 @@ impl Runtime {
                 self.quake_mode = c.int(0).clamp(0, 1);
                 self.scene.quake_ghost = Some(super::shake::Ghost::of(&self.scene));
                 if self.scene.quake_steps.is_some() {
-                    self.scene.quake_steps = Some(QUAKE_STEPS[self.quake_mode as usize].to_vec());
+                    self.scene.quake_steps = Some(self.quake_steps_of().to_vec());
                 }
             }
-            3 => self.scene.quake_steps = Some(QUAKE_STEPS[self.quake_mode as usize].to_vec()),
+            3 => self.scene.quake_steps = Some(self.quake_steps_of().to_vec()),
             1 => {
                 self.scene.quake_steps = None;
                 self.scene.quake_ghost = None;
                 self.scene.quake_at = (0, 0);
             }
             _ => {}
+        }
+    }
+
+    fn quake_steps_of(&self) -> [(i32, i32); 8] {
+        let kind = self.quake_mode as usize;
+        if self.assets.game().title == silky_format::game::Title::Kotonatsu {
+            KOTONATSU_QUAKE_STEPS[kind]
+        } else {
+            QUAKE_STEPS[kind]
         }
     }
 
@@ -364,8 +398,10 @@ impl Runtime {
     }
 
     /// `Game.961`: (channel, file) plays a voice that the next message
-    /// does not cut; (channel) stops it.
+    /// does not cut; (channel) stops it (sub 1) or fades it out over 60
+    /// frames (sub 4); sub 3 stops them all.
     fn long_voice(&mut self, c: &Call) -> Option<silky_vm::Result<Flow>> {
+        let kotonatsu = self.assets.game().title == silky_format::game::Title::Kotonatsu;
         match (c.sub, c.args.len()) {
             (0, 2) => {
                 let file = c.str(1)?;
@@ -375,6 +411,16 @@ impl Runtime {
                 }
             }
             (1, 1) => self.audio.stop(Bus::Voice, LONG_VOICE_CHANNELS + c.int(0)),
+            // 言の葉舞い散る夏の風鈴 has subs 3 and 4 too.
+            (3, 0) if kotonatsu => {
+                for ch in 0..LONG_VOICE_COUNT {
+                    self.audio.stop(Bus::Voice, LONG_VOICE_CHANNELS + ch);
+                }
+            }
+            (4, 1) if kotonatsu => {
+                let ch = LONG_VOICE_CHANNELS + c.int(0);
+                self.audio.fade_out(Bus::Voice, ch, LONG_VOICE_FADE_MS);
+            }
             _ => return None,
         }
         self.done()

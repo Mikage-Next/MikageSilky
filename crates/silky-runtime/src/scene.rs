@@ -329,6 +329,10 @@ pub struct Scene {
     /// (see [`crate::games::apeiria::slide`]). Not saved.
     #[serde(skip)]
     pub slide: Option<crate::games::apeiria::slide::Slide>,
+    /// 言の葉舞い散る夏の風鈴: the effects and the pages of text that stay
+    /// up.
+    #[serde(default)]
+    pub koto: crate::games::kotonatsu::effects::Kept,
     /// Screen shake offset in pixels.
     pub shake: (i32, i32),
     /// Current message text.

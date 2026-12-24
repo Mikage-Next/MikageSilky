@@ -156,6 +156,8 @@ pub enum User {
     /// One of きまぐれテンプテーション's own effects (see
     /// `kimaten1::fx`).
     K1(Box<crate::games::kimaten1::fx::Fx>),
+    /// 言の葉舞い散る夏の風鈴's glows and petals.
+    Koto(Box<crate::games::kotonatsu::effects::Fx>),
 }
 
 /// One streak of [`User::Bullets`].
@@ -222,7 +224,7 @@ fn gauss(rng: &mut u32) -> f64 {
 }
 
 /// A random number below `n`.
-fn rand(rng: &mut u32, n: i32) -> i32 {
+pub(crate) fn rand(rng: &mut u32, n: i32) -> i32 {
     if *rng == 0 {
         *rng = 0x2545_f491;
     }
@@ -250,6 +252,7 @@ impl User {
             | User::Roll { owner, .. }
             | User::Breath { owner, .. } => *owner,
             User::K1(k) => k.owner,
+            User::Koto(k) => k.owner(),
         }
     }
 
@@ -271,6 +274,7 @@ impl User {
             | User::Roll { sprite, .. }
             | User::Breath { sprite, .. } => *sprite,
             User::K1(k) => k.sprite,
+            User::Koto(k) => k.sprite(),
         }
     }
 
@@ -317,6 +321,10 @@ impl User {
     pub fn tick(&mut self, sprites: &mut [Sprite], rng: &mut u32, f: i32, n: i32) {
         if let User::K1(k) = self {
             k.tick(sprites, f);
+            return;
+        }
+        if let User::Koto(k) = self {
+            k.tick(sprites, rng);
             return;
         }
         let find = |sprites: &mut [Sprite], id: u32| sprites.iter().position(|s| s.id == id);

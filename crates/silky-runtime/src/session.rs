@@ -1006,6 +1006,7 @@ impl Session {
     /// (8 frames a cycle: down, up, then six still).
     fn play_effects(&mut self) {
         let clock = self.ui.clock;
+        self.rt.sequence_voices();
         if self.menus.is_apeiria() {
             self.apeiria_play_vo(clock);
         } else if self.vo_steps.first().is_some_and(|(at, _)| *at <= clock) {

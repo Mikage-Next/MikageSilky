@@ -299,6 +299,8 @@ pub struct Runtime {
     /// 景の海のアペイリア: the characters as they were before the changes
     /// that wait to be applied.
     pub(crate) characters_before: Option<std::collections::BTreeMap<i32, crate::scene::Character>>,
+    /// 言の葉舞い散る夏の風鈴: the texts of `Game.40`, read from the program.
+    pub(crate) kotonatsu_books: Option<std::sync::Arc<Vec<Vec<(String, String)>>>>,
     /// Sound output; disabled unless the frontend plays sound.
     pub audio: Mixer,
     /// Voice file of the current message, for the backlog.
@@ -477,6 +479,7 @@ impl Runtime {
             cancelled: false,
             character_time: 0,
             characters_before: None,
+            kotonatsu_books: None,
             jolts: Vec::new(),
             audio,
             voice: None,
@@ -848,6 +851,9 @@ impl Runtime {
         }
         if self.assets.game().title == Title::Nanairo {
             self.nanairo_load(vm);
+        }
+        if self.assets.game().title == Title::Kotonatsu {
+            self.kotonatsu_load();
         }
         self.pause = None;
         self.option_count = 0;

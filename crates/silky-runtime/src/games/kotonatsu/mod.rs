@@ -7,5 +7,8 @@
 //! See `docs/games/kotonatsu.md`.
 
 pub(crate) mod commands;
+pub mod effects;
+pub mod libretto;
+pub mod sequence;
 pub mod tables;
 pub mod window;

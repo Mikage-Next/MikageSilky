@@ -277,6 +277,10 @@ pub struct Renderer {
     rules: std::collections::HashMap<(u32, i32, i32), Option<Arc<Vec<u8>>>>,
     /// Pictures with their opacity scaled, by name and opacity.
     pub(crate) faded: HashMap<(String, u8), Arc<Image>>,
+    /// 言の葉舞い散る夏の風鈴: the pages of text drawn.
+    pub(crate) libretto: crate::games::kotonatsu::libretto::Pictures,
+    /// 言の葉舞い散る夏の風鈴: the two pictures of `Game.2014`, put together.
+    pub(crate) sequence: [Option<std::sync::Arc<silky_format::akb::Image>>; 2],
     /// 景の海のアペイリア: the shaking copy of the picture, once made.
     pub(crate) ghost: Option<(crate::games::apeiria::shake::Ghost, Arc<Image>)>,
     /// 景の海のアペイリア: pictures its effects made.
@@ -317,6 +321,8 @@ impl Renderer {
             rules: std::collections::HashMap::new(),
             faded: HashMap::new(),
             ghost: None,
+            libretto: Default::default(),
+            sequence: Default::default(),
             effects: Default::default(),
             douk_font: None,
             bs_window: None,
@@ -906,6 +912,12 @@ impl Renderer {
                         || crate::games::nanairo::video::is_background(s)
                 });
         }
+        // 言の葉舞い散る夏の風鈴: speed lines and petals behind them.
+        if self.title == Title::Kotonatsu && !scene.effects.sprites.is_empty() {
+            use crate::games::kotonatsu::effects::CHARACTERS;
+            self.effects
+                .draw_where(&mut canvas, &scene.effects, assets, |s| s.z < CHARACTERS);
+        }
         let mut chars: Vec<_> = scene.characters.iter().collect();
         chars.sort_by_key(|(slot, _)| scene.figures.depth(**slot).unwrap_or(slot_layout(**slot).1));
         for (slot, c) in chars {
@@ -945,6 +957,23 @@ impl Renderer {
             let x = self.size().0 as f32 / 2.0 + dx - img.width as f32 * s / 2.0
                 + (c.offset.0 + jolt.0) as f32;
             let y = top + (c.offset.1 + jolt.1) as f32;
+            if self.title == Title::Kotonatsu {
+                use crate::games::kotonatsu::effects::{lift_of, pulse_of};
+                let y = y + lift_of(scene, *slot);
+                if let Some(((sx, sy), (ax, ay))) = pulse_of(scene, *slot, &c.body) {
+                    // Scaled about a point of the canvas, from where the
+                    // unscaled canvas would be.
+                    let x0 = x - img.width as f32 / 2.0 * (1.0 - s) + ax * (1.0 - sx);
+                    let y0 = y + ay * (1.0 - sy);
+                    let (w, h) = (img.width as f32 * sx, img.height as f32 * sy);
+                    let corners = [[x0, y0], [x0 + w, y0], [x0, y0 + h]];
+                    let part = (0, 0, img.width, img.height);
+                    canvas.draw_sprite(Some(&img), part, corners, [255; 4], false);
+                } else {
+                    canvas.draw_scaled(&img, x, y, s);
+                }
+                continue;
+            }
             canvas.draw_scaled(&img, x, y, s);
         }
         if self.title.is_apeiria() {
@@ -1083,13 +1112,18 @@ impl Renderer {
         if !scene.effects.sprites.is_empty() {
             let k1 = self.title == Title::Kimaten1;
             let nanairo = self.title == Title::Nanairo;
+            let koto = self.title == Title::Kotonatsu;
             self.effects
                 .draw_where(&mut canvas, &scene.effects, assets, |s| {
-                    !(k1 && kimaten1::fx::is_low(s))
+                    !(koto && s.z < crate::games::kotonatsu::effects::CHARACTERS)
+                        && !(k1 && kimaten1::fx::is_low(s))
                         && !(nanairo
                             && (crate::games::nanairo::figures::is_under(s)
                                 || crate::games::nanairo::video::is_background(s)))
                 });
+        }
+        if let Some(l) = &scene.koto.libretto {
+            self.draw_libretto(&mut canvas, l, &scene.effects, assets)?;
         }
         if scene.snow {
             self.snow
@@ -1354,6 +1388,9 @@ impl Renderer {
             canvas.fill(0, 0, canvas.width, canvas.height, [0, 0, 0, 255]);
             let img = assets.image(name)?;
             canvas.draw(&img, 0, 0, false);
+        }
+        if let Some(seq) = &scene.koto.sequence {
+            self.draw_sequence(&mut canvas, seq, &scene.effects, assets)?;
         }
         if scene.shake != (0, 0) {
             canvas.shift(scene.shake.0, scene.shake.1);

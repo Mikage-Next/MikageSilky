@@ -4,22 +4,20 @@
 
 use silky_vm::{Flow, Vm};
 
-use crate::games::cmd::PORTRAIT;
+use crate::games::cmd::{PICTURE, PORTRAIT};
 use crate::games::Call;
 use crate::host::Runtime;
 
 /// The pages of vertical text over the scene.
 pub(crate) const LIBRETTO: i32 = 40;
-/// Voices that go on over the next messages.
-const LONG_VOICE: i32 = 961;
 /// The staff roll.
 const STAFF: i32 = 990;
-/// The half-transparent copy of the picture that shakes over it.
-const SHAKE: i32 = 993;
 /// Speed lines and pulsing characters.
 const PULSE: i32 = 1001;
 /// The picture changes through ever larger blocks.
 const MOSAIC: i32 = 1002;
+/// The timed sequence of pictures and lines.
+const SEQUENCE: i32 = 2014;
 
 impl Runtime {
     /// This game's own commands. `None` for the others.
@@ -34,7 +32,14 @@ impl Runtime {
                 self.scene.portrait_visible = false;
                 self.done()
             }
-            LIBRETTO | LONG_VOICE | SHAKE | PULSE | MOSAIC | 2010..=2014 => None,
+            // The mosaic needs the picture that was shown before.
+            PICTURE if (c.sub, c.args.len()) == (0, 1) => {
+                self.scene.koto.old_background = self.scene.background.clone();
+                None
+            }
+            LIBRETTO => self.libretto(vm, c),
+            PULSE | MOSAIC | 2010..=2013 => self.kotonatsu_effect(vm, c),
+            SEQUENCE => self.sequence(vm, c),
             STAFF => {
                 vm.push(0);
                 self.done()
