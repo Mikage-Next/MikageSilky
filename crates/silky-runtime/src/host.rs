@@ -985,6 +985,8 @@ impl Runtime {
             .set_volume(Bus::Effect, v(st.effects_on, st.effects));
         let heffect = if self.assets.game().title == silky_format::game::Title::Nanairo {
             crate::games::nanairo::heffect_gain(crate::games::nanairo::HEFFECT_DEFAULT)
+        } else if crate::games::apeiria::system::Tables::of(self.assets.game().title).is_some() {
+            v(st.heffects_on, st.heffects)
         } else {
             v(true, HEFFECT_VOLUME)
         };
@@ -996,6 +998,23 @@ impl Runtime {
     pub fn play_music(&mut self, file: &str) -> crate::Result<()> {
         self.audio.stop_bus(Bus::Music);
         self.play(Bus::Music, Kind::Music, 0, file)
+    }
+
+    /// Whether a music track is heard.
+    pub fn music_playing(&self) -> bool {
+        self.audio.is_playing(Bus::Music, 0)
+    }
+
+    /// Whether a sample of the sound page is still heard on the effect
+    /// channels.
+    pub fn sample_playing(&self, scene_se: bool) -> bool {
+        let bus = if scene_se { Bus::HEffect } else { Bus::Effect };
+        self.audio.is_playing(bus, 0)
+    }
+
+    /// Plays a sample of the scene SE channel.
+    pub fn play_scene_se(&mut self, file: &str) -> crate::Result<()> {
+        self.play(Bus::HEffect, Kind::Effect, 0, file)
     }
 
     /// Plays a track once (the music mode).
@@ -1371,6 +1390,29 @@ impl Runtime {
         if !self.audio.enabled() {
             return Ok(());
         }
+        // The family's sliders go by character, and a chorus line leaves
+        // out the characters who are off.
+        let family = crate::games::apeiria::system::Tables::of(self.assets.game().title)
+            .filter(|_| bus == Bus::Voice);
+        let chorus;
+        let file = match family {
+            Some(t) => {
+                let on = |i: usize| self.system.settings.voice_group_on[i];
+                match t.chorus(file, on) {
+                    Some(c) => {
+                        // Without the file for those left, the whole
+                        // chorus plays.
+                        chorus = match self.assets.read(kind, &c) {
+                            Ok(_) => c,
+                            Err(_) => file.to_string(),
+                        };
+                        chorus.as_str()
+                    }
+                    None => return Ok(()),
+                }
+            }
+            None => file,
+        };
         let key = file.to_ascii_lowercase();
         // Some sounds the scripts play are not in the archives (in
         // きまぐれテンプテーション2 `ses_007_03a.wav` in A01.mes); the
@@ -1385,7 +1427,7 @@ impl Runtime {
         let gain = match bus {
             Bus::Voice => {
                 let st = &self.system.settings;
-                let g = match self.assets.game().title {
+                let group = match self.assets.game().title {
                     silky_format::game::Title::Kimaten2 => {
                         crate::system::Settings::voice_group_of_kimaten2(file)
                     }
@@ -1394,10 +1436,14 @@ impl Runtime {
                     }
                     _ => crate::system::Settings::voice_group_of(file),
                 };
-                if st.voice_group_on[g] {
-                    st.voice_group[g]
-                } else {
-                    0.0
+                let group = match family {
+                    Some(t) => t.voice_of(file),
+                    None => Some(group),
+                };
+                match group {
+                    Some(g) if st.voice_group_on[g] => st.voice_group[g],
+                    Some(_) => 0.0,
+                    None => 1.0,
                 }
             }
             _ => 1.0,

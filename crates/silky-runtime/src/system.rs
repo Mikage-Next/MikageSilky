@@ -104,6 +104,19 @@ pub struct Settings {
     pub effects: f32,
     pub voice_on: bool,
     pub voice: f32,
+    /// SE of certain scenes: a channel of its own in 景の海のアペイリア's
+    /// family.
+    pub heffects_on: bool,
+    pub heffects: f32,
+    /// The family's settings pages open on the sound page, the one left
+    /// last.
+    pub sound_page: bool,
+    /// The family's backlog opens as the window over the game picture.
+    pub window_log: bool,
+    /// The window backlog plays a voice again and again.
+    pub log_voice_loop: bool,
+    /// The window backlog plays the voice of each message it shows.
+    pub log_voice_auto: bool,
     #[serde(deserialize_with = "groups_on")]
     pub voice_group_on: [bool; VOICE_GROUP_SLOTS],
     #[serde(deserialize_with = "groups_volume")]
@@ -162,6 +175,12 @@ impl Default for Settings {
             effects: 0.8,
             voice_on: true,
             voice: 1.0,
+            heffects_on: true,
+            heffects: 0.9,
+            sound_page: false,
+            window_log: false,
+            log_voice_loop: false,
+            log_voice_auto: true,
             voice_group_on: [true; VOICE_GROUP_SLOTS],
             voice_group: [1.0; VOICE_GROUP_SLOTS],
             cut_voice: true,
@@ -183,7 +202,9 @@ impl Settings {
     /// transparent (`/Config/MesWnd/Alpha` reads 40 when not set).
     pub fn for_title(title: silky_format::game::Title) -> Self {
         let mut s = Self::default();
-        if title.is_apeiria() {
+        if let Some(t) = crate::games::apeiria::system::Tables::of(title) {
+            t.defaults(&mut s);
+        } else if title.is_apeiria() {
             s.window_color = [0.0, 0.25, 0.46];
             s.window_opacity = 0.7;
         } else if title == silky_format::game::Title::Doukyuusei {

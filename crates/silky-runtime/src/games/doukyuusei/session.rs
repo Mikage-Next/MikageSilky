@@ -491,6 +491,7 @@ impl Session {
             || self.ui.room_fx.is_some()
             || self.ui.screen_fx.is_some()
             || self.ui.win_fx.is_some()
+            || self.family_moving()
     }
 
     /// The screen speed's factor for slides and fades. Held Ctrl jumps to

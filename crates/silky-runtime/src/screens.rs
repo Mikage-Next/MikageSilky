@@ -529,6 +529,8 @@ impl Backlog {
 pub enum Action {
     /// Save into a new slot (`None`) or over one.
     Save(Option<String>),
+    /// Save into an empty place of a list with fixed places.
+    SaveNew(String),
     Load(String),
     Delete(String),
     DeleteAll,
@@ -557,7 +559,7 @@ pub enum Action {
 impl Action {
     pub fn question(&self) -> usize {
         match self {
-            Action::Save(None) => question::SAVE,
+            Action::Save(None) | Action::SaveNew(_) => question::SAVE,
             Action::Save(Some(_)) => question::OVERWRITE,
             Action::Load(_) | Action::ReplayEnd => question::LOAD,
             Action::Delete(_) => question::DELETE,
@@ -627,6 +629,11 @@ pub enum Screen {
     DoukConfig(crate::games::doukyuusei::config::ConfigScreen),
     /// 同級生 Remake's flag list and calendar.
     DoukFlag(crate::games::doukyuusei::flaglist::FlagScreen),
+    /// The settings, sound, save and load pages of 景の海のアペイリア's
+    /// family.
+    FamilyMenu(crate::games::apeiria::system::MenuScreen),
+    /// The family's backlog, full screen or window.
+    FamilyLog(crate::games::apeiria::system::LogScreen),
 }
 
 /// Layouts of the screens, loaded once per game.
@@ -639,6 +646,9 @@ pub struct Screens {
     /// field.
     savenote: Vec<Area>,
     help: Option<HelpLines>,
+    /// The tables of 景の海のアペイリア's family, whose dialogs
+    /// [`crate::games::apeiria::system`] draws.
+    family: Option<&'static crate::games::apeiria::system::Tables>,
     /// きまぐれテンプテーション2: its own backlog look.
     kimaten2: bool,
     /// ふゆから、くるる。: star scroll thumbs.
@@ -714,7 +724,10 @@ impl Screens {
                 }
                 areas
             },
-            savenote: if douk {
+            family: crate::games::apeiria::system::Tables::of(assets.game().title),
+            savenote: if douk
+                || crate::games::apeiria::system::Tables::of(assets.game().title).is_some()
+            {
                 area_file(assets, "savenote.area")
             } else {
                 Vec::new()
@@ -1287,7 +1300,7 @@ impl Screens {
     /// rectangle (the clear button) carries the id of the confirm button
     /// in the game's data, so a click there confirms.
     pub fn dialog_areas(&self, d: &Dialog) -> &[Area] {
-        if self.douk && d.commenting && !self.savenote.is_empty() {
+        if (self.douk || self.family.is_some()) && d.commenting && !self.savenote.is_empty() {
             &self.savenote
         } else {
             &self.dialog
@@ -1301,8 +1314,16 @@ impl Screens {
         ui: &Ui,
         d: &Dialog,
         font: Option<&crate::games::doukyuusei::window::Font>,
+        text: Option<&TextRenderer>,
     ) -> Result<()> {
         use dialog_ids::*;
+        if let Some(tables) = self.family {
+            use crate::games::apeiria::system::savenote;
+            let sheet = assets.image(savenote::DIALOG_SHEET)?;
+            let areas = self.dialog_areas(d);
+            savenote::draw(canvas, &sheet, ui, tables, d, areas, text);
+            return Ok(());
+        }
         if self.douk {
             let sheet = self.sheet(assets, "dialog_p.akb")?;
             let state = |id| ui.state(Button::Dialog(id), true, false) as u32;
@@ -1650,6 +1671,7 @@ mod tests {
             backlog: Vec::new(),
             dialog: vec![a(0, 718, 545, 940, 618), a(1, 979, 545, 1201, 618)],
             savenote,
+            family: None,
             help: None,
             kimaten2: false,
             stars: false,

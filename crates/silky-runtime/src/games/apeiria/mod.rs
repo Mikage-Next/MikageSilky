@@ -19,6 +19,7 @@ pub mod shake;
 pub mod slide;
 pub mod slides;
 pub mod staff;
+pub mod system;
 pub mod ui;
 pub mod vo;
 

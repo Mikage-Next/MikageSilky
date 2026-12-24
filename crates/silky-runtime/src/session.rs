@@ -108,7 +108,7 @@ pub struct Session {
     /// Shown messages, oldest first.
     pub(crate) log: Vec<LogEntry>,
     /// Marked voices still to play from the backlog.
-    voice_queue: VecDeque<String>,
+    pub(crate) voice_queue: VecDeque<String>,
     pub(crate) menus: Menus,
     /// きまぐれテンプテーション2's notebook, collection and costume screens.
     archive: Archive,
@@ -138,11 +138,11 @@ pub struct Session {
     /// `.vo` pictures still to come: clock time and picture.
     pub(crate) vo_steps: Vec<(u64, crate::games::fuyukuru::vo::Step)>,
     /// Thumbnail of the game as it was when a screen opened.
-    thumb: Option<Image>,
+    pub(crate) thumb: Option<Image>,
     /// The larger picture taken with it ([`Saves::with_cover`]).
     cover: Option<Image>,
     /// The backlog plays the marked voices one after another.
-    playing_marked: bool,
+    pub(crate) playing_marked: bool,
     /// きまぐれテンプテーション2's H mode, over the game.
     pub(crate) hmode: Option<crate::games::kimaten2::hmode::HMode>,
     /// 同級生 Remake's walking map: the input held and the time towards
@@ -159,6 +159,8 @@ pub struct Session {
     save_comment: String,
     /// 同級生 Remake's system menu screens.
     pub(crate) douk_system: Option<crate::games::doukyuusei::system::System>,
+    /// The system screens of 景の海のアペイリア's family.
+    pub(crate) ap_system: Option<crate::games::apeiria::system::System>,
     /// きまぐれテンプテーション's display mode and the requests for the
     /// player's window.
     pub(crate) k1_display: crate::games::kimaten1::display::DisplayState,
@@ -254,6 +256,7 @@ impl Session {
         let douk_system = (assets.game().title == silky_format::game::Title::Doukyuusei)
             .then(|| crate::games::doukyuusei::system::System::load(&assets, config.language).ok())
             .flatten();
+        let ap_system = crate::games::apeiria::system::System::load(&assets);
         let mut renderer = Renderer::new(text, config.language);
         renderer.set_title(assets.game().title);
         let rt = Runtime::new(assets, config);
@@ -310,6 +313,7 @@ impl Session {
             clicked: None,
             save_comment: String::new(),
             douk_system,
+            ap_system,
             k1_display: Default::default(),
         };
         s.restart()?;
@@ -437,7 +441,9 @@ impl Session {
             Some(t) => Some(t.clone()),
             None => self.scene_thumb().ok(),
         };
-        if slot == save::QUICK && (self.layout.is_kimaten1() || self.is_nanairo()) {
+        let keeps_quick =
+            self.layout.is_kimaten1() || self.is_nanairo() || self.ap_system.is_some();
+        if slot == save::QUICK && keeps_quick {
             saves.push_quick();
         }
         saves.write_with_comment(slot, state, thumb.as_ref(), comment)?;
@@ -450,7 +456,7 @@ impl Session {
 
     /// The game screen without the interface (but with a selection screen
     /// of きまぐれテンプテーション), as a save thumbnail.
-    fn scene_thumb(&mut self) -> Result<Image> {
+    pub(crate) fn scene_thumb(&mut self) -> Result<Image> {
         // きまぐれテンプテーション's selection screens are in the picture,
         // with the bar and the window as they show.
         let canvas = if self.k1_selection_up() {
@@ -463,9 +469,10 @@ impl Session {
             )?
         };
         let canvas = canvas.rasterize();
-        let size = match self.douk_system {
-            Some(_) => crate::games::doukyuusei::system::THUMB,
-            None => save::THUMB_SIZE,
+        let size = match (&self.douk_system, &self.ap_system) {
+            (Some(_), _) => crate::games::doukyuusei::system::THUMB,
+            (_, Some(_)) => crate::games::apeiria::system::saveload::THUMB,
+            _ => save::THUMB_SIZE,
         };
         let sized = |size| save::thumbnail_sized(&canvas.rgba, canvas.width, canvas.height, size);
         let cover = self.saves.as_ref().and_then(|s| s.cover_size());
@@ -475,7 +482,7 @@ impl Session {
 
     /// Writes the picture taken with the last thumbnail next to the save
     /// it was made for, where the frontend asked for one.
-    fn keep_cover(&self, saves: &Saves) {
+    pub(crate) fn keep_cover(&self, saves: &Saves) {
         if let Some(c) = &self.cover {
             if let Err(e) = saves.write_cover(c) {
                 eprintln!("{e}");
@@ -1326,9 +1333,12 @@ impl Session {
     pub fn text_input(&mut self, text: &str) {
         use crate::games::doukyuusei::savenote;
         let english = self.rt.config.language == Language::English;
+        let family = self.ap_system.is_some();
         if let Some(d) = self.dialog.as_mut().filter(|d| d.commenting) {
             d.preedit.clear();
-            if english {
+            if family {
+                crate::games::apeiria::system::savenote::type_text(&mut d.comment, text);
+            } else if english {
                 savenote::type_ascii(&mut d.comment, text);
             } else {
                 savenote::commit(&mut d.comment, text);
@@ -1373,8 +1383,14 @@ impl Session {
     /// goes in as the program does.
     pub fn paste(&mut self, text: &str) {
         use crate::games::doukyuusei::savenote;
+        let family = self.ap_system.is_some();
         if let Some(d) = self.dialog.as_mut().filter(|d| d.commenting) {
-            savenote::paste(&mut d.comment, text);
+            if family {
+                // Pasted text goes to the end, like typed text.
+                crate::games::apeiria::system::savenote::type_text(&mut d.comment, text);
+            } else {
+                savenote::paste(&mut d.comment, text);
+            }
             self.frame = None;
             return;
         }
@@ -1404,6 +1420,9 @@ impl Session {
         }
         if let Some(h) = &mut self.hmode {
             h.pointer_move(x, y);
+            return;
+        }
+        if self.family_drag(x, y) {
             return;
         }
         if let Some(Screen::Settings(SettingsScreen {
@@ -1666,6 +1685,11 @@ impl Session {
                 return;
             }
         }
+        if let Some(Button::Screen(id)) = self.ui.pressed {
+            if self.dialog.is_none() {
+                self.family_grab(id, x, y);
+            }
+        }
         if let (Some(Screen::Settings(s)), Some(Button::Screen(id))) =
             (&mut self.screen, self.ui.pressed)
         {
@@ -1787,6 +1811,9 @@ impl Session {
             if std::mem::take(&mut m.dragging) {
                 return Ok(());
             }
+        }
+        if self.dialog.is_none() && self.family_release() {
+            return Ok(());
         }
         if let Some(Screen::Settings(s)) = &mut self.screen {
             if s.dragging.take().is_some() {
@@ -2658,6 +2685,7 @@ impl Session {
             Some(Screen::Costume(c)) if c.script => {
                 self.press_archive(archive::costume_ids::BACK, 0, 0)?
             }
+            Some(Screen::FamilyMenu(_)) => self.family_close(),
             Some(_) => self.close_screen(),
             None => return Ok(false),
         }
@@ -2720,6 +2748,10 @@ impl Session {
     fn open_settings(&mut self) {
         if self.douk_system.is_some() {
             self.open_douk_settings(crate::games::doukyuusei::config::Page::System1);
+            return;
+        }
+        if self.ap_system.is_some() {
+            self.family_settings();
             return;
         }
         self.screen = Some(Screen::Settings(SettingsScreen {
@@ -2830,6 +2862,7 @@ impl Session {
         }
         let d = if up { -1 } else { 1 };
         match &mut self.screen {
+            Some(Screen::FamilyMenu(_) | Screen::FamilyLog(_)) => return self.family_wheel(up),
             Some(Screen::SaveLoad(s)) => s.scroll_by(d),
             Some(Screen::Settings(s)) => {
                 let max = self.menus.max_scroll(&mut self.rt.assets, s.page);
@@ -2890,6 +2923,15 @@ impl Session {
         {
             return;
         }
+        if self.ap_system.is_some() {
+            use crate::games::apeiria::system::session::page_of;
+            // The picture of a save shows the game, not an open page.
+            if self.screen.is_none() {
+                self.thumb = None;
+            }
+            self.family_open(page_of(mode));
+            return;
+        }
         let can_save = self.can_save_here() && self.saves.is_some();
         if mode == Mode::Save && !can_save {
             return;
@@ -2932,6 +2974,10 @@ impl Session {
         if self.douk_system.is_some()
             && self.open_after_fade(crate::games::doukyuusei::menu::Next::Backlog)
         {
+            return;
+        }
+        if self.ap_system.is_some() {
+            self.family_backlog(self.rt.system.settings.window_log);
             return;
         }
         // 同級生 Remake opens it at its room and map screens too.
@@ -3243,6 +3289,7 @@ impl Session {
             self.frame = None;
         }
         if d.commenting {
+            // Both kinds of save note blink every 300 ms.
             let on = crate::games::doukyuusei::savenote::caret_on(clock - d.opened.min(clock));
             if on != d.caret {
                 d.caret = on;
@@ -3277,6 +3324,11 @@ impl Session {
             }
             _ => {}
         }
+        // The family's pages slide out and fade first.
+        if matches!(self.screen, Some(Screen::FamilyMenu(_))) {
+            self.family_close();
+            return;
+        }
         // The original's screens fade out before they are gone.
         if self.screen_fades() {
             if !self.ui.screen_fx.is_some_and(|f| f.out) {
@@ -3294,7 +3346,7 @@ impl Session {
         self.finish_close();
     }
 
-    fn finish_close(&mut self) {
+    pub(crate) fn finish_close(&mut self) {
         self.screen = None;
         self.thumb = None;
         self.voice_queue.clear();
@@ -3304,6 +3356,7 @@ impl Session {
     }
 
     pub(crate) fn refresh_screen(&mut self) {
+        self.family_refresh();
         if let (Some(Screen::SaveLoad(s)), Some(saves)) = (&mut self.screen, &self.saves) {
             s.refresh(saves);
         }
@@ -3331,7 +3384,8 @@ impl Session {
             _ => false,
         };
         let douk = self.douk_system.is_some();
-        let commenting = douk && matches!(action, Action::Save(_));
+        let commenting = (douk || self.ap_system.is_some())
+            && matches!(action, Action::Save(_) | Action::SaveNew(_));
         // Overwriting starts with the old comment.
         let comment = match (&action, &self.saves) {
             (Action::Save(Some(slot)), Some(saves)) if commenting && !fresh => {
@@ -3438,6 +3492,11 @@ impl Session {
                 }
                 self.refresh_screen();
             }
+            Action::SaveNew(slot) => {
+                let comment = std::mem::take(&mut self.save_comment);
+                self.save_with_comment(&slot, comment)?;
+                self.refresh_screen();
+            }
             Action::Load(slot) => {
                 self.thumb = None;
                 self.load(&slot)?;
@@ -3505,6 +3564,7 @@ impl Session {
     fn press_screen(&mut self, id: i32, x: i32, y: i32) -> Result<()> {
         self.frame = None;
         match &self.screen {
+            Some(Screen::FamilyMenu(_) | Screen::FamilyLog(_)) => return self.family_press(id),
             Some(Screen::Settings(_)) => return self.press_settings(id, x, y),
             Some(Screen::Extras(_)) => return self.press_extras(id, x, y),
             Some(Screen::Archive(_) | Screen::Costume(_)) => return self.press_archive(id, x, y),
@@ -3634,7 +3694,13 @@ impl Session {
                     _ => {}
                 }
             }
-            Some(Screen::Settings(_) | Screen::Extras(_)) | None => {}
+            Some(
+                Screen::Settings(_)
+                | Screen::Extras(_)
+                | Screen::FamilyMenu(_)
+                | Screen::FamilyLog(_),
+            )
+            | None => {}
             Some(
                 Screen::Archive(_)
                 | Screen::Costume(_)
@@ -4240,6 +4306,7 @@ impl Session {
             return self.screens.hit_dialog(d, x, y);
         }
         match &self.screen {
+            Some(Screen::FamilyMenu(_) | Screen::FamilyLog(_)) => return self.family_hit(x, y),
             Some(Screen::SaveLoad(s)) => return self.screens.hit_save_load(s, x, y),
             Some(Screen::Backlog(b)) => return self.screens.hit_backlog(b, &self.log, x, y),
             Some(Screen::Settings(s)) => return self.menus.hit_settings(s, x, y).map(|h| h.0),
@@ -4452,6 +4519,7 @@ impl Session {
         self.tick_room_fx()?;
         self.room_return();
         self.tick_dialog();
+        self.family_tick(before)?;
         // The game's own pointer swaps its two frames every 300 ms.
         self.sync_cursor();
         if self.rt.cursor.shown()
@@ -4859,6 +4927,7 @@ impl Session {
     fn draw_frame(&mut self) -> Result<()> {
         if self.frame.is_none() {
             let mut frame = match &self.screen {
+                Some(Screen::FamilyMenu(_) | Screen::FamilyLog(_)) => self.family_frame()?,
                 Some(screen) => {
                     // The settings screen's window sample shows the game
                     // screen through it.
@@ -4884,6 +4953,8 @@ impl Session {
                     let text = self.renderer.text();
                     let assets = &mut self.rt.assets;
                     match screen {
+                        // Drawn above.
+                        Screen::FamilyMenu(_) | Screen::FamilyLog(_) => {}
                         Screen::SaveLoad(s) => self.screens.draw_save_load(
                             &mut c,
                             assets,
@@ -5006,8 +5077,15 @@ impl Session {
                     .douk_system
                     .as_ref()
                     .and_then(|s| s.font(&mut self.rt.assets));
-                self.screens
-                    .draw_dialog(&mut frame, &mut self.rt.assets, &self.ui, d, font)?;
+                let text = self.renderer.text();
+                self.screens.draw_dialog(
+                    &mut frame,
+                    &mut self.rt.assets,
+                    &self.ui,
+                    d,
+                    font,
+                    text,
+                )?;
             }
             self.nanairo_draw_panel(&mut frame);
             // The game's own pointer is above everything.
@@ -5057,7 +5135,7 @@ impl Session {
     }
 
     /// The game with its interface.
-    fn game_frame(&mut self) -> Result<Canvas> {
+    pub(crate) fn game_frame(&mut self) -> Result<Canvas> {
         {
             // The action menu takes the message window away.
             let window = !self.ui.window_hidden
