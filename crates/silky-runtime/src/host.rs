@@ -877,6 +877,13 @@ impl Runtime {
         vm.push(result);
     }
 
+    /// Whether a movie answers if it was cut short (`Movie.3` of
+    /// 景の海のアペイリア and 同級生 Remake: 0 when it ran to its end).
+    pub fn movie_answers_skip(&self) -> bool {
+        use silky_format::game::Title;
+        matches!(self.assets.game().title, Title::Apeiria | Title::Doukyuusei)
+    }
+
     /// Returns from a movie: `played` is false if it could not be shown.
     /// The scripts show the movie's still picture (and after the ending,
     /// the end card) when the result is 1.

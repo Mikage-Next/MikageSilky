@@ -113,7 +113,7 @@ Each call is written as it happens, so a crash loses none. The summary also coun
 | `--clock`, `--tick ADDR` | Write the game clock in milliseconds, or a frame counter read at ADDR, as each call's `tick` |
 | `--arm-after S` | Let the start-up run S seconds before the breakpoints go in |
 | `--shots DIR` | Folder for the `shot` action's screenshots (BMP, the window's client area) |
-| `--live FILE` | Where the calls go while the run lasts (default: the trace's name plus `.live`), one per line; lines starting with `#` are notes |
+| `--live FILE` | Where the calls go while the run lasts (default: the trace's name plus `.live`), one per line; lines starting with `#` are notes. Actions written to the same name plus `.do` while the game runs are carried out, see below |
 
 A plan is a JSON file. Each rule matches calls the way `diff --from` does (`Class`, `Class.sub` or a kind such as `message`, with an optional first argument after a colon) and runs its actions in order; `idle` runs when no call has come for that many milliseconds; `start` runs once at the start:
 
@@ -187,6 +187,16 @@ A route is a `<name>.route.json` beside its trace:
 
 `check` sees what `diff` sees. For a route that plays at random, `snap` takes `--replay` and the trace beside the route (`["--lines", "99999", "--replay", "roam-3.json"]`), see below. The original's calls carry no message text, and with `--leftovers` a call that lost its first arguments still matches, so a clean result says the same calls came in the same order, not that the screen is right.
 
+#### Steering a run by hand
+
+A run can stop at a screen the plan has no rule for. Instead of starting over, add a line of actions to the live file's name plus `.do`. The agent looks for new lines whenever the plan has nothing to do:
+
+```sh
+echo "shot where; click 640 201" >> original.json.live.do
+```
+
+Put what worked into the plan afterwards, so the run can be repeated.
+
 #### Playing at random, and replaying
 
 A plan written step by step gets through a fixed story. Free roaming, maps and menus have too many ways for that, so there the plan can play at random:
@@ -214,7 +224,7 @@ silky-run diff original.json run.json --ignore tick,script,pc \
     --skip message,smessage,options,choose,BackLog.3 --leftovers --max 5
 ```
 
-The replay stops where the trace has no answer (usually its end), where the two ask different things, or where no option gives the original's result. The answers taken from the trace agree by themselves, so a replay does not check which button gives which answer; compare pictures for that. It needs a trace with results, so the spec needs a `result` breakpoint.
+The replay stops where the trace has no answer (usually its end), where the two ask different things, or where no option gives the original's result. The answers taken from the trace agree by themselves, so a replay does not check which button gives which answer; compare pictures for that. It does not walk the hero either: on the walking map only the places he reached are taken over, so a scripted walk that starts from where he stands can take a different number of steps. It needs a trace with results, so the spec needs a `result` breakpoint.
 
 A replay skips the player's side: which button gives which answer, what lights up under the pointer, how a panel slides in. For that `silky-run play` plays the plan itself, clicks and all, and saves the same screenshots:
 
@@ -274,7 +284,7 @@ How far the original and `silky-run snap` have been compared this way:
 | --- | --- | --- | --- |
 | ふゆから、くるる。 (2026 build) | Start, first choice (first option), to the first run scene; movies off | 24,926 | A random sound, three wait loops |
 | 同級生 (2022 build) | Start to the hero's room at the first free roam | 1,229 | Nothing |
-| 同級生 (2022 build), with results | Played at random from the first free roam: 142 answers in rooms, on the town map, at the clock and in selections | 3,676 | Whether the opening movie counts as played |
+| 同級生 (2022 build), with results | Played at random from the first free roam: 142 answers in rooms, on the town map, at the clock and in selections | 3,676 | Nothing |
 | ふゆから、くるる。 (2026 build), with results | The first 6,000 calls | 5,372 | A random sound, three wait loops |
 | 景の海のアペイリア (2017 build), with results | The first 1,300 messages | 8,594 | A wait loop |
 | 景の海のアペイリア (2017 build) | Start to the beginning of `s0009.mes`; movies off | 56,225 | Two wait loops |

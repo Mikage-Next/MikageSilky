@@ -44,6 +44,8 @@ struct State {
     /// Breakpoint addresses in the running image.
     by_addr: HashMap<u32, Bp>,
     live: Mutex<Option<std::fs::File>>,
+    /// Actions written here while the game runs are carried out.
+    steer: Option<String>,
     shots: Option<String>,
     clock: bool,
     tick: Option<u32>,
@@ -546,6 +548,10 @@ fn key(vk: u8, down: bool) {
 
 fn action_thread() {
     let st = STATE.get().unwrap();
+    // How much of the steering file is done: what an earlier run left there
+    // is not for this one.
+    let left = st.steer.as_ref().and_then(|p| std::fs::metadata(p).ok());
+    let mut read = left.map_or(0, |m| m.len() as usize);
     let mut q = st.actions.lock().unwrap();
     // The idle rule waits for the window and the first call, so a long
     // start-up does not count as a stall.
@@ -567,10 +573,40 @@ fn action_thread() {
         // `hit` takes the queue while it holds the calls, so let go of the
         // queue before looking at them.
         drop(q);
-        let acts = idle(st);
+        let mut acts = steered(st, &mut read);
+        if acts.is_empty() {
+            acts = idle(st);
+        }
         q = st.actions.lock().unwrap();
         q.extend(acts);
     }
+}
+
+/// The actions of the lines added to the steering file since the last look
+/// (`read` bytes of it are done): someone watching the run plays along. The
+/// idle rule starts its wait again after them.
+fn steered(st: &State, read: &mut usize) -> Vec<Action> {
+    let Some(text) = st.steer.as_ref().and_then(|p| std::fs::read(p).ok()) else {
+        return Vec::new();
+    };
+    // Whole lines only: the last one may still be being written.
+    let new = text.get(*read..).unwrap_or_default();
+    let Some(end) = new.iter().rposition(|&b| b == b'\n') else {
+        return Vec::new();
+    };
+    *read += end + 1;
+    let mut acts = Vec::new();
+    for line in String::from_utf8_lossy(&new[..end]).lines() {
+        note(format!("#steer {line}"));
+        for a in line.split(';').map(str::trim).filter(|a| !a.is_empty()) {
+            match plan::parse_action(a) {
+                Ok(a) => acts.push(a),
+                Err(e) => note(format!("#steer error: {e}")),
+            }
+        }
+    }
+    st.inner.lock().unwrap().idled = Instant::now();
+    acts
 }
 
 /// The idle rule's actions, if it is time for them. Also ends a run that
@@ -742,6 +778,10 @@ fn start() -> Result<(), String> {
     let st = State {
         by_addr,
         live: Mutex::new(Some(live)),
+        steer: cfg
+            .get("live")
+            .and_then(Value::as_str)
+            .map(|p| format!("{p}.do")),
         shots: cfg.get("shots").and_then(Value::as_str).map(str::to_string),
         clock,
         tick: cfg

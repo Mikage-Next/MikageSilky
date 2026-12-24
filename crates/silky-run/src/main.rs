@@ -629,10 +629,17 @@ impl Replay {
 
     /// The original's answer to the last of the calls made so far: the
     /// result of its call of that name at the same place in their order.
+    /// `Game.20`, the walking map, is counted per command: how often the
+    /// map's timer commands run depends on where the hero stands, and a
+    /// replay does not walk him.
     fn answer(&self, made: &[silky_trace::Call]) -> Result<i32, String> {
         let last = made.last().ok_or("no call yet")?;
-        let n = made.iter().filter(|c| c.call == last.call).count();
-        let theirs = self.calls.get(&last.call).and_then(|c| c.get(n - 1));
+        let same = |c: &&silky_trace::Call| {
+            c.call == last.call && (c.call != "Game.20" || c.args.last() == last.args.last())
+        };
+        let n = made.iter().filter(same).count();
+        let theirs = self.calls.get(&last.call);
+        let theirs = theirs.and_then(|c| c.iter().filter(same).nth(n - 1));
         let place = format!("{} number {n}", last.call);
         let theirs = theirs.ok_or(format!("the trace has no {place}"))?;
         if !theirs.args.ends_with(&last.args) {
@@ -1695,7 +1702,8 @@ fn snap(
                 Some(Pause::Movie) => {
                     println!("movie {}", rt.movie.as_deref().unwrap_or("?"));
                     after_movie = rt.movie.clone();
-                    rt.answer_movie(vm, true)
+                    let answer = !rt.movie_answers_skip();
+                    rt.answer_movie(vm, answer)
                 }
                 None => {}
             },

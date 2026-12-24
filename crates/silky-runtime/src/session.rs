@@ -1461,7 +1461,8 @@ impl Session {
         }
         let hover = self.hit(x, y);
         if hover != self.ui.hover {
-            self.ui.hover = hover;
+            let from = std::mem::replace(&mut self.ui.hover, hover);
+            self.douk_hover_changed(from, x, y);
             self.frame = None;
             self.apeiria_preview();
             if let Some(DoukPanel::Name(n)) = &mut self.ui.panel {
@@ -1915,6 +1916,7 @@ impl Session {
             Some(b) if !self.ui.enabled(b) => Ok(()),
             Some(b) => {
                 self.k1_press_sound(b);
+                self.douk_unlight(b);
                 self.press(b)
             }
             None if self.state == State::Text && self.is_nanairo() => self.nanairo_text_click(),
@@ -2651,10 +2653,9 @@ impl Session {
         if let Some(play) = self.movie.take() {
             let layer = self.apeiria_movie_ended(&play.movie);
             self.nanairo_movie_ended(&play.movie);
-            // 景の海のアペイリア's movies answer whether they were cut short.
             let title = self.rt.assets.game().title;
             let answer = match title {
-                silky_format::game::Title::Apeiria => skipped,
+                _ if self.rt.movie_answers_skip() => skipped,
                 _ => !layer && (skipped || title != silky_format::game::Title::Doujin),
             };
             self.rt.answer_movie(&mut self.vm, answer);
@@ -3094,7 +3095,7 @@ impl Session {
             self.ui.side_menu = opening;
             return;
         }
-        let n = slide_passes(self.rt.system.settings.effect_scale());
+        let n = slide_passes(self.douk_effect_scale());
         self.ui.side_menu = true;
         self.ui.menu_anim = Some(MenuAnim {
             opening,
@@ -3319,7 +3320,7 @@ impl Session {
             _ => String::new(),
         };
         let fade = if douk {
-            crate::games::doukyuusei::menu::slide_passes(self.rt.system.settings.effect_scale())
+            crate::games::doukyuusei::menu::slide_passes(self.douk_effect_scale())
         } else {
             0
         };

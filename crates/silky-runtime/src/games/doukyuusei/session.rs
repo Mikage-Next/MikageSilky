@@ -173,11 +173,46 @@ impl Session {
             None => None,
         };
         if let Some((x, y)) = point {
+            let from = self.ui.hover;
             self.ui.hover = self.hit(x, y);
+            self.douk_hover_changed(from, x, y);
             self.sync_cursor();
             self.frame = None;
         }
         None
+    }
+
+    /// The pointer went from the button `from` to what is hovered now: a
+    /// clicked button lights up again, and the room's hint bar follows.
+    pub(crate) fn douk_hover_changed(&mut self, from: Option<Button>, x: i32, y: i32) {
+        if self.ui.unlit != self.ui.hover {
+            self.ui.unlit = None;
+        }
+        let Some(DoukPanel::Room(r)) = &self.ui.panel else {
+            return;
+        };
+        let line = |b: Option<Button>| match b? {
+            Button::Panel(id) => r.hint(Some(id)),
+            b @ Button::Bar(id) if self.ui.enabled(b) => {
+                crate::games::doukyuusei::menu::hint(id, self.ui.side_menu)
+            }
+            _ => None,
+        };
+        let on = self.ui.hover.is_some() || self.layout.douk_on_menu(&self.ui, x, y);
+        let line = r.hover_line(line(from), on.then(|| line(self.ui.hover)));
+        if let Some(DoukPanel::Room(r)) = &mut self.ui.panel {
+            r.line = line;
+        }
+    }
+
+    /// A click on a menu or room button: it shows as normal from here on.
+    pub(crate) fn douk_unlight(&mut self, b: Button) {
+        let room = matches!(&self.ui.panel, Some(DoukPanel::Room(_)));
+        let menu = matches!(b, Button::Bar(id)
+            if crate::games::doukyuusei::menu::BUTTONS.contains(&id));
+        if self.douk_system.is_some() && (menu || (room && matches!(b, Button::Panel(_)))) {
+            self.ui.unlit = Some(b);
+        }
     }
 
     /// Arrow keys on a 同級生 Remake selection: `Some` when one is up (the
@@ -458,22 +493,35 @@ impl Session {
             || self.ui.win_fx.is_some()
     }
 
+    /// The screen speed's factor for slides and fades. Held Ctrl jumps to
+    /// their last pass (recorded for the room and the menu).
+    pub(crate) fn douk_effect_scale(&self) -> f32 {
+        if self.ctrl_held {
+            0.0
+        } else {
+            self.rt.system.settings.effect_scale()
+        }
+    }
+
     /// Starts a slide of the room (see [`crate::games::doukyuusei::room::Fx`]).
     /// The hint bar keeps the line it shows while it slides away; `then` is
     /// what the slide hands the script when it ends the room.
     pub(crate) fn room_slide(&mut self, step: room::Step, then: Option<i32>) {
-        let mut fx = room::Fx::new(step, self.ui.clock, self.rt.system.settings.effect_scale());
+        let mut fx = room::Fx::new(step, self.ui.clock, self.douk_effect_scale());
         fx.then = then;
         self.ui.room_away = false;
-        if let Some(DoukPanel::Room(r)) = &self.ui.panel {
+        if let Some(DoukPanel::Room(r)) = &mut self.ui.panel {
             let hover = match self.ui.hover {
                 Some(Button::Panel(id)) => Some(id),
                 _ => None,
             };
-            fx.hint = r.hint(hover);
+            let line = r.line.take();
+            fx.hint = if r.look { r.hint(hover) } else { line };
+            fx.lit = step == room::Step::HideBack && hover == Some(room::BACK);
         }
         self.ui.room_fx = Some(fx);
         self.ui.hover = None;
+        self.ui.unlit = None;
         self.frame = None;
     }
 
@@ -486,7 +534,7 @@ impl Session {
             self.ui.win_fx = Some(crate::games::doukyuusei::menu::WindowFx::new(
                 true,
                 self.ui.clock,
-                self.rt.system.settings.effect_scale(),
+                self.douk_effect_scale(),
                 Some(sys),
             ));
             self.ui.hover = None;
@@ -558,7 +606,7 @@ impl Session {
             self.ui.win_fx = Some(crate::games::doukyuusei::menu::WindowFx::new(
                 false,
                 self.ui.clock,
-                self.rt.system.settings.effect_scale(),
+                self.douk_effect_scale(),
                 None,
             ));
             self.ui.hover = None;
@@ -688,6 +736,7 @@ impl Session {
         if !fx.back {
             let (x, y) = self.ui.pointer;
             self.ui.hover = self.hit(x, y);
+            self.douk_hover_changed(None, x, y);
             self.sync_cursor();
         }
         Ok(())

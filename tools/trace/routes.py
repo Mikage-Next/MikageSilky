@@ -105,8 +105,9 @@ def check(route, folder, silky_run, out, accept):
          "--max", "100000", "--show", "100000"],
         capture_output=True, text=True,
     )
-    counts = re.search(r"compared (\d+) expected and (\d+) actual", diff.stdout)
-    if diff.returncode not in (0, 1) or not counts or counts[1] == "0":
+    counts = re.search(r"compared (\d+) expected|same: (\d+) calls", diff.stdout)
+    compared = counts and int(counts[1] or counts[2])
+    if diff.returncode not in (0, 1) or not compared:
         return False, [f"FAIL {route.title}: nothing compared", diff.stderr.strip()]
     # The runtime runs on after the original's last call, by as much as the
     # route's --lines go further. That is no difference.
@@ -125,7 +126,7 @@ def check(route, folder, silky_run, out, accept):
             left.remove(d)
         else:
             new.append(d)
-    head = (f"{route.title}: {counts[1]} calls, {len(found) - len(new)} known differences, "
+    head = (f"{route.title}: {compared} calls, {len(found) - len(new)} known differences, "
             f"{len(new)} new, {len(left)} gone, {time.monotonic() - start:.0f} s")
     lines = [("FAIL " if new else "ok   ") + head]
     for d in new[:5]:

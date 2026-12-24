@@ -167,6 +167,9 @@ pub struct Ui {
     /// Where the pointer last was.
     pub pointer: (i32, i32),
     pub pressed: Option<Button>,
+    /// 同級生 Remake: the menu or room button that was clicked last. It is
+    /// drawn as if the pointer were not on it until the pointer leaves it.
+    pub unlit: Option<Button>,
     /// Message window hidden by the player (right click or the hide
     /// button); any click shows it again.
     pub window_hidden: bool,
@@ -329,7 +332,7 @@ impl Ui {
             State::Disabled
         } else if self.pressed == Some(b) || active {
             State::Pressed
-        } else if self.hover == Some(b) {
+        } else if self.hover == Some(b) && self.unlit != Some(b) {
             State::Hover
         } else {
             State::Normal

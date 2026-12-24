@@ -652,7 +652,6 @@ impl Runtime {
                 };
                 town.reached = Some(town.tick(&input, &mut vm.raw).unwrap_or(0xffff));
                 self.refresh_town(&vm.bytes);
-                vm.push(0);
             }
             // The frame wait: a step's time since the last tick.
             26 => {
