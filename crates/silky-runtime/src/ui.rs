@@ -632,7 +632,8 @@ const CLOSE_SHEET: (u32, u32) = (737, 440);
 const ROUND_CELL: (u32, u32) = (41, 43);
 /// `mes_o.area` gives the close button relative to the window top.
 const CLOSE_AREA_TOP: i32 = 500;
-/// Buttons of ふゆから、くるる。's bar by `mes_o.area` id; three do other
+/// Buttons of the bar of ふゆから、くるる。 and the ring of
+/// 景の海のアペイリア by place; three do other
 /// things than their ids say elsewhere.
 fn bar_button(area: i32) -> i32 {
     match area {
@@ -1060,7 +1061,7 @@ impl Ring {
         for a in area::parse(&assets.data("mes_o.area")?)? {
             match a.id {
                 0 => buttons.push((bar::RING, a, 0)),
-                1..=11 => buttons.push((a.id - 1, a, a.id as u32 - 1)),
+                1..=11 => buttons.push((bar_button(a.id - 1), a, a.id as u32 - 1)),
                 256 => {
                     let mut a = a;
                     a.top += Self::WINDOW_TOP;
@@ -1089,15 +1090,16 @@ impl Ring {
     /// The sheet row of a button in its state.
     pub(crate) fn row(ui: &Ui, id: i32) -> u32 {
         let b = Button::Bar(id);
-        let active = match id {
-            bar::AUTO => ui.auto,
-            bar::SKIP => ui.skip,
-            _ => false,
-        };
-        ui.state(b, ui.enabled(b), active) as u32
+        ui.state(b, ui.enabled(b), bar_active(ui, id)) as u32
     }
 
-    fn draw(&self, canvas: &mut Canvas, assets: &mut Assets, ui: &Ui) -> Result<()> {
+    fn draw(
+        &self,
+        canvas: &mut Canvas,
+        assets: &mut Assets,
+        ui: &Ui,
+        text: Option<&TextRenderer>,
+    ) -> Result<()> {
         let balls = assets.image("menu_p00.akb")?;
         let (x, y) = Self::POS;
         let n = Self::BALL;
@@ -1128,7 +1130,43 @@ impl Ring {
             let (dx, dy) = Self::WAIT_POS;
             canvas.draw_part(&sheet, (x, y + h * frame, w, h), dx, dy, false, 255);
         }
+        let hover = self
+            .shown(ui)
+            .find(|(id, _, _)| ui.hover == Some(Button::Bar(*id)));
+        if let (Some(tr), Some(&(id, area, _)), false) = (text, hover, turning) {
+            if let Some(line) = Self::help(id) {
+                draw_help_balloon(
+                    canvas,
+                    &sheet,
+                    &HELP_APEIRIA,
+                    line,
+                    area,
+                    id == bar::HIDE,
+                    tr,
+                );
+            }
+        }
         Ok(())
+    }
+
+    /// The tooltip of a button.
+    fn help(id: i32) -> Option<&'static str> {
+        Some(match id {
+            bar::RING => "メニューの開閉をします",
+            bar::SAVE => "セーブ画面を開きます",
+            bar::LOAD => "ロード画面を開きます",
+            bar::QUICK_SAVE => "クイックセーブします",
+            bar::QUICK_LOAD => "クイックロードします",
+            bar::LOOP_VOICE => "音声をループ再生します",
+            bar::NEXT_CHOICE => "未読文章、選択肢又はシーンの\\始まりまでジャンプします",
+            bar::BACKLOG => "履歴を表示します",
+            bar::AUTO => "文章の自動再生を開始します",
+            bar::SKIP => "既読文章をスキップします",
+            bar::SKIP_ALL => "既読・未読両方スキップします",
+            bar::CONFIG => "環境設定を開きます",
+            bar::HIDE => "メッセージウィンドウを\\非表示にします",
+            _ => return None,
+        })
     }
 }
 
@@ -1842,18 +1880,14 @@ impl Kimaten2 {
             (
                 cell.area.left - text_w,
                 top,
-                (text_w, text_h + 30, (140, 796, 30, 30)),
+                (text_w, text_h + 30, art.point),
             )
         } else {
             let half = (text_w + 60) / 2;
             let quarter = half / 2;
             let x = cell.area.left + cell.area.width() as i32 / 2 - quarter - half;
             let top = cell.area.top - text_h - 45;
-            (
-                x,
-                top,
-                (half - 15 + quarter, text_h + 30, (140, 796, 30, 30)),
-            )
+            (x, top, (half - 15 + quarter, text_h + 30, art.point))
         };
         let key = (cols, text_h, point);
         let mut cache = self.balloon.lock().unwrap_or_else(|e| e.into_inner());
@@ -1895,18 +1929,25 @@ type BalloonPoint = (i32, i32, (u32, u32, u32, u32));
 struct BalloonArt {
     sheet: (u32, u32),
     step: i32,
+    /// Cell of the point under the balloon.
+    point: (u32, u32, u32, u32),
 }
 
 const HELP_KIMATEN2: BalloonArt = BalloonArt {
     sheet: (50, 736),
     step: 16,
+    point: (140, 796, 30, 30),
 };
 const HELP_FUYUKURU: BalloonArt = BalloonArt {
     sheet: (0, 744),
     step: 18,
+    point: (120, 804, 30, 30),
 };
-/// Point of the balloon of ふゆから、くるる。.
-const HELP_POINT: (u32, u32, u32, u32) = (120, 804, 30, 30);
+const HELP_APEIRIA: BalloonArt = BalloonArt {
+    sheet: (1190, 424),
+    step: 18,
+    point: (1220, 574, 30, 30),
+};
 
 /// A tooltip balloon put together from the pieces on `message_p.akb`:
 /// 30 pixel corners, `art.step` pixel edges and middle, then the point. The pieces
@@ -1972,6 +2013,61 @@ const HELP_BASELINE: f32 = 11.0;
 const BAR_HELP_SIZE: f32 = 16.0;
 const BAR_HELP_BASELINE: f32 = 14.0;
 
+/// A tooltip balloon with its text over a button, its point on the button;
+/// `aside`: the balloon ends at the button's left edge.
+fn draw_help_balloon(
+    canvas: &mut Canvas,
+    sheet: &Arc<silky_format::akb::Image>,
+    art: &BalloonArt,
+    text: &str,
+    area: Area,
+    aside: bool,
+    tr: &TextRenderer,
+) {
+    let advance = |c: char| {
+        if c.is_ascii() || ('\u{ff61}'..='\u{ff9f}').contains(&c) {
+            art.step / 2
+        } else {
+            art.step
+        }
+    };
+    let rows: Vec<&str> = text.split('\\').collect();
+    let widths = rows.iter().map(|l| l.chars().map(advance).sum::<i32>());
+    let text_w = widths.max().unwrap_or(0);
+    let text_h = art.step * rows.len() as i32;
+    let cols = (text_w + art.step - 1) / art.step;
+    let y = area.top - text_h - 45;
+    let (x, point_x) = if aside {
+        (area.left - text_w, text_w)
+    } else {
+        let half = (text_w + 60) / 2;
+        let quarter = half / 2;
+        let middle = area.left + area.width() as i32 / 2;
+        (middle - quarter - half, half + quarter - 15)
+    };
+    let img = balloon(sheet, art, cols, text_h, (point_x, text_h + 30, art.point));
+    let img = Arc::new(img);
+    canvas.draw_part(&img, (0, 0, img.width, img.height), x, y, false, 255);
+    for (i, l) in rows.iter().enumerate() {
+        let mut gx = x + 30;
+        let base = (y + 30 + art.step * i as i32) as f32 + BAR_HELP_BASELINE;
+        for c in l.chars() {
+            let mut buf = [0; 4];
+            let c1 = c.encode_utf8(&mut buf);
+            tr.draw_outlined(
+                canvas,
+                c1,
+                gx as f32,
+                base,
+                BAR_HELP_SIZE,
+                [255; 4],
+                [0, 0, 0, 200],
+            );
+            gx += advance(c);
+        }
+    }
+}
+
 impl Layout {
     pub fn is_kimaten2(&self) -> bool {
         self.kimaten2.is_some()
@@ -1985,7 +2081,17 @@ impl Layout {
     /// Whether the window has the button that jumps to the next unread text,
     /// selection or scene.
     pub fn jumps(&self) -> bool {
-        self.kimaten2.is_some() || self.k1.is_some() || self.is_fuyukuru()
+        self.kimaten2.is_some() || self.k1.is_some() || self.ring.is_some() || self.is_fuyukuru()
+    }
+
+    /// Whether the window buttons are the ring of 景の海のアペイリア.
+    pub fn has_ring(&self) -> bool {
+        self.ring.is_some()
+    }
+
+    /// Whether the jump button is grey where it would not jump.
+    pub fn greys_jump(&self) -> bool {
+        self.kimaten2.is_some() || self.ring.is_some() || self.is_fuyukuru()
     }
 
     pub fn is_doujin(&self) -> bool {
@@ -2578,7 +2684,12 @@ impl Layout {
             return k.draw(canvas, assets, ui, help);
         }
         if let Some(r) = &self.ring {
-            return r.draw(canvas, assets, ui);
+            return r.draw(
+                canvas,
+                assets,
+                ui,
+                text.filter(|_| ui.tooltips && !(ui.skip && ui.skip_all)),
+            );
         }
         if let Some(d) = &self.douk {
             return d.draw(canvas, assets, ui, true);
@@ -2718,49 +2829,15 @@ impl Layout {
         let Some(text) = lines.line(self.language, line) else {
             return;
         };
-        let art = &HELP_FUYUKURU;
-        let advance = |c: char| {
-            if c.is_ascii() || ('\u{ff61}'..='\u{ff9f}').contains(&c) {
-                art.step / 2
-            } else {
-                art.step
-            }
-        };
-        let rows: Vec<&str> = text.split('\\').collect();
-        let widths = rows.iter().map(|l| l.chars().map(advance).sum::<i32>());
-        let text_w = widths.max().unwrap_or(0);
-        let text_h = art.step * rows.len() as i32;
-        let cols = (text_w + art.step - 1) / art.step;
-        let y = area.top - text_h - 45;
-        let (x, point_x) = if id == bar::CLOSE {
-            (area.left - text_w, text_w)
-        } else {
-            let half = (text_w + 60) / 2;
-            let quarter = half / 2;
-            let middle = area.left + area.width() as i32 / 2;
-            (middle - quarter - half, half + quarter - 15)
-        };
-        let img = balloon(sheet, art, cols, text_h, (point_x, text_h + 30, HELP_POINT));
-        let img = Arc::new(img);
-        canvas.draw_part(&img, (0, 0, img.width, img.height), x, y, false, 255);
-        for (i, l) in rows.iter().enumerate() {
-            let mut gx = x + 30;
-            let base = (y + 30 + art.step * i as i32) as f32 + BAR_HELP_BASELINE;
-            for c in l.chars() {
-                let mut buf = [0; 4];
-                let c1 = c.encode_utf8(&mut buf);
-                tr.draw_outlined(
-                    canvas,
-                    c1,
-                    gx as f32,
-                    base,
-                    BAR_HELP_SIZE,
-                    [255; 4],
-                    [0, 0, 0, 200],
-                );
-                gx += advance(c);
-            }
-        }
+        draw_help_balloon(
+            canvas,
+            sheet,
+            &HELP_FUYUKURU,
+            text,
+            *area,
+            id == bar::CLOSE,
+            tr,
+        );
     }
 }
 

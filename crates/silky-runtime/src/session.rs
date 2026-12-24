@@ -1065,9 +1065,9 @@ impl Session {
     /// The jump button of きまぐれテンプテーション2 and
     /// ふゆから、くるる。 is grey while the message
     /// is unread, while a skip or jump runs, and in a scene replay
-    /// (variable H 69).
+    /// (variable H 69). So is the one of 景の海のアペイリア.
     fn refresh_jump_button(&mut self) {
-        let off = (self.layout.is_kimaten2() || self.layout.is_fuyukuru())
+        let off = self.layout.greys_jump()
             && (!self.rt.read_before || self.ui.skip || self.vm.var_h(69).int() != 0);
         if off != self.ui.jump_off {
             self.ui.jump_off = off;
@@ -4234,7 +4234,7 @@ impl Session {
         let before = self.ui.clock;
         self.ui.clock += ms;
         self.rt.jump_scene_skip = self.jump_running();
-        if self.layout.is_kimaten2() || self.layout.is_fuyukuru() {
+        if self.layout.greys_jump() {
             self.refresh_jump_button();
         }
         let voice = self.rt.voice_playing();
@@ -4375,7 +4375,7 @@ impl Session {
                 self.frame = None;
             }
         }
-        if self.layout.is_fuyukuru() {
+        if self.layout.is_fuyukuru() || self.layout.has_ring() {
             self.ui.no_quick = !self.ui.has_quick;
         }
         if self.layout.is_kimaten2() {

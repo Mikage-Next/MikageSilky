@@ -833,8 +833,14 @@ impl Runtime {
     fn apeiria_portrait(&mut self, c: &Call) -> Option<silky_vm::Result<Flow>> {
         let scene = &mut self.scene;
         match (c.sub, c.args.len()) {
-            // Leave the scene skip; nothing to do with it off.
-            (4 | 5, 0) => {}
+            // Scene start marker and scene end: a running jump of the
+            // ring's jump button stops.
+            (4 | 5, 0) => {
+                if self.jump_scene_skip {
+                    self.jump_scene_skip = false;
+                    self.jump_stopped = true;
+                }
+            }
             // Casablanca sets up the portrait window at start-up; nothing
             // to draw.
             (14, 0) => {}
