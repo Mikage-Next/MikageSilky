@@ -13,7 +13,7 @@ The Japanese package (`fuyukuru.exe` 1.0.0.0, or 1.0.1.0 with official update 1.
 - Window band drawn at the window opacity under the paper texture; 40 % transparent by default.
 - Settings page with the window sample (the game shows through it while the sample text types out). Star thumbs on the settings, backlog, save and music screens.
 - Backlog text with a black edge. Save rows: number, time to the second, title in orange; the Auto and Quick tabs appear only when loading. Help lines. Music volume and share of tracks heard.
-- Selections: bars built from three pieces of `message_p`, sized to the longest choice, centred, 84 pixels apart above the window; white text over a shadow.
+- Selections: bars built from three pieces of `message_p`, sized to the longest choice, centred, 84 pixels apart above the window; white text over a shadow. At the first choice the bars sit on the same pixels as in the game.
 - With movies on (the default), the scripts ask for moving backgrounds of the running scenes (`Game.12` sub 10); the picture stands still here, as with movies off.
 - Effects: rule-mask wipes and screen dimming (sprite animations), snow, the future flash, pulse zoom, slash, white zoom flash, screen quake, character hops and swings (steps of 16 ms, the engine's sprite animation step), queued music that fades in over the time the script gives, and pictures that change while a voice line plays (`.vo` files).
 - Future flash: the picture shrinks away turning once every 16 frames, and comes back growing while its turns slow down.

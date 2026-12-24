@@ -39,3 +39,5 @@ The spec for this build:
   ]
 }
 ```
+
+With the movies off (`/Config/Movie/Play` 0) the scripts show a still in place of a movie, and some of those stills are not in the files: at the first run scene of `fk004a.mes` the script asks for `run00.akb`, there is only `RUN00.VSD`, and the program stops with "File open error". A trace past that point needs the movies on. The runtime goes on without the picture.

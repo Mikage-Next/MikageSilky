@@ -125,7 +125,9 @@ A plan is a JSON file. Each rule matches calls the way `diff --from` does (`Clas
 
 A rule fires at every match, or only at its `nth` match (then once, unless `times` says more); `times` caps how often it fires. `down` and `up` at the head of a rule take effect before the matched call runs, so Ctrl can be let go just before a call that must not be skipped; everything else runs on a thread of its own, in order.
 
-What to expect: Wine draws in software, so the frame rate stays low whatever the clock does. The faster clock shortens timed waits (on バタフライシーカー the logos took 205 calls instead of about 1,400), while text goes as fast as Ctrl skips it. Held Ctrl and a click whenever the run stalls took バタフライシーカー from the start to the first notebook (1,006 messages, 10,230 calls) in about two and a half minutes, with no one watching. Movies are best turned off in the game's configuration (and with `--xml` on the runtime's side), since Wine's movie player can stall.
+What to expect: Wine draws in software, so the frame rate stays low whatever the clock does. The faster clock shortens timed waits (on バタフライシーカー the logos took 205 calls instead of about 1,400), while text goes as fast as Ctrl skips it. A faster clock can also upset a program: 景の海のアペイリア crashed once while closing its DNA PC screen at `--speed 4` and got through at normal speed, which skipped text no slower. Held Ctrl and a click whenever the run stalls took バタフライシーカー from the start to the first notebook (1,006 messages, 10,230 calls) in about two and a half minutes, with no one watching. Movies are best turned off in the game's configuration (and with `--xml` on the runtime's side), since Wine's movie player can stall. With them off, though, some scripts ask for a picture the files do not have, and the program stops there: 同級生 at its opening movie ([engine-2022](builds/engine-2022.md)), ふゆから、くるる。 at the first run scene ([engine-2026](builds/engine-2026.md)).
+
+The program only sees held Ctrl while its window has the focus, so a second game in the same Wine prefix slows the first to one line per idle click. To run two at once, give each its own `WINEPREFIX` and `DISPLAY`. Drawing takes most of the processor, though, so on four cores two games together are no faster than one after the other. A 1920x1080 game such as 同級生 fills the virtual screen, so its plan's coordinates hold only for the screen size it was written on (1600x1200 here).
 
 A trace of the original is worth keeping: once a route is recorded with the command that made it, later changes to the runtime are checked against the file alone, with `snap` and `diff`, and Wine is needed again only for a new route.
 
@@ -167,4 +169,12 @@ A handler that does not take all of a statement's values leaves the rest on the 
 
 `--leftovers` makes `diff` allow for this: an original call matches a runtime call of the same name when the original's arguments end with the runtime's (extra leading values on the original side only). Repeated blocks are counted once in the same way, so a call that gains one more leftover each time counts once.
 
-On ふゆから、くるる。 (2026 build), the probe and `silky-run snap` agree on every call from the start to the first lines of the story, except the logo's wait loop, which the runtime leaves at once because headless runs play no sound, the random sound, and the title menu's buttons reacting to the mouse. On 同級生 (2022 build) they agree from the start to the hero's room at the first free roam, apart from a value one call leaves on the stack (see the build page) and wait loops.
+How far the original and `silky-run snap` have been compared this way:
+
+| Game | Route | Calls compared | What differs |
+| --- | --- | --- | --- |
+| ふゆから、くるる。 (2026 build) | Start, first choice (first option), to the first run scene; movies off | 24,926 | A random sound, three wait loops |
+| 同級生 (2022 build) | Start to the hero's room at the first free roam | 1,229 | Nothing |
+| 景の海のアペイリア (2017 build) | Start to the beginning of `s0009.mes`; movies off | 56,225 | Two wait loops |
+
+The wait loops wait for a sound; the runtime leaves them at once because headless runs play none. The table counts engine calls with their arguments and order, after leaving out messages, options and (except on 同級生) `BackLog.3`, whose text only the runtime's trace carries. It says nothing of pictures or timing. The specs' `only` field drops the calls the engine repeats by itself, so `Voice.5` and the name calls are compared too.
