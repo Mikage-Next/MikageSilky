@@ -534,9 +534,14 @@ impl Renderer {
         x: i32,
     ) {
         let pos = (x, 498);
-        const CAP: u32 = 69;
+        // Left end of the plate and where its right end is on the sheet.
+        let koto = self.title == silky_format::game::Title::Kotonatsu;
+        let (cap, end) = if koto {
+            crate::games::kotonatsu::window::PLATE
+        } else {
+            (69, (81, 218))
+        };
         const PIECE: u32 = 14;
-        const END: (u32, u32) = (81, 218);
         const HEIGHT: u32 = 59;
         const ROW: u32 = 584;
         const MASK_ROW: u32 = 643;
@@ -544,10 +549,17 @@ impl Renderer {
         let Some(width) = self.text.as_ref().map(|t| t.width(name, NAME_SIZE)) else {
             return;
         };
-        let n = (width / PIECE as f32).ceil().max(0.0) as u32;
-        let mut pieces = vec![(0, CAP, 0)];
-        pieces.extend((0..n).map(|i| (CAP, PIECE, CAP + PIECE * i)));
-        pieces.push((END.0, END.1, CAP + PIECE * n));
+        // 言の葉舞い散る夏の風鈴: a piece for every byte of the name.
+        let n = if koto {
+            name.chars()
+                .map(|c| if (c as u32) < 0x100 { 1 } else { 2 })
+                .sum()
+        } else {
+            (width / PIECE as f32).ceil().max(0.0) as u32
+        };
+        let mut pieces = vec![(0, cap, 0)];
+        pieces.extend((0..n).map(|i| (cap, PIECE, cap + PIECE * i)));
+        pieces.push((end.0, end.1, cap + PIECE * n));
         for (sx, w, dx) in pieces {
             let x = pos.0 + dx as i32;
             let mask = self.tinted(parts, (sx, MASK_ROW, w, HEIGHT), rgb);
@@ -562,8 +574,13 @@ impl Renderer {
             canvas.draw_part(parts, (sx, ROW, w, HEIGHT), x, pos.1, false, 255);
         }
         if let Some(tr) = &self.text {
-            let (x, y) = (pos.0 + CAP as i32, pos.1 + 17);
-            tr.draw_line(canvas, name, x as f32, y as f32 + 21.0, NAME_SIZE, [255; 4]);
+            let (x, y) = (pos.0 + cap as i32, pos.1 + 17);
+            let (x, y) = (x as f32, y as f32 + 21.0);
+            if koto {
+                tr.draw_bold_outlined(canvas, name, x, y, NAME_SIZE, [255; 4]);
+            } else {
+                tr.draw_line(canvas, name, x, y, NAME_SIZE, [255; 4]);
+            }
         }
     }
 }

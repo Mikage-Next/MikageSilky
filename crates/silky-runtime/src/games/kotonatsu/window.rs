@@ -30,6 +30,12 @@ pub fn top(body: &str, s: f32) -> f32 {
 /// The window portrait: place and size of the part cut from the body.
 pub const PORTRAIT: (f32, f32, f32) = (-80.0, 380.0, 0.4);
 
+/// Left edge of the name plate while a portrait is up.
+pub const PLATE_ASIDE: i32 = 219;
+/// The name plate on `message_p.akb`: width of its left end, and place
+/// and width of its right end.
+pub const PLATE: (u32, (u32, u32)) = (86, (91, 218));
+
 /// The part of the body the portrait shows.
 pub fn portrait_window(body: &str) -> (u32, u32, u32, u32) {
     let (l, t) = match who(body) {

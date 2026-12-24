@@ -340,10 +340,12 @@ const K2_UNLOCK_TEXT_POS: (i32, i32) = (421, 266);
 /// place, and the buttons and check box at their areas' corners.
 const AP_DIALOG_SHEET: &str = "dialog_p.akb";
 const AP_DIALOG_SHADE: [u8; 4] = [0, 0, 0, 127];
-const AP_DIALOG_BOX: (u32, u32, u32, u32) = (565, 0, 498, 212);
-const AP_DIALOG_BOX_AT: (i32, i32) = (391, 254);
+/// The box on the sheet, its place, and the question's place.
+type ApDialog = ((u32, u32, u32, u32), (i32, i32), (i32, i32));
+const AP_DIALOG_BOX: ApDialog = ((565, 0, 498, 212), (391, 254), (460, 301));
+/// The same of 言の葉舞い散る夏の風鈴.
+const KOTO_DIALOG_BOX: ApDialog = ((565, 0, 505, 184), (388, 207), (461, 238));
 const AP_DIALOG_QUESTION: (u32, u32, u32, u32) = (205, 0, 360, 40);
-const AP_DIALOG_QUESTION_AT: (i32, i32) = (460, 301);
 const AP_DIALOG_YES: Cells = Cells::new(0, 0, 94, 51, 51);
 const AP_DIALOG_NO: Cells = Cells::new(94, 0, 94, 51, 51);
 /// Rows: empty, hover, pressed, ticked.
@@ -375,11 +377,13 @@ fn draw_apeiria_dialog(
     use dialog_ids::*;
     let sheet = assets.image(AP_DIALOG_SHEET)?;
     canvas.fill(0, 0, canvas.width, canvas.height, AP_DIALOG_SHADE);
-    let (bx, by) = AP_DIALOG_BOX_AT;
-    canvas.draw_part(&sheet, AP_DIALOG_BOX, bx, by, false, 255);
+    let (part, (bx, by), (qx, qy)) = match assets.game().title {
+        silky_format::game::Title::Kotonatsu => KOTO_DIALOG_BOX,
+        _ => AP_DIALOG_BOX,
+    };
+    canvas.draw_part(&sheet, part, bx, by, false, 255);
     if let Some(row) = apeiria_question_row(d.action.question()) {
         let (x, y, w, h) = AP_DIALOG_QUESTION;
-        let (qx, qy) = AP_DIALOG_QUESTION_AT;
         canvas.draw_part(&sheet, (x, y + h * row, w, h), qx, qy, false, 255);
     }
     for a in areas {

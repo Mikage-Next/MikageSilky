@@ -14,6 +14,7 @@ pub mod mail_select;
 pub mod omake;
 pub mod panels;
 mod render;
+pub mod select;
 pub(crate) mod session;
 pub mod shake;
 pub mod slide;

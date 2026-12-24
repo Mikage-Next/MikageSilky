@@ -4202,10 +4202,15 @@ impl Session {
             }
             Button::Choice(i) => {
                 // バタフライシーカー: a click on a bar plays the OK sound.
-                if self.rt.assets.game().title.is_butterfly() && !self.ui.choices.is_empty() {
-                    let _ = self
-                        .rt
-                        .play_sound(crate::games::butterflyseeker::select::SOUND);
+                if (self.rt.assets.game().title.is_butterfly() || self.menus.is_apeiria())
+                    && !self.ui.choices.is_empty()
+                {
+                    let title = self.rt.assets.game().title;
+                    let _ = self.rt.play_sound(if title.is_butterfly() {
+                        crate::games::butterflyseeker::select::SOUND
+                    } else {
+                        crate::games::apeiria::select::sound(title)
+                    });
                 }
                 self.ui.choices.clear();
                 self.ui.choice_status.clear();

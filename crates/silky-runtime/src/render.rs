@@ -185,17 +185,18 @@ impl TextLayout {
                 edge: TextEdge::Outline,
                 cells: true,
             },
-            // 言の葉舞い散る夏の風鈴: 景の海のアペイリア's text box with lines
-            // 40 apart, as its scripts set.
+            // 言の葉舞い散る夏の風鈴: 景の海のアペイリア's text box with cells
+            // of 28 pixels and lines 40 apart, as its scripts set; the first
+            // line's glyphs are on rows 576..598 under Wine.
             Title::Kotonatsu => Self {
                 left: 152.0,
-                baseline: 601.0,
-                width: 26.0 * 28.3,
+                baseline: 596.0,
+                width: 30.0 * 28.0,
                 line: 40.0,
                 size: 24.0,
-                wide_advance: 28.3 / 24.0,
+                wide_advance: 28.0 / 24.0,
                 edge: TextEdge::Outline,
-                cells: false,
+                cells: true,
             },
             // Measured on PC screenshots of the Chinese patch and under
             // Wine: 24 pixel glyphs every 28 pixels from x = 180, lines 36
@@ -1308,14 +1309,23 @@ impl Renderer {
                         face.as_deref(),
                         scene.portrait_cheeks.as_deref(),
                     )?;
-                    let (x, y, s) = crate::games::apeiria::characters::PORTRAIT;
-                    let crop = crate::games::apeiria::characters::portrait_window(body);
+                    let ((x, y, s), crop) = if self.title == Title::Kotonatsu {
+                        use crate::games::kotonatsu::window;
+                        (window::PORTRAIT, window::portrait_window(body))
+                    } else {
+                        use crate::games::apeiria::characters;
+                        (characters::PORTRAIT, characters::portrait_window(body))
+                    };
                     let img = crate::games::apeiria::holo::cut(&img, crop, 255);
                     canvas.draw_scaled(&img, x, y, s);
                 }
                 // The plate makes room for a portrait from when one is set
                 // (Game.10 subs 6 and 13) until it goes (sub 11).
-                let plate_x = if scene.portrait.is_some() { 210 } else { 47 };
+                let plate_x = match (&scene.portrait, self.title) {
+                    (None, _) => 47,
+                    (_, Title::Kotonatsu) => crate::games::kotonatsu::window::PLATE_ASIDE,
+                    _ => 210,
+                };
                 if let Some(name) = &scene.speaker_name {
                     self.apeiria_name_plate(&mut canvas, &parts, name, rgb, alpha, plate_x);
                 }

@@ -687,7 +687,7 @@ fn bs_choice(h: crate::games::butterflyseeker::select::Hit) -> Button {
 
 /// Selection options of きまぐれテンプテーション2: bars of 692 x 76 on the
 /// sheet, rows by state. Their place on screen is provisional.
-const CHOICE_SHEET: (u32, u32) = (2, 440);
+const CHOICE_SHEET: (u32, u32) = (500, 600);
 const CHOICE_CELL: (u32, u32) = (692, 76);
 const CHOICE_LEFT: i32 = (1280 - 692) / 2;
 const CHOICE_CENTER_Y: i32 = 300;
@@ -1042,6 +1042,10 @@ pub struct Layout {
 pub(crate) struct Ring {
     /// (bar id, click area, sheet column).
     pub(crate) buttons: Vec<(i32, Area, u32)>,
+    /// The bars of its choice screens.
+    bars: &'static crate::games::apeiria::select::Bars,
+    /// The balloons of its tooltips.
+    help: &'static BalloonArt,
 }
 
 impl Ring {
@@ -1057,7 +1061,7 @@ impl Ring {
     /// tenth tick, 200 ms as measured under Wine.
     const WAIT_SHEET: (u32, u32) = (1280, 0);
     const WAIT_CELL: (u32, u32) = (76, 80);
-    const WAIT_POS: (i32, i32) = (1204, 642);
+    const WAIT_POS: (i32, i32) = (1204, 640);
     const WAIT_FRAME_MS: u64 = 200;
 
     fn load(assets: &Assets) -> Result<Self> {
@@ -1075,7 +1079,15 @@ impl Ring {
                 _ => {}
             }
         }
-        Ok(Self { buttons })
+        let title = assets.game().title;
+        Ok(Self {
+            buttons,
+            bars: crate::games::apeiria::select::Bars::of(title),
+            help: match title {
+                silky_format::game::Title::Kotonatsu => &HELP_KOTONATSU,
+                _ => &HELP_APEIRIA,
+            },
+        })
     }
 
     /// Buttons shown: only the ball and hide while the ring is folded.
@@ -1139,15 +1151,7 @@ impl Ring {
             .find(|(id, _, _)| ui.hover == Some(Button::Bar(*id)));
         if let (Some(tr), Some(&(id, area, _)), false) = (text, hover, turning) {
             if let Some(line) = Self::help(id) {
-                draw_help_balloon(
-                    canvas,
-                    &sheet,
-                    &HELP_APEIRIA,
-                    line,
-                    area,
-                    id == bar::HIDE,
-                    tr,
-                );
+                draw_help_balloon(canvas, &sheet, self.help, line, area, id == bar::HIDE, tr);
             }
         }
         Ok(())
@@ -1953,6 +1957,12 @@ const HELP_APEIRIA: BalloonArt = BalloonArt {
     point: (1220, 574, 30, 30),
 };
 
+const HELP_KOTONATSU: BalloonArt = BalloonArt {
+    sheet: (1356, 320),
+    step: 18,
+    point: (1386, 470, 30, 30),
+};
+
 /// A tooltip balloon put together from the pieces on `message_p.akb`:
 /// 30 pixel corners, `art.step` pixel edges and middle, then the point. The pieces
 /// replace what is under them, as the engine composes the balloon on its
@@ -2317,7 +2327,13 @@ impl Layout {
             }
             return select::hit(ui.choices.len(), ui.choice_page, x, y).map(bs_choice);
         }
-        if !ui.choices.is_empty() && self.kimaten2.is_none() && self.ring.is_none() {
+        if let (false, Some(r)) = (ui.choices.is_empty(), &self.ring) {
+            if let Some(b) = r.bars.hit(ui, x, y) {
+                return Some(b);
+            }
+            return r.hit(ui, x, y);
+        }
+        if !ui.choices.is_empty() && self.kimaten2.is_none() {
             let bars = ChoiceBars::new(&ui.choices);
             return (0..bars.count)
                 .find(|&i| {
@@ -2526,7 +2542,9 @@ impl Layout {
                     );
                 }
             }
-        } else if !ui.choices.is_empty() && self.kimaten2.is_none() && self.ring.is_none() {
+        } else if let (false, Some(r)) = (ui.choices.is_empty(), &self.ring) {
+            r.bars.draw(canvas, assets, ui, text)?;
+        } else if !ui.choices.is_empty() && self.kimaten2.is_none() {
             let sheet = assets.image("message_p.akb")?;
             let bars = ChoiceBars::new(&ui.choices);
             for (i, label) in ui.choices.iter().take(bars.count).enumerate() {
@@ -2548,12 +2566,7 @@ impl Layout {
             let n = ui.choices.len();
             for (i, label) in ui.choices.iter().enumerate() {
                 let state = ui.state(Button::Choice(i), true, false) as u32;
-                // きまぐれテンプテーション2: the same size of cell, lower
-                // on `message_p.akb` (provisional placement).
-                let (sx, sy) = match self.kimaten2 {
-                    Some(_) => (500, 600),
-                    None => CHOICE_SHEET,
-                };
+                let (sx, sy) = CHOICE_SHEET;
                 let (w, h) = CHOICE_CELL;
                 let top = choice_top(i, n);
                 canvas.draw_part(
