@@ -26,13 +26,20 @@ const USAGE: &str = "usage: silky-agent --exe PROGRAM --out TRACE.json [options]
   --ctrl             hold Ctrl from the start (skip)
   --speed F          run the program's clock F times as fast
   --seconds N        end the run after N real seconds (default 600)
+  --stall N          end the run after N real seconds without a call
+                     (default 240; 0: never)
+  --any-build        run even if the spec is for another build of the program
   --max-calls N      end the run after N calls
   --arm-after S      seconds before the breakpoints go in
   --clock            write the game clock in ms as each call's tick
   --tick ADDR        read a frame counter at ADDR as each call's tick
   --shots DIR        folder for `shot NAME` screenshots (BMP)
   --live FILE        the live file (default: TRACE.json.live)
-  --game NAME        game name for the trace header";
+  --game NAME        game name for the trace header
+
+Exits with 0 when the run went as asked, 3 when it ended early (a crash, a
+message box, a stall, the program closing or time running out before the
+plan's stop) or recorded nothing, 1 when it could not start.";
 
 struct Opts {
     exe: String,
@@ -46,6 +53,8 @@ struct Opts {
     speed: f64,
     seconds: f64,
     max_calls: Option<u64>,
+    stall: f64,
+    any_build: bool,
     arm_after: f64,
     clock: bool,
     tick: Option<u32>,
@@ -69,6 +78,8 @@ fn parse_args() -> Result<Opts, String> {
         speed: 1.0,
         seconds: 600.0,
         max_calls: None,
+        stall: 240.0,
+        any_build: false,
         arm_after: 0.0,
         clock: false,
         tick: None,
@@ -91,6 +102,8 @@ fn parse_args() -> Result<Opts, String> {
             "--speed" => o.speed = v()?.parse().map_err(|_| "bad --speed")?,
             "--seconds" => o.seconds = v()?.parse().map_err(|_| "bad --seconds")?,
             "--max-calls" => o.max_calls = Some(v()?.parse().map_err(|_| "bad --max-calls")?),
+            "--stall" => o.stall = v()?.parse().map_err(|_| "bad --stall")?,
+            "--any-build" => o.any_build = true,
             "--arm-after" => o.arm_after = v()?.parse().map_err(|_| "bad --arm-after")?,
             "--clock" => o.clock = true,
             "--tick" => o.tick = Some(silky_agent::spec::parse_num(&v()?).ok_or("bad --tick")?),
@@ -198,12 +211,76 @@ unsafe fn entry_point(p: win::HANDLE, exe: &str) -> Result<(usize, usize), Strin
     Ok((base, base + entry_rva))
 }
 
-fn run(o: &Opts) -> Result<(), String> {
-    let spec = o.spec.as_deref().map(read_json).transpose()?;
-    if let Some(s) = &spec {
-        silky_agent::spec::Spec::parse(s)?;
+/// How a run ended.
+struct End {
+    how: String,
+    /// It went as asked.
+    good: bool,
+}
+
+/// Judges the end from the live file's `end` note (`asked` when the agent
+/// was told to stop), the program's exit code and whether the plan waits
+/// for a call to stop at.
+fn judge(note: Option<&str>, code: u32, timed_out: bool, has_stop: bool) -> End {
+    let end = |how: String, good| End { how, good };
+    match note {
+        Some(n) if n.starts_with("stop ") || n.starts_with("max-calls ") => end(n.into(), true),
+        Some(n) if n != "asked" => end(n.into(), false),
+        _ if timed_out => end(
+            if has_stop {
+                "time limit, before the plan's stop".into()
+            } else {
+                "time limit".into()
+            },
+            !has_stop,
+        ),
+        _ if code >> 28 == 0xC => end(format!("CRASHED ({code:#x})"), false),
+        _ => end(
+            if has_stop {
+                format!("the program closed (code {code}) before the plan's stop")
+            } else {
+                format!("the program closed (code {code})")
+            },
+            !has_stop && code == 0,
+        ),
     }
+}
+
+/// SHA-256 of the program, checked against the spec's.
+fn check_build(o: &Opts, spec: Option<&silky_agent::spec::Spec>) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let data = std::fs::read(&o.exe).map_err(|e| format!("{}: {e}", o.exe))?;
+    let hash: String = Sha256::digest(&data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if let Some(s) = spec {
+        if !s.sha256.is_empty() && !s.sha256.contains(&hash) && !o.any_build {
+            return Err(format!(
+                "the spec {:?} is for another build: the program's SHA-256 is {hash}, \
+                 the spec's {} (--any-build runs it anyway)",
+                s.name,
+                s.sha256.join(" or ")
+            ));
+        }
+    }
+    Ok(hash)
+}
+
+/// Whether the run went as asked.
+fn run(o: &Opts) -> Result<bool, String> {
+    let spec = o.spec.as_deref().map(read_json).transpose()?;
+    let parsed = spec
+        .as_ref()
+        .map(silky_agent::spec::Spec::parse)
+        .transpose()?;
+    let hash = check_build(o, parsed.as_ref())?;
     let plan = build_plan(o)?;
+    let has_stop = {
+        use silky_agent::plan::{Action, Plan};
+        let p = Plan::parse(&plan)?;
+        p.rules.iter().any(|r| r.actions.contains(&Action::Stop))
+    };
     let live = o.live.clone().unwrap_or_else(|| format!("{}.live", o.out));
     let cfg_path = format!("{}.agent.json", o.out);
     let _ = std::fs::remove_file(&live);
@@ -218,6 +295,7 @@ fn run(o: &Opts) -> Result<(), String> {
         "clock_hooks": o.clock,
         "tick": o.tick,
         "max_calls": o.max_calls,
+        "stall": (o.stall * 1000.0) as u64,
         "arm_after": (o.arm_after * 1000.0) as u64,
         "shots": o.shots,
         "stop_event": event_name,
@@ -270,7 +348,7 @@ fn run(o: &Opts) -> Result<(), String> {
         }
         let proc = pi.process as win::HANDLE;
         let thread = pi.thread as win::HANDLE;
-        let kill = |msg: String| -> Result<(), String> {
+        let kill = |msg: String| -> Result<bool, String> {
             win::TerminateProcess(proc, 1);
             Err(msg)
         };
@@ -341,13 +419,13 @@ fn run(o: &Opts) -> Result<(), String> {
         win::ResumeThread(thread);
 
         let limit = Duration::from_secs_f64(o.seconds);
-        let mut how = "exited";
+        let mut timed_out = false;
         loop {
             if win::WaitForSingleObject(proc, 200) == win::WAIT_OBJECT_0 {
                 break;
             }
             if started.elapsed() >= limit {
-                how = "time limit";
+                timed_out = true;
                 win::SetEvent(stop);
                 if win::WaitForSingleObject(proc, 5000) != win::WAIT_OBJECT_0 {
                     win::TerminateProcess(proc, 0);
@@ -357,24 +435,29 @@ fn run(o: &Opts) -> Result<(), String> {
         }
         let mut code = 0;
         win::GetExitCodeProcess(proc, &mut code);
-        write_trace(o, spec.as_ref(), &live, how, started.elapsed())?;
+        write_trace(o, spec.as_ref(), &live, &hash, started.elapsed(), |n| {
+            judge(n, code, timed_out, has_stop)
+        })
     }
-    Ok(())
 }
 
 fn write_trace(
     o: &Opts,
     spec: Option<&Value>,
     live: &str,
-    how: &str,
+    hash: &str,
     took: Duration,
-) -> Result<(), String> {
+    judge: impl Fn(Option<&str>) -> End,
+) -> Result<bool, String> {
     let text = std::fs::read_to_string(live).unwrap_or_default();
     let mut calls = Vec::new();
     let mut notes = Vec::new();
     let mut fired: BTreeMap<String, u32> = BTreeMap::new();
     let mut unread = 0;
     let mut end = None;
+    let mut fault = None;
+    let mut shots: BTreeMap<String, u32> = BTreeMap::new();
+    let mut done = None;
     for line in text.lines() {
         if let Some(n) = line.strip_prefix('#') {
             if n.starts_with("fired ") {
@@ -386,8 +469,17 @@ fn write_trace(
                 if unread <= 20 {
                     notes.push(n.to_string());
                 }
-            } else if n.starts_with("end ") {
-                end = Some(n[4..].to_string());
+            } else if let Some(e) = n.strip_prefix("end ") {
+                // The first reason counts; the time limit may come on top.
+                end.get_or_insert(e.to_string());
+            } else if n.starts_with("fault ") {
+                fault = Some(n.to_string());
+            } else if n.starts_with("shot ") && !n.contains("failed") {
+                *shots
+                    .entry(n.split(" at ").next().unwrap_or(n).to_string())
+                    .or_default() += 1;
+            } else if let Some(d) = n.strip_prefix("done ") {
+                done = Some(d.to_string());
             } else if !n.starts_with("idle ") {
                 notes.push(n.to_string());
             }
@@ -395,7 +487,13 @@ fn write_trace(
             calls.push(line);
         }
     }
-    let end = end.unwrap_or_else(|| how.to_string());
+    // The agent's own count; without one (a crash) what was written.
+    let counts = done.unwrap_or_else(|| format!("{} calls, {unread} or more unread", calls.len()));
+    let End { how: mut end, good } = judge(end.as_deref());
+    if let (true, Some(f)) = (end.starts_with("CRASHED"), &fault) {
+        end = format!("{end}, last {f}");
+    }
+    let empty = spec.is_some() && calls.is_empty();
     let mut head = vec![
         format!(
             "spec {}",
@@ -408,9 +506,11 @@ fn write_trace(
             o.speed,
             if o.ctrl { ", ctrl held" } else { "" }
         ),
-        format!("ended: {end} after {:.0} s", took.as_secs_f64()),
+        format!("program sha256 {hash}"),
+        format!("ended: {end}, after {:.0} s", took.as_secs_f64()),
+        counts.clone(),
     ];
-    for (k, n) in &fired {
+    for (k, n) in fired.iter().chain(&shots) {
         head.push(format!("{k}: {n} times"));
     }
     head.extend(notes);
@@ -433,15 +533,17 @@ fn write_trace(
     let mut f = std::fs::File::create(&o.out).map_err(|e| format!("{}: {e}", o.out))?;
     f.write_all(s.as_bytes()).map_err(|e| e.to_string())?;
     println!(
-        "{} calls, {unread} unread, ended: {end}, {:.0} s, in {}",
-        calls.len(),
+        "{counts}, ended: {end}, {:.0} s, in {}",
         took.as_secs_f64(),
         o.out
     );
+    if empty {
+        println!("  NOTHING RECORDED: is the spec for this build, and its `only` right?");
+    }
     for (k, n) in &fired {
         println!("  {k}: {n}x");
     }
-    Ok(())
+    Ok(good && !empty)
 }
 
 fn main() {
@@ -452,8 +554,12 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(e) = run(&o) {
-        eprintln!("silky-agent: {e}");
-        std::process::exit(1);
+    match run(&o) {
+        Ok(true) => {}
+        Ok(false) => std::process::exit(3),
+        Err(e) => {
+            eprintln!("silky-agent: {e}");
+            std::process::exit(1);
+        }
     }
 }

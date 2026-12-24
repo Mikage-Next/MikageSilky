@@ -27,9 +27,13 @@ locale -a 2>/dev/null | grep -qi '^ja_JP.utf8$' || { locale-gen ja_JP.UTF-8 >/de
 # No sound card: a null ALSA device keeps DirectSound from failing.
 [ -f "$HOME/.asoundrc" ] || printf 'pcm.!default { type null }\nctl.!default { type hw card 0 }\n' >"$HOME/.asoundrc"
 
-if [ ! -e "/tmp/.X11-unix/X${display#:}" ]; then
+# The socket of a server that was killed stays behind, so ask its process.
+n=${display#:}
+screen_up() { pid=$(cat "/tmp/.X$n-lock" 2>/dev/null) && kill -0 $pid 2>/dev/null; }
+if ! screen_up; then
     say "starting Xvfb on $display"
-    (Xvfb "$display" -screen 0 1600x1200x24 >/dev/null 2>&1 &)
+    rm -f "/tmp/.X11-unix/X$n" "/tmp/.X$n-lock"
+    (setsid Xvfb "$display" -screen 0 1600x1200x24 >/dev/null 2>&1 &)
     sleep 1
 fi
 

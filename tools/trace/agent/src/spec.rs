@@ -4,6 +4,7 @@
 //! tools/trace/probe.py.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
@@ -377,6 +378,8 @@ pub struct Breakpoint {
     script: Option<Arg>,
     pc: Option<Expr>,
     only: Option<(Expr, HashSet<u32>)>,
+    /// Stops `only` left out.
+    pub left_out: AtomicU64,
     hold: Option<String>,
     join: Option<String>,
     drop: Option<String>,
@@ -475,6 +478,7 @@ impl Breakpoint {
             script: v.get("script").map(|a| Arg::parse(a, cp)).transpose()?,
             pc: expr("pc")?,
             only,
+            left_out: AtomicU64::new(0),
             hold: s("hold"),
             join: s("join"),
             drop: s("drop"),
@@ -501,6 +505,7 @@ impl Breakpoint {
         }
         if let Some((e, set)) = &self.only {
             if !set.contains(&eval(e, regs)?) {
+                self.left_out.fetch_add(1, Ordering::Relaxed);
                 return Ok(None);
             }
         }
@@ -568,6 +573,9 @@ impl Breakpoint {
 
 pub struct Spec {
     pub name: String,
+    /// SHA-256 of the programs the addresses are for; empty when the spec
+    /// does not say.
+    pub sha256: Vec<String>,
     pub image_base: u32,
     pub breakpoints: Vec<Breakpoint>,
 }
@@ -583,7 +591,18 @@ impl Spec {
             .iter()
             .map(|b| Breakpoint::parse(b, cp, stack.as_ref()))
             .collect::<Result<Vec<_>, _>>()?;
+        let sha256 = match v.get("sha256") {
+            Some(Value::String(s)) => vec![s.to_ascii_lowercase()],
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_ascii_lowercase)
+                .collect(),
+            None | Some(Value::Null) => Vec::new(),
+            _ => return Err("sha256 must be a string or a list of strings".into()),
+        };
         Ok(Spec {
+            sha256,
             name: v
                 .get("name")
                 .and_then(Value::as_str)

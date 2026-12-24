@@ -19,7 +19,7 @@ pub mod win;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -46,6 +46,8 @@ struct State {
     tick: Option<u32>,
     max_calls: u64,
     arm_after: u64,
+    /// End the run after this many milliseconds without a call; 0: never.
+    stall: u64,
     start: Instant,
     stop_event: Option<String>,
     inner: Mutex<Inner>,
@@ -60,11 +62,19 @@ struct Inner {
     calls: u64,
     unread: u64,
     last_call: Instant,
+    /// When the idle rule last fired.
+    idled: Instant,
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
 static ARMED: AtomicBool = AtomicBool::new(false);
 static STOPPING: AtomicBool = AtomicBool::new(false);
+/// The thread that is reading a stop: its own faults (a spec that reads
+/// a bad address) are not the program's.
+static IN_HIT: AtomicU32 = AtomicU32::new(0);
+/// The address of the last fault noted, and how many were.
+static LAST_FAULT: AtomicU32 = AtomicU32::new(0);
+static FAULTS: AtomicU32 = AtomicU32::new(0);
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
 /// Threads that stepped over a breakpoint, and its address, to put back.
 static STEPPING: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
@@ -145,15 +155,47 @@ unsafe extern "system" fn veh(p: *mut win::EXCEPTION_POINTERS) -> i32 {
                 None => win::EXCEPTION_CONTINUE_SEARCH,
             }
         }
-        _ => win::EXCEPTION_CONTINUE_SEARCH,
+        code => {
+            fault(code, rec.address as u32);
+            win::EXCEPTION_CONTINUE_SEARCH
+        }
     }
 }
 
+/// Notes a fault in the program (bad memory access and the like). It may
+/// well handle it; the launcher shows the last one if the program then dies.
+fn fault(code: u32, addr: u32) {
+    const STACK_OVERFLOW: u32 = 0xC000_00FD;
+    if code >> 28 != 0xC
+        || code == STACK_OVERFLOW
+        || IN_HIT.load(Ordering::Relaxed) == unsafe { win::GetCurrentThreadId() }
+        || LAST_FAULT.swap(addr, Ordering::Relaxed) == addr
+        || FAULTS.fetch_add(1, Ordering::Relaxed) >= 100
+    {
+        return;
+    }
+    if let Some(st) = STATE.get() {
+        let n = st.inner.lock().unwrap().calls;
+        note(format!("#fault {code:#x} at {addr:#x}, after call {n}"));
+        flush(st);
+    }
+}
+
+/// Records the stop and writes it out at once, so a program that dies in
+/// the call leaves the call behind.
 fn hit(st: &State, index: usize, regs: &Regs) {
+    {
+        let mut inner = st.inner.lock().unwrap();
+        IN_HIT.store(unsafe { win::GetCurrentThreadId() }, Ordering::Relaxed);
+        record(st, &mut inner, index, regs);
+        IN_HIT.store(0, Ordering::Relaxed);
+    }
+    flush(st);
+}
+
+fn record(st: &State, inner: &mut Inner, index: usize, regs: &Regs) {
     let Some(spec) = &st.spec else { return };
     let bp = &spec.breakpoints[index];
-    let mut inner = st.inner.lock().unwrap();
-    let inner = &mut *inner;
     let call = match bp.record(regs, &mut inner.held) {
         Ok(Some(c)) => c,
         Ok(None) => return,
@@ -243,6 +285,53 @@ pub fn window() -> Option<win::HWND> {
     }
 }
 
+/// How long a message box may stand with no call before the run ends.
+const DIALOG_MS: u64 = 5000;
+
+unsafe extern "system" fn dialog_cb(h: win::HWND, out: isize) -> win::BOOL {
+    let mut pid = 0;
+    win::GetWindowThreadProcessId(h, &mut pid);
+    if pid == win::GetCurrentProcessId()
+        && win::IsWindowVisible(h) != 0
+        && win::window_class(h) == "#32770"
+    {
+        *(out as *mut win::HWND) = h;
+        return 0;
+    }
+    1
+}
+
+unsafe extern "system" fn text_cb(h: win::HWND, out: isize) -> win::BOOL {
+    if win::window_class(h).eq_ignore_ascii_case("static") {
+        let t = win::window_text(h);
+        if !t.trim().is_empty() {
+            (*(out as *mut Vec<String>)).push(t);
+        }
+    }
+    1
+}
+
+/// The title and text of a standard message box the program shows.
+fn dialog() -> Option<String> {
+    let mut h: win::HWND = std::ptr::null_mut();
+    unsafe {
+        win::EnumWindows(dialog_cb, &mut h as *mut _ as isize);
+        if h.is_null() {
+            return None;
+        }
+        let mut parts = vec![win::window_text(h)];
+        win::EnumChildWindows(h, text_cb, &mut parts as *mut _ as isize);
+        parts.retain(|p| !p.trim().is_empty());
+        Some(
+            parts
+                .join(": ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    }
+}
+
 fn lparam(x: i32, y: i32) -> isize {
     ((y as u32 & 0xFFFF) << 16 | (x as u32 & 0xFFFF)) as i32 as isize
 }
@@ -265,7 +354,7 @@ fn real_sleep(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }
 
-fn shot(dir: &str, name: &str) -> Result<String, String> {
+fn shot(dir: &str, name: &str) -> Result<(), String> {
     let h = window().ok_or("no window")?;
     unsafe {
         let mut r = win::RECT::default();
@@ -317,8 +406,7 @@ fn shot(dir: &str, name: &str) -> Result<String, String> {
         head.extend_from_slice(&[0; 24]);
         f.write_all(&head)
             .and_then(|_| f.write_all(&bits))
-            .map_err(|e| e.to_string())?;
-        Ok(path)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -384,7 +472,7 @@ fn run_action(st: &State, a: &Action) {
         Action::Wait(ms) => real_sleep(*ms as u64),
         Action::Shot(name) => match &st.shots {
             Some(dir) => match shot(dir, name) {
-                Ok(p) => note(format!("#shot {name} at call {calls}: {p}")),
+                Ok(()) => note(format!("#shot {name} at call {calls}")),
                 Err(e) => note(format!("#shot {name} failed: {e}")),
             },
             None => note("#shot without --shots".into()),
@@ -443,33 +531,97 @@ fn action_thread() {
         if !q.is_empty() {
             continue;
         }
-        let mut inner = st.inner.lock().unwrap();
-        let idle = inner
-            .plan
-            .as_ref()
-            .and_then(|p| p.idle_after.map(|a| (a, p.idle.clone())));
-        if let Some((after, acts)) = idle {
-            let quiet = inner.last_call.elapsed().as_millis() as f64;
-            if inner.calls > 0 && quiet >= after as f64 && !acts.is_empty() {
-                let n = inner.calls;
-                inner.lines.push(format!("#idle at call {n}"));
-                inner.last_call = Instant::now();
-                q.extend(acts);
-            }
-        }
+        // `hit` takes the queue while it holds the calls, so let go of the
+        // queue before looking at them.
+        drop(q);
+        let acts = idle(st);
+        q = st.actions.lock().unwrap();
+        q.extend(acts);
     }
 }
 
+/// The idle rule's actions, if it is time for them. Also ends a run that
+/// hangs: no call for `stall` milliseconds, or an error box on the screen.
+fn idle(st: &State) -> Vec<Action> {
+    let (calls, quiet) = {
+        let inner = st.inner.lock().unwrap();
+        (inner.calls, inner.last_call.elapsed().as_millis() as u64)
+    };
+    let end = if quiet >= DIALOG_MS && dialog().is_some() {
+        dialog().map(|t| format!("message box: {t}"))
+    } else if st.stall > 0 && quiet >= st.stall {
+        Some(format!("stalled: no call for {} s", quiet / 1000))
+    } else {
+        None
+    };
+    if let Some(why) = end {
+        note(format!("#end {why}"));
+        STOPPING.store(true, Ordering::SeqCst);
+        return Vec::new();
+    }
+    let mut inner = st.inner.lock().unwrap();
+    let Some((after, acts)) = inner
+        .plan
+        .as_ref()
+        .and_then(|p| p.idle_after.map(|a| (a, p.idle.clone())))
+    else {
+        return Vec::new();
+    };
+    if calls == 0
+        || acts.is_empty()
+        || inner.idled.elapsed().as_millis() < after as u128
+        || quiet < after as u64
+    {
+        return Vec::new();
+    }
+    inner.lines.push(format!("#idle at call {calls}"));
+    inner.idled = Instant::now();
+    acts
+}
+
 fn flush(st: &State) {
+    // The file first: two threads must not write their lines out of order.
+    let mut live = st.live.lock().unwrap();
     let lines = std::mem::take(&mut st.inner.lock().unwrap().lines);
     if lines.is_empty() {
         return;
     }
-    if let Some(f) = st.live.lock().unwrap().as_mut() {
+    if let Some(f) = live.as_mut() {
         let mut s = lines.join("\n");
         s.push('\n');
         let _ = f.write_all(s.as_bytes());
         let _ = f.flush();
+    }
+}
+
+/// The totals of the run.
+fn done_note(st: &State, inner: &Inner) -> String {
+    let left_out: u64 = st
+        .spec
+        .iter()
+        .flat_map(|s| &s.breakpoints)
+        .map(|b| b.left_out.load(Ordering::Relaxed))
+        .sum();
+    format!(
+        "#done {} calls, {} unread, {left_out} left out by the spec",
+        inner.calls, inner.unread
+    )
+}
+
+/// The program is closing by itself. Its other threads are gone, perhaps
+/// in the middle of a write, so take the locks only if they are free.
+fn closing() {
+    let Some(st) = STATE.get() else { return };
+    if STOPPING.load(Ordering::SeqCst) {
+        return;
+    }
+    if let (Ok(mut live), Ok(mut inner)) = (st.live.try_lock(), st.inner.try_lock()) {
+        let done = done_note(st, &inner);
+        inner.lines.push(done);
+        if let Some(f) = live.as_mut() {
+            let _ = f.write_all((inner.lines.join("\n") + "\n").as_bytes());
+        }
+        inner.lines.clear();
     }
 }
 
@@ -501,11 +653,8 @@ fn writer_thread() {
             st.wake.notify_all();
             // Let a stop that is being recorded finish, then end the program.
             std::thread::sleep(Duration::from_millis(50));
-            let (calls, unread) = {
-                let i = st.inner.lock().unwrap();
-                (i.calls, i.unread)
-            };
-            note(format!("#done {calls} calls, {unread} unread"));
+            let done = done_note(st, &st.inner.lock().unwrap());
+            note(done);
             flush(st);
             unsafe { win::TerminateProcess(win::GetCurrentProcess(), 0) };
         }
@@ -581,6 +730,7 @@ fn start() -> Result<(), String> {
             .and_then(Value::as_u64)
             .unwrap_or(u64::MAX),
         arm_after: cfg.get("arm_after").and_then(Value::as_u64).unwrap_or(0),
+        stall: cfg.get("stall").and_then(Value::as_u64).unwrap_or(0),
         start: Instant::now(),
         stop_event: cfg
             .get("stop_event")
@@ -598,6 +748,7 @@ fn start() -> Result<(), String> {
             calls: 0,
             unread: 0,
             last_call: Instant::now(),
+            idled: Instant::now(),
         }),
         actions: Mutex::new(start_actions.into()),
         wake: Condvar::new(),
@@ -621,7 +772,9 @@ fn start() -> Result<(), String> {
 /// Called by the loader.
 #[no_mangle]
 pub unsafe extern "system" fn DllMain(_module: usize, reason: u32, _reserved: usize) -> i32 {
-    if reason == 1 {
+    if reason == 0 {
+        closing();
+    } else if reason == 1 {
         if let Err(e) = start() {
             // The launcher reads this from the live file, or sees no file.
             if let Some(p) = win::env(CONFIG_ENV) {

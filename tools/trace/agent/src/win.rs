@@ -213,6 +213,9 @@ extern "system" {
 #[link(name = "user32")]
 extern "system" {
     pub fn EnumWindows(f: EnumFn, l: isize) -> BOOL;
+    pub fn EnumChildWindows(h: HWND, f: EnumFn, l: isize) -> BOOL;
+    pub fn GetClassNameW(h: HWND, buf: *mut u16, n: i32) -> i32;
+    pub fn InternalGetWindowText(h: HWND, buf: *mut u16, n: i32) -> i32;
     pub fn GetWindowThreadProcessId(h: HWND, pid: *mut DWORD) -> DWORD;
     pub fn IsWindowVisible(h: HWND) -> BOOL;
     pub fn IsWindow(h: HWND) -> BOOL;
@@ -256,6 +259,24 @@ extern "system" {
 /// A NUL-terminated UTF-16 copy of `s`.
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// # Safety
+/// `h` is a window handle, alive or not.
+pub unsafe fn window_class(h: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = GetClassNameW(h, buf.as_mut_ptr(), 64);
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// A window's text, without asking the thread that owns it.
+///
+/// # Safety
+/// `h` is a window handle, alive or not.
+pub unsafe fn window_text(h: HWND) -> String {
+    let mut buf = [0u16; 512];
+    let n = InternalGetWindowText(h, buf.as_mut_ptr(), 512);
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
 pub fn env(name: &str) -> Option<String> {
