@@ -19,6 +19,8 @@ pub const QUICK: &str = "quick";
 pub const QUICK_SLOTS: u32 = 10;
 /// Auto saves (`auto01`..) kept before the oldest is replaced.
 pub const AUTO_SLOTS: u32 = 10;
+/// File of the picture of the newest save.
+const COVER: &str = "cover.png";
 /// Thumbnail size.
 pub const THUMB_SIZE: (u32, u32) = (128, 72);
 
@@ -79,6 +81,8 @@ pub struct Saves {
     dir: PathBuf,
     /// Auto saves kept before the oldest is replaced.
     auto_slots: u32,
+    /// Size of the picture kept of the newest save, if one is.
+    cover: Option<(u32, u32)>,
 }
 
 impl Saves {
@@ -86,7 +90,30 @@ impl Saves {
         Self {
             dir: dir.into(),
             auto_slots: AUTO_SLOTS,
+            cover: None,
         }
+    }
+
+    /// Also keeps a picture of the newest save in this size, for a
+    /// frontend's list of games ([`Saves::cover`]).
+    pub fn with_cover(mut self, size: (u32, u32)) -> Self {
+        self.cover = Some(size);
+        self
+    }
+
+    /// The size [`Saves::with_cover`] asked for.
+    pub(crate) fn cover_size(&self) -> Option<(u32, u32)> {
+        self.cover
+    }
+
+    /// The picture of the newest save, if one was kept.
+    pub fn cover(&self) -> Option<Image> {
+        decode_png(&std::fs::read(self.dir.join(COVER)).ok()?)
+    }
+
+    pub(crate) fn write_cover(&self, picture: &Image) -> Result<()> {
+        let path = self.dir.join(COVER);
+        std::fs::write(&path, encode_png(picture)?).map_err(io_error(&path))
     }
 
     /// Keeps `n` auto saves instead of the usual [`AUTO_SLOTS`].

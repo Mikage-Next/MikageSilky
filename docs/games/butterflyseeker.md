@@ -86,6 +86,7 @@ silky-run snap <game folder> --lines 99999999 --plays 3 --path 1,0,0,0,1,0,0,0,0
 ## Not done yet
 
 - 1010 (writes a zero-filled file).
+- The game's own save, load, settings and backlog screens. Their buttons do nothing for now; the quick save and the auto save points work.
 - The extras: the mouse wheel and the arrow keys, which the original uses to turn pages and pictures; the click sounds, the colours of hover and the thumbnail animation of the scene mode are not checked against the original.
 - The staff roll has not been compared with the original's timing under Wine.
 - The runtime reports no engine call as undone on the long path above.

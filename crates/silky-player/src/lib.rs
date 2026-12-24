@@ -111,12 +111,27 @@ enum Output {
     Soft(softbuffer::Surface<Arc<Window>, Arc<Window>>),
 }
 
+/// A place in the window: x, y, width, height.
+pub type Rect = (u32, u32, u32, u32);
+
+/// A picture of the frontend's own, shown beside or over the game's at the
+/// window's own pixels. It is opaque.
+pub struct Patch {
+    /// Tells pictures apart: a changed picture takes a new number.
+    pub id: u64,
+    pub picture: Canvas,
+    pub at: (u32, u32),
+}
+
 /// A window and what draws into it.
 pub struct View {
     window: Arc<Window>,
     output: Output,
-    /// Where the game picture sits in the window: x, y, width, height.
-    rect: (u32, u32, u32, u32),
+    /// Where the game picture sits in the window.
+    rect: Rect,
+    /// The place the frontend gave the picture, instead of the middle.
+    place: Option<Rect>,
+    patches: Vec<Patch>,
 }
 
 impl View {
@@ -147,11 +162,13 @@ impl View {
                     .map_err(|e| anyhow::anyhow!("{e}"))?,
             ),
         };
-        let size = window.inner_size();
+        let size = full_size(&window);
         Ok(Self {
             window,
             output,
             rect: letterbox(size.width, size.height),
+            place: None,
+            patches: Vec::new(),
         })
     }
 
@@ -164,12 +181,32 @@ impl View {
         matches!(self.output, Output::Gpu(_))
     }
 
+    /// The size of the whole window, in its pixels.
+    pub fn size(&self) -> (u32, u32) {
+        let s = full_size(&self.window);
+        (s.width, s.height)
+    }
+
+    /// Puts the game picture (16:9) somewhere other than the middle of the
+    /// window, until the window changes size; `None` is the middle again.
+    pub fn set_place(&mut self, place: Option<Rect>) {
+        self.place = place;
+    }
+
+    /// The frontend's own pictures, drawn over the game in this order.
+    pub fn set_patches(&mut self, patches: Vec<Patch>) {
+        self.patches = patches;
+    }
+
     /// Fits the 16:9 picture to the window as it is now; the window's size,
     /// or `None` while it has none.
     pub fn layout(&mut self) -> Option<(NonZeroU32, NonZeroU32)> {
-        let size = self.window.inner_size();
-        let (w, h) = (NonZeroU32::new(size.width)?, NonZeroU32::new(size.height)?);
-        self.rect = letterbox(size.width, size.height);
+        let (width, height) = self.size();
+        let (w, h) = (NonZeroU32::new(width)?, NonZeroU32::new(height)?);
+        self.rect = match self.place {
+            Some(r) if r.0 + r.2 <= width && r.1 + r.3 <= height => r,
+            _ => letterbox(width, height),
+        };
         Some((w, h))
     }
 
@@ -183,13 +220,30 @@ impl View {
         let Some((w, h)) = self.layout() else {
             return Ok(());
         };
+        self.show(frame, w, h, self.rect)
+    }
+
+    /// Shows a picture over the whole window, for the frontend's own
+    /// screens; the patches are left out.
+    pub fn present_page(&mut self, page: &Canvas) -> Result<()> {
+        let Some((w, h)) = self.layout() else {
+            return Ok(());
+        };
+        self.patches.clear();
+        self.show(page, w, h, (0, 0, w.get(), h.get()))
+    }
+
+    fn show(&mut self, frame: &Canvas, w: NonZeroU32, h: NonZeroU32, rect: Rect) -> Result<()> {
         let (width, height) = (w.get(), h.get());
         match &mut self.output {
-            Output::Gpu(g) => g.present(frame, width, height, self.rect)?,
+            Output::Gpu(g) => g.present(frame, width, height, rect, &self.patches)?,
             Output::Soft(surface) => {
                 surface.resize(w, h).map_err(|e| anyhow::anyhow!("{e}"))?;
                 let mut buf = surface.buffer_mut().map_err(|e| anyhow::anyhow!("{e}"))?;
-                blit(frame, &mut buf, width, height, self.rect);
+                blit(frame, &mut buf, width, height, rect);
+                for p in &self.patches {
+                    patch(p, &mut buf, width, height);
+                }
                 buf.present().map_err(|e| anyhow::anyhow!("{e}"))?;
             }
         }
@@ -205,14 +259,26 @@ impl View {
     }
 }
 
+/// The whole window. On iOS winit's inner size leaves out the edges the
+/// system keeps clear, but the picture and the touches cover them.
+fn full_size(window: &Window) -> PhysicalSize<u32> {
+    if cfg!(target_os = "ios") {
+        window.outer_size()
+    } else {
+        window.inner_size()
+    }
+}
+
 /// How the player behaves on its platform.
 #[derive(Clone, Copy, Default)]
 pub struct Options {
     /// Draw and scale everything in software, without the GPU.
     pub software: bool,
-    /// Take touches as the pointer: a tap clicks, a second finger is a
-    /// right click; the system's back key is one too.
+    /// Take touches as the pointer: a tap clicks; the system's back key is
+    /// a right click. The frontend asks for typed text itself.
     pub touch: bool,
+    /// With `touch`, a second finger is a right click.
+    pub second_finger: bool,
     /// Stay in the event loop when the game ends or fails, for a frontend
     /// that goes on to something else ([`App::ended`]).
     pub keep_running: bool,
@@ -302,6 +368,36 @@ impl App {
         &mut self.session
     }
 
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    pub fn view_mut(&mut self) -> Option<&mut View> {
+        self.view.as_mut()
+    }
+
+    /// Hands the session something the frontend's own controls ask for (a
+    /// wheel step, a right click), as if it came from an input device.
+    pub fn act(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        f: impl FnOnce(&mut Session) -> silky_runtime::Result<()>,
+    ) {
+        if self.ended {
+            return;
+        }
+        let r = f(&mut self.session);
+        self.after_input(event_loop, r);
+    }
+
+    /// Lets go of the finger that is the pointer without a click: the
+    /// frontend took its movement for something else.
+    pub fn drop_touch(&mut self, event_loop: &ActiveEventLoop) {
+        if self.finger.take().is_some_and(|f| !f.cancelled) {
+            self.act(event_loop, |s| s.pointer_up(-1, -1));
+        }
+    }
+
     /// The game ended, was closed or failed.
     pub fn ended(&self) -> bool {
         self.ended
@@ -376,7 +472,7 @@ impl App {
                 self.session.pointer_move(p.0, p.1);
                 self.session.pointer_down(p.0, p.1)
             }
-            (TouchPhase::Started, Some(f)) if !f.cancelled => {
+            (TouchPhase::Started, Some(f)) if !f.cancelled && self.options.second_finger => {
                 // Let go of the first finger's press away from everything.
                 f.cancelled = true;
                 self.session
@@ -419,7 +515,7 @@ impl App {
         if let Some(v) = &self.view {
             // English types on the keyboard; only the other languages
             // use the input method.
-            let wants = self.session.wants_ime();
+            let wants = self.session.wants_ime() && !self.options.touch;
             if wants != self.ime {
                 self.ime = wants;
                 v.window.set_ime_allowed(wants);
@@ -761,6 +857,21 @@ fn clipboard_text() -> Option<String> {
 #[cfg(any(target_os = "android", target_os = "ios"))]
 fn clipboard_text() -> Option<String> {
     None
+}
+
+/// Copies a patch into the window buffer.
+fn patch(p: &Patch, buf: &mut [u32], w: u32, h: u32) {
+    let (x, y) = p.at;
+    let (pw, ph) = (p.picture.width, p.picture.height);
+    if pw == 0 || x + pw > w || y + ph > h {
+        return;
+    }
+    for (row, line) in p.picture.rgba.chunks_exact(pw as usize * 4).enumerate() {
+        let out = &mut buf[((y + row as u32) * w + x) as usize..][..pw as usize];
+        for (o, c) in out.iter_mut().zip(line.chunks_exact(4)) {
+            *o = (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32;
+        }
+    }
 }
 
 /// The largest 16:9 rectangle centred in a window.

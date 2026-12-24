@@ -139,6 +139,8 @@ pub struct Session {
     pub(crate) vo_steps: Vec<(u64, crate::games::fuyukuru::vo::Step)>,
     /// Thumbnail of the game as it was when a screen opened.
     thumb: Option<Image>,
+    /// The larger picture taken with it ([`Saves::with_cover`]).
+    cover: Option<Image>,
     /// The backlog plays the marked voices one after another.
     playing_marked: bool,
     /// きまぐれテンプテーション2's H mode, over the game.
@@ -285,6 +287,7 @@ impl Session {
             log: Vec::new(),
             voice_queue: VecDeque::new(),
             thumb: None,
+            cover: None,
             playing_marked: false,
             menus,
             archive,
@@ -438,6 +441,7 @@ impl Session {
             saves.push_quick();
         }
         saves.write_with_comment(slot, state, thumb.as_ref(), comment)?;
+        self.keep_cover(&saves);
         self.k1_saved(slot);
         self.ui.has_saves = true;
         self.ui.has_quick |= slot == save::QUICK;
@@ -463,12 +467,20 @@ impl Session {
             Some(_) => crate::games::doukyuusei::system::THUMB,
             None => save::THUMB_SIZE,
         };
-        Ok(save::thumbnail_sized(
-            &canvas.rgba,
-            canvas.width,
-            canvas.height,
-            size,
-        ))
+        let sized = |size| save::thumbnail_sized(&canvas.rgba, canvas.width, canvas.height, size);
+        let cover = self.saves.as_ref().and_then(|s| s.cover_size());
+        self.cover = cover.map(sized);
+        Ok(sized(size))
+    }
+
+    /// Writes the picture taken with the last thumbnail next to the save
+    /// it was made for, where the frontend asked for one.
+    fn keep_cover(&self, saves: &Saves) {
+        if let Some(c) = &self.cover {
+            if let Err(e) = saves.write_cover(c) {
+                eprintln!("{e}");
+            }
+        }
     }
 
     /// Writes an auto save of the last message (when a selection comes
@@ -483,6 +495,7 @@ impl Session {
             .write(&saves.next_auto_slot(), state, thumb.as_ref())
             .is_ok()
         {
+            self.keep_cover(&saves);
             self.ui.has_saves = true;
         }
     }
@@ -4769,6 +4782,27 @@ impl Session {
     /// The current frame at output size (see
     /// [`Session::set_output_height`]), RGBA.
     pub fn frame(&mut self) -> Result<&Canvas> {
+        match self.draw_frame() {
+            // A game whose own save, log or settings screen is not done
+            // has none of the shared one's pictures: that closes again
+            // and the game goes on.
+            Err(crate::Error::Missing(name))
+                if matches!(
+                    self.screen,
+                    Some(Screen::SaveLoad(_) | Screen::Backlog(_) | Screen::Settings(_))
+                ) =>
+            {
+                eprintln!("this screen is not done for this game: {name} is missing");
+                self.close_screen();
+                self.draw_frame()?;
+            }
+            other => other?,
+        }
+        Ok(self.frame.as_ref().unwrap())
+    }
+
+    /// Draws the current frame, unless it is there already.
+    fn draw_frame(&mut self) -> Result<()> {
         if self.frame.is_none() {
             let mut frame = match &self.screen {
                 Some(screen) => {
@@ -4945,7 +4979,7 @@ impl Session {
                 frame.present()
             });
         }
-        Ok(self.frame.as_ref().unwrap())
+        Ok(())
     }
 
     /// The game while its message window fades away or back in.
