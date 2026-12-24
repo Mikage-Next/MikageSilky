@@ -60,6 +60,7 @@ The spec for this build:
 ```json
 {
   "name": "apeiria 1.0.3.0 (2017)",
+  "sha256": "dba4857ac6adb02b453a73694737124725bd4c91a9a7ecd60816fa7266e6317e",
   "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
   "breakpoints": [
     {"at": "0x49e103", "stack": true, "call": {"read": "eax", "names": {
@@ -94,6 +95,7 @@ The spec for this build:
 ```json
 {
   "name": "casablanca 1.0.0.0 (2017)",
+  "sha256": "4865b23597087c03a4dd7017ced9e5c48e8d4479c923705cd41bd91b4246d716",
   "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
   "breakpoints": [
     {"at": "0x49fa23", "stack": true, "call": {"read": "eax", "names": {
@@ -152,6 +154,7 @@ The spec for this build:
 ```json
 {
   "name": "kimaten 1.0.4.0 (2017)",
+  "sha256": "36148a0286bd9d31ceaec4323f4be987319bd759e68b5961c59c992b07b54700",
   "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
   "breakpoints": [
     {"at": "0x4a8673", "stack": true, "call": {"read": "eax", "names": {
@@ -181,6 +184,7 @@ The spec for this build:
 ```json
 {
   "name": "butterflyseeker 1.0.1.0 (2018)",
+  "sha256": "4eb6b44c84917f37e7e50bf1892ff71b5d91213d8a108bc1851e49929786790a",
   "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
   "breakpoints": [
     {"at": "0x49b073", "stack": true, "call": {"read": "eax", "names": {

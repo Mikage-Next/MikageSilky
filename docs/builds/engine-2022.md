@@ -31,6 +31,8 @@ The spec for this build:
 ```json
 {
   "name": "doukyuusei 1.0.4.0 (2022)",
+  "sha256": ["9c9841fbca3a422a36f7ddef696f6164b4206ff622ecdb5cc1b4f45c8b231451",
+             "aeff72975306c3f9f8dcfa6f0aa4206e1ef6d7c9c1aa518d7aa7ff67815a4a42"],
   "stack": {"vector": "[ebp-0xb8]", "size": 76, "kind": 0, "int": 4, "str": 12, "kinds": {"0": "int", "1": "str"}},
   "breakpoints": [
     {"at": "0x43fa7e", "stack": true, "call": {"read": "esi", "names": {

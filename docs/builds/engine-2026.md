@@ -28,6 +28,7 @@ The spec for this build:
 ```json
 {
   "name": "fuyukuru 1.0.1.0 (2026)",
+  "sha256": "eeaf1f25cfcc8105c0d0720a46266815c2bb3ee28696cc1374f863f8cdfdb707",
   "stack": {"vector": "[ebp-0x58]", "size": 76, "kind": 0, "int": 4, "str": 12, "kinds": {"0": "int", "1": "str"}},
   "breakpoints": [
     {"at": "0x42f941", "stack": true, "call": {"read": "esi", "names": {

@@ -87,7 +87,15 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
     --skip message,smessage,options,choose,BackLog.3 --leftovers
 ```
 
-`original.sh` takes Linux paths and hands them to `silky-agent.exe` as Wine paths; on Windows run `silky-agent.exe` with the same options. It prints one line when the run ends, with the number of calls, how it ended, and how often each rule fired; the same goes into the trace's `notes`.
+`original.sh` takes Linux paths and hands them to `silky-agent.exe` as Wine paths; on Windows run `silky-agent.exe` with the same options. It prints one line when the run ends, with the number of calls, how it ended, and how often each rule fired; the same goes into the trace's `notes`. Its exit code says whether the run can be trusted:
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The run ended as asked: a `stop`, `--until`, `--max-calls`, or the time was up with no stop asked for |
+| 3 | It ended early or recorded nothing: the program crashed (the fault is named), closed itself, put up a message box (its text is noted) or stalled, or the stop asked for never came |
+| 1, 2 | It could not start: no such file, another build of the program, no X server; wrong options |
+
+Each call is written as it happens, so a crash loses none. The summary also counts the calls that could not be read and those the spec's `only` left out.
 
 | Option | Meaning |
 | --- | --- |
@@ -96,6 +104,9 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
 | `--out`, `--game` | The trace to write; the game's name for its header |
 | `--plan FILE`, `--rule 'PATTERN=ACTIONS'`, `--idle 'MS=ACTIONS'` | What to press, and when (below) |
 | `--until PATTERN`, `--max-calls N`, `--seconds N` | End the run at the first matching call, after N calls, after N seconds (600 by default) |
+| `--stall N` | End the run after N seconds without a call (240; 0 never does) |
+| `--any-build` | Run a program whose SHA-256 is not the spec's |
+| `--no-draw` | Leave out the program's drawing (below) |
 | `--ctrl` | Hold Ctrl from the start, which skips text the program counts as read |
 | `--speed F` | Run the program's clock F times as fast |
 | `--clock`, `--tick ADDR` | Write the game clock in milliseconds, or a frame counter read at ADDR, as each call's `tick` |
@@ -122,14 +133,58 @@ A plan is a JSON file. Each rule matches calls the way `diff --from` does (`Clas
 | `wait MS` | Real milliseconds |
 | `shot NAME` | Save the window as `NAME.bmp` in `--shots` |
 | `speed F`, `stop`, `log TEXT` | Change the clock, end the run, write a note |
+| `draw on`, `draw off` | Turn the drawing back on, or off |
 
 A rule fires at every match, or only at its `nth` match (then once, unless `times` says more); `times` caps how often it fires. `down` and `up` at the head of a rule take effect before the matched call runs, so Ctrl can be let go just before a call that must not be skipped; everything else runs on a thread of its own, in order.
 
-What to expect: Wine draws in software, so the frame rate stays low whatever the clock does. The faster clock shortens timed waits (on バタフライシーカー the logos took 205 calls instead of about 1,400), while text goes as fast as Ctrl skips it. A faster clock can also upset a program: 景の海のアペイリア crashed once while closing its DNA PC screen at `--speed 4` and got through at normal speed, which skipped text no slower. Held Ctrl and a click whenever the run stalls took バタフライシーカー from the start to the first notebook (1,006 messages, 10,230 calls) in about two and a half minutes, with no one watching. Movies are best turned off in the game's configuration (and with `--xml` on the runtime's side), since Wine's movie player can stall. With them off, though, some scripts ask for a picture the files do not have, and the program stops there: 同級生 at its opening movie ([engine-2022](builds/engine-2022.md)), ふゆから、くるる。 at the first run scene ([engine-2026](builds/engine-2026.md)).
+Under Wine most of the time goes into drawing in software, and a trace needs none of it. `--no-draw` skips the program's draw calls and its `Present` (Direct3D 9 and 11), and the calls come out the same: バタフライシーカー to its first notebook took 52 seconds, 景の海のアペイリア to `s0009.mes` 390 seconds instead of 1,118. Before a `shot` the drawing comes back for a second and a half, enough for the program to draw a whole frame. To look at an effect while it runs, put `draw on` well before it, or leave `--no-draw` out.
 
-The program only sees held Ctrl while its window has the focus, so a second game in the same Wine prefix slows the first to one line per idle click. To run two at once, give each its own `WINEPREFIX` and `DISPLAY`. Drawing takes most of the processor, though, so on four cores two games together are no faster than one after the other. A 1920x1080 game such as 同級生 fills the virtual screen, so its plan's coordinates hold only for the screen size it was written on (1600x1200 here).
+What to expect: with the drawing on, the frame rate stays low whatever the clock does. The faster clock shortens timed waits (on バタフライシーカー the logos took 205 calls instead of about 1,400), while text goes as fast as Ctrl skips it. A faster clock can also upset a program: 景の海のアペイリア crashed once while closing its DNA PC screen at `--speed 4` and got through at normal speed, which skipped text no slower. Held Ctrl and a click whenever the run stalls took バタフライシーカー from the start to the first notebook (1,006 messages, 10,230 calls) in about two and a half minutes, with no one watching. Movies are best turned off in the game's configuration (and with `--xml` on the runtime's side), since Wine's movie player can stall. With them off, though, some scripts ask for a picture the files do not have, and the program stops there: 同級生 at its opening movie ([engine-2022](builds/engine-2022.md)), ふゆから、くるる。 at the first run scene ([engine-2026](builds/engine-2026.md)).
+
+The program only sees held Ctrl while its window has the focus, so a second game in the same Wine prefix slows the first to one line per idle click. To run two at once, give each its own `WINEPREFIX` and `DISPLAY`. With `--no-draw` two then run about as fast as one; with the drawing on they share the processor, and on four cores that is no faster than one after the other. A 1920x1080 game such as 同級生 fills the virtual screen, so its plan's coordinates hold only for the screen size it was written on (1600x1200 here).
 
 A trace of the original is worth keeping: once a route is recorded with the command that made it, later changes to the runtime are checked against the file alone, with `snap` and `diff`, and Wine is needed again only for a new route.
+
+### Checking every saved route
+
+```sh
+tools/trace/routes.py check  <traces> <game folders...>
+tools/trace/routes.py record <traces>/bs/boot-to-notebook1.route.json <game folder> --out new.json
+```
+
+`check` runs every route it finds below the traces folder on the runtime, several at a time, and compares each with the original's trace. No Wine is needed, and the four routes below take about two seconds together. A game folder may also be a folder that holds several; each route picks its game by the program's name and SHA-256, and is skipped when the game is not there. It prints one line per route:
+
+```text
+ok   apeiria/boot-to-s0009: 56225 calls, 2 known differences, 0 new, 0 gone, 1 s
+FAIL doukyuusei/boot-to-room: 1228 calls, 0 known differences, 1 new, 0 gone, 2 s
+    + Music.1(0, "room1.wav")
+```
+
+The exit code is 0 when every route that ran shows only its known differences, 1 when one shows a new one, 2 when none could run. After looking at the new differences and finding them right, `--accept` writes them to `<name>.known.txt`. `--only bs/` picks routes by name.
+
+A route is a `<name>.route.json` beside its trace:
+
+```json
+{
+ "trace": "boot-to-notebook1.json",
+ "program": {"name": "ButterflySeeker.exe", "sha256": "4eb6b44c..."},
+ "snap": ["--lines", "1010", "--xml", "/Config/Movie/Play=0"],
+ "diff": ["--ignore", "tick,script,pc,result", "--skip", "message,smessage,options,choose,BackLog.3", "--leftovers"],
+ "agent": ["--spec", "spec.json", "--plan", "plan.json", "--ctrl", "--no-draw", "--seconds", "300"],
+ "start": {
+  "replace": ["appdata/SilkysPlus/ButterflySeeker/Save"],
+  "files": {
+   "appdata/SilkysPlus/ButterflySeeker/ButterflySeeker_inst.xml": {"text": "inst.xml", "encoding": "cp932"},
+   "appdata/SilkysPlus/ButterflySeeker/Save/FLAG000": "FLAG000.blank",
+   "appdata/SilkysPlus/ButterflySeeker/Save/onemes.dat": {"size": 7500, "fill": 255}
+  }
+ }
+}
+```
+
+`record` runs the original on the route again. A run changes the game's saves, and the read marks decide what Ctrl skips, so it first puts the files of `start` in place: `game/` is the game folder, `appdata/` the prefix's `%APPDATA%`; a file is a copy of one beside the route, a text with `{game}` in it replaced by the game folder's Windows path, or `size` bytes of `fill`. The folders in `replace` are emptied first; saves that were not put there by `record` are moved aside, not deleted. Options after `--` go to the agent. It never writes over the saved trace: compare the new one with `diff` and copy it yourself.
+
+`check` sees what `diff` sees. The original's calls carry no message text, and with `--leftovers` a call that lost its first arguments still matches, so a clean result says the same calls came in the same order, not that the screen is right.
 
 ### The debugger probe
 
@@ -150,6 +205,7 @@ One breakpoint is enough for every engine call: the place in the engine's `nativ
 
 | Field | Meaning |
 | --- | --- |
+| `sha256` (top level) | SHA-256 of the program the spec is for, or a list of them. The agent does not start another build, whose addresses would be wrong |
 | `breakpoints[].at` | Address to stop at |
 | `breakpoints[].call` | The call's name, or `{"read": expr, "names": {"1": "Select", ...}}` to name it by a value read there |
 | `breakpoints[].stack` | `true`: the arguments are the values on the stack, the last one being the sub-command |

@@ -87,7 +87,15 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
     --skip message,smessage,options,choose,BackLog.3 --leftovers
 ```
 
-`original.sh` 接收 Linux 路径，转换成 Wine 路径交给 `silky-agent.exe`；在 Windows 上用同样的选项直接运行 `silky-agent.exe`。运行结束时它打印一行，包括调用数、结束原因，以及每条规则触发了几次；同样的内容写进记录的 `notes`。
+`original.sh` 接收 Linux 路径，转换成 Wine 路径交给 `silky-agent.exe`；在 Windows 上用同样的选项直接运行 `silky-agent.exe`。运行结束时它打印一行，包括调用数、结束原因，以及每条规则触发了几次；同样的内容写进记录的 `notes`。从退出码可以看出这次运行能不能用：
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 按要求结束：`stop`、`--until`、`--max-calls`，或者没有要求停在哪里、时间到了 |
+| 3 | 提前结束，或什么也没录到：程序崩溃（会写明错误）、自己关闭、弹出消息框（会记下文字）、停滞不动，或者要求的停止点一直没有出现 |
+| 1、2 | 没能启动：文件不存在、程序是另一个版本、没有 X 服务器；选项写错 |
+
+每个调用都是发生时就写入文件，所以崩溃也不会丢。那一行里还有没能读出的调用数，以及被 spec 的 `only` 去掉的调用数。
 
 | 选项 | 含义 |
 | --- | --- |
@@ -96,6 +104,9 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
 | `--out`、`--game` | 要写出的记录；写在文件头里的游戏名 |
 | `--plan FILE`、`--rule 'PATTERN=ACTIONS'`、`--idle 'MS=ACTIONS'` | 按什么、什么时候按（见下文） |
 | `--until PATTERN`、`--max-calls N`、`--seconds N` | 在第一个匹配的调用处、N 个调用后、N 秒后结束运行（默认 600） |
+| `--stall N` | N 秒没有调用就结束运行（默认 240；0 表示不限） |
+| `--any-build` | 程序的 SHA-256 与 spec 不同也照样运行 |
+| `--no-draw` | 省去程序的绘图（见下文） |
 | `--ctrl` | 从一开始就按住 Ctrl，快进程序认为已读的文本 |
 | `--speed F` | 让程序的时钟以 F 倍速走 |
 | `--clock`、`--tick ADDR` | 把游戏时钟（毫秒）或在 ADDR 读到的帧计数器写作每次调用的 `tick` |
@@ -122,14 +133,58 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
 | `wait MS` | 真实时间的毫秒 |
 | `shot NAME` | 把窗口保存为 `--shots` 中的 `NAME.bmp` |
 | `speed F`、`stop`、`log TEXT` | 改变时钟、结束运行、写一条注记 |
+| `draw on`、`draw off` | 重新打开或关闭绘图 |
 
 规则在每次匹配时触发，或只在第 `nth` 次匹配时触发（此时只一次，除非 `times` 另有规定）；`times` 限制触发次数。规则开头的 `down` 和 `up` 在匹配到的调用执行之前生效，所以可以在一个不能被快进的调用之前松开 Ctrl；其余动作在单独的线程上按顺序执行。
 
-可以预期的情况：Wine 用软件绘图，所以不管时钟多快，帧率都很低。加快时钟能缩短定时等待（在《バタフライシーカー》上，标志画面用了 205 个调用，而不是约 1,400 个），文本则是 Ctrl 快进多快就走多快。时钟太快也可能让程序出错：《景の海のアペイリア》在 `--speed 4` 下关闭 DNA PC 画面时崩溃过一次，正常速度下则顺利通过，而且快进文本并不更慢。按住 Ctrl，并在运行停滞时点击一下，约两分半钟就把《バタフライシーカー》从启动推进到第一个笔记本（1,006 条消息、10,230 个调用），全程无人看管。影片最好在游戏设置里关掉（运行时这边用 `--xml`），因为 Wine 的影片播放器可能卡住。不过关掉之后，有些脚本会要一张文件里没有的图，程序就停在那里：《同級生》停在片头影片处（见 [engine-2022](builds/engine-2022.zh-CN.md)），《ふゆから、くるる。》停在第一个奔跑场景（见 [engine-2026](builds/engine-2026.zh-CN.md)）。
+在 Wine 下，大部分时间花在软件绘图上，而记录调用用不到画面。`--no-draw` 跳过程序的绘制调用和 `Present`（Direct3D 9 和 11），录到的调用不变：《バタフライシーカー》到第一个笔记本只要 52 秒，《景の海のアペイリア》到 `s0009.mes` 从 1,118 秒减到 390 秒。`shot` 之前会恢复绘图一秒半，足够程序画出完整的一帧。要看进行中的效果，就提前足够久写上 `draw on`，或者不用 `--no-draw`。
 
-程序只有在自己的窗口有焦点时才认得按住的 Ctrl，所以在同一个 Wine 前缀里再开一个游戏，前一个就会慢到每次空闲点击才走一行。要同时跑两个，就给每个游戏单独的 `WINEPREFIX` 和 `DISPLAY`。不过绘图占了大部分处理器，四核机器上两个一起跑并不比先后跑快。《同級生》这样 1920x1080 的游戏会占满虚拟屏幕，所以计划里的坐标只对写它时的屏幕大小有效（这里是 1600x1200）。
+可以预期的情况：打开绘图时，不管时钟多快，帧率都很低。加快时钟能缩短定时等待（在《バタフライシーカー》上，标志画面用了 205 个调用，而不是约 1,400 个），文本则是 Ctrl 快进多快就走多快。时钟太快也可能让程序出错：《景の海のアペイリア》在 `--speed 4` 下关闭 DNA PC 画面时崩溃过一次，正常速度下则顺利通过，而且快进文本并不更慢。按住 Ctrl，并在运行停滞时点击一下，约两分半钟就把《バタフライシーカー》从启动推进到第一个笔记本（1,006 条消息、10,230 个调用），全程无人看管。影片最好在游戏设置里关掉（运行时这边用 `--xml`），因为 Wine 的影片播放器可能卡住。不过关掉之后，有些脚本会要一张文件里没有的图，程序就停在那里：《同級生》停在片头影片处（见 [engine-2022](builds/engine-2022.zh-CN.md)），《ふゆから、くるる。》停在第一个奔跑场景（见 [engine-2026](builds/engine-2026.zh-CN.md)）。
+
+程序只有在自己的窗口有焦点时才认得按住的 Ctrl，所以在同一个 Wine 前缀里再开一个游戏，前一个就会慢到每次空闲点击才走一行。要同时跑两个，就给每个游戏单独的 `WINEPREFIX` 和 `DISPLAY`。加上 `--no-draw`，两个一起跑时每个都和单独跑差不多快；打开绘图时它们要抢处理器，四核机器上并不比先后跑快。《同級生》这样 1920x1080 的游戏会占满虚拟屏幕，所以计划里的坐标只对写它时的屏幕大小有效（这里是 1600x1200）。
 
 原版的记录值得保存：一条路线录下来之后，连同生成它的命令，以后对运行时的改动只要用这个文件、配合 `snap` 和 `diff` 就能检查，只有新路线才需要再用 Wine。
+
+### 检查所有保存的路线
+
+```sh
+tools/trace/routes.py check  <记录目录> <游戏目录...>
+tools/trace/routes.py record <记录目录>/bs/boot-to-notebook1.route.json <游戏目录> --out new.json
+```
+
+`check` 在运行时上跑一遍记录目录下的所有路线（同时跑几条），逐条与原版的记录对照。不需要 Wine，下面四条路线一共约两秒。游戏目录也可以写成装着几个游戏的上级目录；每条路线按程序的文件名和 SHA-256 找自己的游戏，找不到就跳过。每条路线输出一行：
+
+```text
+ok   apeiria/boot-to-s0009: 56225 calls, 2 known differences, 0 new, 0 gone, 1 s
+FAIL doukyuusei/boot-to-room: 1228 calls, 0 known differences, 1 new, 0 gone, 2 s
+    + Music.1(0, "room1.wav")
+```
+
+跑过的路线都只有已知差异时退出码为 0，有新差异时为 1，一条也没跑成时为 2。看过新差异、确认没有问题之后，用 `--accept` 把它们写进 `<名字>.known.txt`。`--only bs/` 按名字挑选路线。
+
+一条路线就是记录旁边的一个 `<名字>.route.json`：
+
+```json
+{
+ "trace": "boot-to-notebook1.json",
+ "program": {"name": "ButterflySeeker.exe", "sha256": "4eb6b44c..."},
+ "snap": ["--lines", "1010", "--xml", "/Config/Movie/Play=0"],
+ "diff": ["--ignore", "tick,script,pc,result", "--skip", "message,smessage,options,choose,BackLog.3", "--leftovers"],
+ "agent": ["--spec", "spec.json", "--plan", "plan.json", "--ctrl", "--no-draw", "--seconds", "300"],
+ "start": {
+  "replace": ["appdata/SilkysPlus/ButterflySeeker/Save"],
+  "files": {
+   "appdata/SilkysPlus/ButterflySeeker/ButterflySeeker_inst.xml": {"text": "inst.xml", "encoding": "cp932"},
+   "appdata/SilkysPlus/ButterflySeeker/Save/FLAG000": "FLAG000.blank",
+   "appdata/SilkysPlus/ButterflySeeker/Save/onemes.dat": {"size": 7500, "fill": 255}
+  }
+ }
+}
+```
+
+`record` 让原版重新跑一遍这条路线。每次运行都会改动游戏的存档，而 Ctrl 能快进哪些文本由已读标记决定，所以它先把 `start` 里的文件放好：`game/` 是游戏目录，`appdata/` 是前缀里的 `%APPDATA%`；文件可以是路线旁边某个文件的副本，可以是一段文本（其中的 `{game}` 换成游戏目录的 Windows 路径），也可以是 `size` 个值为 `fill` 的字节。`replace` 里的目录会先清空；不是 `record` 放进去的存档会移到一边，不会删除。`--` 之后的选项交给 agent。它从不覆盖已保存的记录：先用 `diff` 对照新记录，再自己复制过去。
+
+`check` 能看到的和 `diff` 一样多。原版的调用不带消息文本；用了 `--leftovers`，缺了前几个参数的调用也算匹配。所以结果全对，说明的是同样的调用按同样的顺序出现，不代表画面正确。
 
 ### 调试器探针
 
@@ -150,6 +205,7 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
 
 | 字段 | 含义 |
 | --- | --- |
+| `sha256`（顶层） | 这份 spec 对应的程序的 SHA-256，可以是一个列表。程序是别的版本时地址对不上，agent 不会启动它 |
 | `breakpoints[].at` | 停下的地址 |
 | `breakpoints[].call` | 调用名，或 `{"read": 表达式, "names": {"1": "Select", ...}}`，按在该处读到的值命名 |
 | `breakpoints[].stack` | `true`：参数就是栈上的值，最后一个是子命令 |

@@ -121,6 +121,7 @@
 ```json
 {
   "name": "kimaten 1.0.4.0 (2017)",
+  "sha256": "36148a0286bd9d31ceaec4323f4be987319bd759e68b5961c59c992b07b54700",
   "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
   "breakpoints": [
     {"at": "0x4a8673", "stack": true, "call": {"read": "eax", "names": {
@@ -150,6 +151,7 @@
 ```json
 {
   "name": "butterflyseeker 1.0.1.0 (2018)",
+  "sha256": "4eb6b44c84917f37e7e50bf1892ff71b5d91213d8a108bc1851e49929786790a",
   "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
   "breakpoints": [
     {"at": "0x49b073", "stack": true, "call": {"read": "eax", "names": {
