@@ -22,6 +22,7 @@ pub mod doukyuusei;
 pub mod fuyukuru;
 pub mod kimaten1;
 pub mod kimaten2;
+pub mod kotonatsu;
 pub mod nanairo;
 
 use silky_format::game::{Kind, Title};
@@ -158,6 +159,11 @@ impl Runtime {
         }
         if title == Title::Fuyukuru {
             if let Some(flow) = self.fuyukuru_game(&call) {
+                return flow;
+            }
+        }
+        if title == Title::Kotonatsu {
+            if let Some(flow) = self.kotonatsu_game(vm, &call) {
                 return flow;
             }
         }

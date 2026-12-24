@@ -97,6 +97,9 @@ pub fn returns_value(title: Title, engine: &Engine, class: i32, sub: i32) -> boo
             Title::ButterflySeeker | Title::ChaosNightmare => {
                 matches!(sub, 30..=33 | 110 | 990 | 1009)
             }
+            // 言の葉舞い散る夏の風鈴: the handlers that push onto the script
+            // stack. 1006 pushes for its sub 0 only; its module answers it.
+            Title::Kotonatsu => matches!(sub, 30..=32 | 110 | 990 | 1009),
             Title::Kimaten2 => matches!(
                 sub,
                 20 | 24

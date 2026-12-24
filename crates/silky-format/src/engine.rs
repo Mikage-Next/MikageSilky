@@ -235,6 +235,23 @@ pub const BUILDS: &[Build] = &[
         sha256: "89f911d627195c7d9a395adfb786cac439c4861c7fa03cdb7f7cdc08a15a600a",
         profile: &ENGINE_2017,
     },
+    // 言の葉舞い散る夏の風鈴, as on the disc and with its update.
+    Build {
+        exe: "kotonatsu.exe",
+        version: "1.0.0.0",
+        linked: 1544396692, // 2018-12-09 23:04:52
+        size: 1913344,
+        sha256: "f573c3ad5ac4e9424b7cd993e40f67b7ad7346acaa5f7bd8b22cba352e749247",
+        profile: &ENGINE_2017,
+    },
+    Build {
+        exe: "kotonatsu.exe",
+        version: "1.0.1.0",
+        linked: 1544503687, // 2018-12-11 04:48:07
+        size: 1912320,
+        sha256: "16ceb65bcb5e04f63d9d9f83a79234a25c4aab7c6f15b6394db7f2670c7a4cfc",
+        profile: &ENGINE_2017,
+    },
     // 先輩が私の妄想にドージンする. Size and SHA-256 not recorded yet:
     // the copy read was not the file as shipped. The time stamp is that of
     // the program; the version is its version resource.

@@ -1615,7 +1615,7 @@ impl Host for Runtime {
                         self.handled += 1;
                         // 景の海のアペイリア: the window first comes back
                         // if it was taken away.
-                        if title == Title::Apeiria {
+                        if matches!(title, Title::Apeiria | Title::Kotonatsu) {
                             if let Some(r) = self.apeiria_window_in(Some((&text, index))) {
                                 return r;
                             }
@@ -1635,12 +1635,12 @@ impl Host for Runtime {
                                 return r;
                             }
                         }
-                        if *on == 0 && title == Title::Apeiria {
+                        if *on == 0 && matches!(title, Title::Apeiria | Title::Kotonatsu) {
                             if let Some(r) = self.apeiria_window_out() {
                                 return r;
                             }
                         }
-                        if *on == 1 && title == Title::Apeiria {
+                        if *on == 1 && matches!(title, Title::Apeiria | Title::Kotonatsu) {
                             if let Some(r) = self.apeiria_window_in(None) {
                                 return r;
                             }
@@ -1861,7 +1861,7 @@ impl Host for Runtime {
                 }
                 let no_op = match title {
                     Title::Fuyukuru => crate::games::fuyukuru::commands::nothing_to_do(class, sub),
-                    Title::Apeiria | Title::Casablanca => {
+                    Title::Apeiria | Title::Casablanca | Title::Kotonatsu => {
                         crate::games::apeiria::commands::nothing_to_do(class, sub)
                     }
                     Title::Kimaten1 => crate::games::kimaten1::commands::nothing_to_do(class, sub),

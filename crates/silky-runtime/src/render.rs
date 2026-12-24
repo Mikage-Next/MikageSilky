@@ -185,6 +185,18 @@ impl TextLayout {
                 edge: TextEdge::Outline,
                 cells: true,
             },
+            // 言の葉舞い散る夏の風鈴: 景の海のアペイリア's text box with lines
+            // 40 apart, as its scripts set.
+            Title::Kotonatsu => Self {
+                left: 152.0,
+                baseline: 601.0,
+                width: 26.0 * 28.3,
+                line: 40.0,
+                size: 24.0,
+                wide_advance: 28.3 / 24.0,
+                edge: TextEdge::Outline,
+                cells: false,
+            },
             // Measured on PC screenshots of the Chinese patch and under
             // Wine: 24 pixel glyphs every 28 pixels from x = 180, lines 36
             // pixels apart, bold with a black edge. The line length is not
@@ -907,7 +919,10 @@ impl Renderer {
             };
             let s = c.scale as f32 / 100.0;
             let jolt = scene.jolts.get(slot).copied().unwrap_or_default();
-            let (dx, top) = if self.title.is_apeiria() {
+            let (dx, top) = if self.title == Title::Kotonatsu {
+                let (dx, _) = crate::games::apeiria::characters::place(*slot, &c.body, s);
+                (dx, crate::games::kotonatsu::window::top(&c.body, s))
+            } else if self.title.is_apeiria() {
                 crate::games::apeiria::characters::place(*slot, &c.body, s)
             } else if self.title.is_butterfly() {
                 let last = if self.title == Title::ButterflySeeker {

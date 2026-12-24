@@ -120,16 +120,22 @@ pub enum Title {
     ButterflySeeker,
     /// バタフライシーカー カオスナイトメア (Silky's Plus, 2018), the fan disc.
     ChaosNightmare,
+    /// 言の葉舞い散る夏の風鈴 (Silky's Plus DOLCE, 2018).
+    Kotonatsu,
     /// A game not known yet: it gets the shared engine and the common
     /// `Game` commands only.
     Unknown,
 }
 
 impl Title {
-    /// 景の海のアペイリア or its fan disc: the games that share Apeiria's
-    /// `Game` commands and screens.
+    /// 景の海のアペイリア, its fan disc or 言の葉舞い散る夏の風鈴, whose
+    /// program is built from nearly the same code: the games that share
+    /// Apeiria's `Game` commands and screens.
     pub fn is_apeiria(self) -> bool {
-        matches!(self, Title::Apeiria | Title::Casablanca)
+        matches!(
+            self,
+            Title::Apeiria | Title::Casablanca | Title::Kotonatsu
+        )
     }
 
     /// バタフライシーカー or its fan disc: the games that share its `Game`
@@ -151,6 +157,7 @@ impl Title {
             ("doujin.exe", Title::Doujin),
             ("butterflyseeker.exe", Title::ButterflySeeker),
             ("chaosnightmare.exe", Title::ChaosNightmare),
+            ("kotonatsu.exe", Title::Kotonatsu),
         ] {
             if let Some(file) = files.open_file(exe)? {
                 return Ok((title, Some(file)));

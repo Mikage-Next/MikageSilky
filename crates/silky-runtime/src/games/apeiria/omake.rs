@@ -154,6 +154,7 @@ pub static CASABLANCA: Tables = casablanca::TABLES;
 pub fn tables(title: Title) -> &'static Tables {
     match title {
         Title::Casablanca => &CASABLANCA,
+        Title::Kotonatsu => &crate::games::kotonatsu::tables::TABLES,
         _ => &APEIRIA,
     }
 }
