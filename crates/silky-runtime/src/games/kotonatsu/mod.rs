@@ -11,6 +11,7 @@ pub mod effects;
 pub mod libretto;
 pub mod sequence;
 pub mod leaves;
+pub mod omake;
 mod session;
 pub mod staff;
 pub mod tables;

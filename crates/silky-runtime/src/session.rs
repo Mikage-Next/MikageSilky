@@ -2465,6 +2465,11 @@ impl Session {
         screen.ap = crate::games::apeiria::omake::Omake::new(crate::games::apeiria::omake::tables(
             self.rt.assets.game().title,
         ));
+        // 言の葉舞い散る夏の風鈴 comes back to the page of the scene it
+        // played.
+        if kind == crate::host::Extras::Scenes {
+            screen.page = self.ui.koto.as_ref().map_or(0, |k| k.scene_page);
+        }
         self.screen = Some(Screen::Extras(screen));
         self.state = State::Extras;
         if self.menus.is_apeiria() {
@@ -2643,7 +2648,12 @@ impl Session {
                 self.rt.stop_music();
                 self.frame = None;
             }
-            Some(Screen::Extras(_)) => self.leave_extras(-1)?,
+            Some(Screen::Extras(e)) => {
+                if e.ap.t.look.own_input {
+                    self.koto_left_extras();
+                }
+                self.leave_extras(-1)?
+            }
             // From アンネの部屋 a secondary click is もどる.
             Some(Screen::Costume(c)) if c.script => {
                 self.press_archive(archive::costume_ids::BACK, 0, 0)?
@@ -3835,7 +3845,8 @@ impl Session {
     fn drag_omake_volume(&mut self, x: i32) {
         let old = self.rt.system.settings.clone();
         self.rt.system.settings.music = if self.menus.is_apeiria() {
-            crate::games::apeiria::omake::volume_at(x)
+            let t = crate::games::apeiria::omake::tables(self.rt.assets.game().title);
+            crate::games::apeiria::omake::volume_at(t, x)
         } else if self.menus.is_kimaten2() {
             crate::games::kimaten2::omake::volume_at(x)
         } else {

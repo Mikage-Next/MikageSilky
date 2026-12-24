@@ -29,6 +29,7 @@ use std::sync::Arc;
 use super::casablanca;
 use crate::assets::Assets;
 use crate::render::Canvas;
+use crate::text::TextRenderer;
 use crate::ui::{Button, Ui};
 use crate::{Extras, Result};
 
@@ -48,8 +49,6 @@ const CARD: (u32, u32) = (276, 158);
 const THUMB: (u32, u32) = (270, 152);
 /// Music rows shown at once, and the last first row.
 const ROWS: usize = 8;
-/// Black over the page under a CG entry's grid.
-const VIEW_DIM: [u8; 4] = [0, 0, 0, 204];
 
 /// Keys of a page of cells: what the arrow keys reach.
 #[derive(Debug, Clone, Copy)]
@@ -61,6 +60,214 @@ pub struct PageKeys {
     /// Page button that up from the next arrow goes to, if any.
     pub up_from_next: Option<i32>,
 }
+
+/// Digits of one size on a sheet: digit `n` is `n` widths right of `src`.
+#[derive(Debug, Clone, Copy)]
+pub struct Digits {
+    pub src: (u32, u32),
+    pub size: (u32, u32),
+}
+
+/// The three completion figures at the bottom, right aligned.
+#[derive(Debug)]
+pub struct Percents {
+    pub digit: (u32, u32),
+    /// Where the digits are on the music sheet and on the other two; the
+    /// per cent sign follows the ten digits.
+    pub music_src: (u32, u32),
+    pub other_src: (u32, u32),
+    pub sign: (u32, u32),
+    pub y: i32,
+    pub step: i32,
+    /// Left of the last digit and of the sign, for CG, scene and music.
+    pub xs: [(i32, i32); 3],
+}
+
+/// How a CG cell counts its pictures.
+#[derive(Debug)]
+pub enum Counter {
+    /// Seen and all in up to two digits of one size at fixed places.
+    Pair,
+    /// Seen in up to three large digits at their places, all in small
+    /// digits one after another.
+    Padded { seen: Digits, total: Digits },
+}
+
+/// A number on the grid of a CG entry: its digits and where its tens and
+/// ones go.
+#[derive(Debug)]
+pub struct Figure {
+    pub digits: Digits,
+    pub tens: i32,
+    pub ones: i32,
+    pub y: i32,
+}
+
+/// The grid of a CG entry over its page.
+#[derive(Debug)]
+pub struct Grid {
+    pub dim: u8,
+    /// The bar along the bottom: place on the sheet, on screen and size.
+    pub bar: ((u32, u32), (i32, i32), (u32, u32)),
+    /// From one cell to the next of a row.
+    pub pitch: i32,
+    /// Buttons: the places they take clicks (left, top, right, bottom).
+    pub previous: (i32, i32, i32, i32),
+    pub next: (i32, i32, i32, i32),
+    pub back: (i32, i32, i32, i32),
+    /// The arrows' first sheet places, their size and where they go.
+    pub previous_src: (u32, u32),
+    pub next_src: (u32, u32),
+    pub arrow: (u32, u32),
+    /// Page shown and pages, with the slash between them (sheet place,
+    /// size and screen place).
+    pub page: Figure,
+    pub pages: Figure,
+    pub slash: ((u32, u32), (u32, u32), (i32, i32)),
+}
+
+/// The music mode.
+#[derive(Debug)]
+pub struct MusicLook {
+    /// The sheet of titles, four tracks a row, a cell's size.
+    pub list: &'static str,
+    pub row: (u32, u32),
+    /// The first row on screen and the step to the next.
+    pub row_at: (i32, i32),
+    pub row_step: (i32, i32),
+    /// The scroll bar's track: place on the sheet, size, on screen.
+    pub column: ((u32, u32), (u32, u32), (i32, i32)),
+    /// Up and down arrows: sheet place of the first state, size, on screen.
+    pub up: ((u32, u32), (i32, i32)),
+    pub down: ((u32, u32), (i32, i32)),
+    pub arrow: (u32, u32),
+    /// The thumb: sheet place, size, screen x and top, and how far it goes.
+    pub thumb: (u32, (u32, u32), (i32, i32)),
+    pub travel: i32,
+    /// The pointer's height that scrolls to the top.
+    pub drag_from: i32,
+    /// The volume bar and its filled part.
+    pub bar: ((u32, u32), (i32, i32), (u32, u32)),
+    pub fill: ((u32, u32), (i32, i32)),
+    /// How far the fill and the knob go, and whether that is rounded.
+    pub width: f32,
+    pub round: bool,
+    /// The knob: first state on the sheet, step to the next state, size,
+    /// left and top at no volume.
+    pub knob: ((u32, u32), (u32, u32), (u32, u32), (i32, i32)),
+    /// The pointer's x for no volume.
+    pub volume_from: i32,
+}
+
+/// Where the three screens' pieces are on their sheets and on screen.
+#[derive(Debug)]
+pub struct Look {
+    /// Left of the column of cell frames on the CG and scene sheets.
+    pub frames: u32,
+    /// Mode buttons: size (the sheet holds a column a mode, a row a state)
+    /// and places.
+    pub mode: (u32, u32),
+    pub modes: [(i32, i32); 3],
+    /// The back button: sheet x, size, place.
+    pub back: (u32, (u32, u32), (i32, i32)),
+    pub percent: Percents,
+    /// Page arrows: first states on the sheet, size and x.
+    pub previous_src: (u32, u32),
+    pub next_src: (u32, u32),
+    pub arrow: (u32, u32),
+    pub arrow_x: i32,
+    /// Page buttons: left of their cells on the sheet, their size, how
+    /// many a block of four state rows holds, x and step down.
+    pub page_src: u32,
+    pub page_button: (u32, u32),
+    pub page_block: usize,
+    pub page_x: i32,
+    pub page_step: i32,
+    pub counter: Counter,
+    pub grid: Grid,
+    pub music: MusicLook,
+    /// Clicks and the leaving cancel sound, and the arrow keys as
+    /// 言の葉舞い散る夏の風鈴 has them.
+    pub own_input: bool,
+    /// The line of help at the bottom for the button under the pointer.
+    pub hint: Option<fn(&Draw, i32) -> Option<String>>,
+}
+
+const BIG: Digits = Digits {
+    src: (935, 201),
+    size: (26, 36),
+};
+
+pub static APEIRIA_LOOK: Look = Look {
+    frames: 659,
+    mode: (148, 148),
+    modes: [(54, 82), (114, 262), (54, 442)],
+    back: (444, (215, 73), (28, 617)),
+    percent: Percents {
+        digit: (12, 17),
+        music_src: (444, 292),
+        other_src: (935, 184),
+        sign: (18, 17),
+        y: 699,
+        step: 13,
+        xs: [(81, 93), (183, 195), (291, 303)],
+    },
+    previous_src: (1445, 97),
+    next_src: (1501, 97),
+    arrow: (56, 30),
+    arrow_x: 1185,
+    page_src: 935,
+    page_button: (51, 46),
+    page_block: 12,
+    page_x: 1187,
+    page_step: 49,
+    counter: Counter::Pair,
+    grid: Grid {
+        dim: 204,
+        bar: ((0, 632), (0, 630), (1280, 90)),
+        pitch: 286,
+        previous: (536, 647, 566, 703),
+        next: (716, 647, 746, 703),
+        back: (1055, 640, 1270, 713),
+        previous_src: (1446, 217),
+        next_src: (1476, 217),
+        arrow: (30, 56),
+        page: Figure {
+            digits: BIG,
+            tens: 584,
+            ones: 606,
+            y: 657,
+        },
+        pages: Figure {
+            digits: BIG,
+            tens: 652,
+            ones: 674,
+            y: 657,
+        },
+        slash: ((1195, 201), (26, 36), (629, 657)),
+    },
+    music: MusicLook {
+        list: "music_title.akb",
+        row: (615, 67),
+        row_at: (515, 66),
+        row_step: (-30, 70),
+        column: ((1280, 0), (55, 565), (1183, 63)),
+        up: ((659, 97), (1183, 31)),
+        down: ((715, 97), (1183, 630)),
+        arrow: (56, 30),
+        thumb: (659, (47, 97), (1187, 66)),
+        travel: 462,
+        drag_from: 114,
+        bar: ((800, 0), (668, 659), (480, 28)),
+        fill: ((816, 28), (684, 659)),
+        width: 439.0,
+        round: false,
+        knob: ((800, 56), (0, 28), (13, 28), (684, 659)),
+        volume_from: 688,
+    },
+    own_input: false,
+    hint: None,
+};
 
 /// Where a page of cells is and its page arrows and buttons.
 #[derive(Debug, Clone, Copy)]
@@ -93,6 +300,10 @@ pub struct Tables {
     /// Byte variable of each track.
     pub track_bytes: &'static [usize],
     pub extras_music: &'static str,
+    pub look: &'static Look,
+    /// Whether `Game.12`'s empty layer slots are closed up before the
+    /// pictures are matched.
+    pub cg_close_gaps: bool,
     /// The scroll bar maps its height to this many tenths of a row.
     pub scroll_tenths: usize,
 }
@@ -145,6 +356,8 @@ pub static APEIRIA: Tables = Tables {
     track_files: &TRACK_FILES,
     track_bytes: &TRACK_BYTES,
     extras_music: "ape_27.ogg",
+    look: &APEIRIA_LOOK,
+    cg_close_gaps: false,
     scroll_tenths: 330,
 };
 
@@ -378,13 +591,10 @@ impl CgTrack {
             return;
         }
         vm.set_var_b(CG_ANY, 1);
-        let layers: Vec<&str> = self
-            .layers
-            .iter()
-            .take_while(|l| !l.is_empty())
-            .map(String::as_str)
-            .collect();
-        if self.layers.iter().skip(layers.len()).any(|l| !l.is_empty()) {
+        let filled = self.layers.iter().filter(|l| !l.is_empty());
+        let layers: Vec<&str> = filled.map(String::as_str).collect();
+        let gap = self.layers.iter().take(layers.len()).any(String::is_empty);
+        if gap && !self.t.cg_close_gaps {
             return;
         }
         let Some(i) = self.t.cg_images.iter().position(|row| {
@@ -422,8 +632,9 @@ pub fn view_pages(t: &Tables, entry: usize) -> usize {
 }
 
 /// Grid of an entry: where cell `i` of `n` goes.
-fn view_cell(i: usize, n: usize) -> (i32, i32) {
-    let w = if n < 4 { n as i32 * 286 } else { 1144 };
+fn view_cell(t: &Tables, i: usize, n: usize) -> (i32, i32) {
+    let pitch = t.look.grid.pitch;
+    let w = if n < 4 { n as i32 } else { 4 } * pitch;
     let h = if n < 5 {
         170
     } else {
@@ -431,23 +642,19 @@ fn view_cell(i: usize, n: usize) -> (i32, i32) {
     };
     let x0 = (1280 - w) / 2 + 4;
     let y0 = (690 - h) / 2 + 16;
-    (x0 + 286 * (i % 4) as i32, y0 + 170 * (i / 4) as i32)
+    (x0 + pitch * (i % 4) as i32, y0 + 170 * (i / 4) as i32)
 }
-
-const VIEW_PREVIOUS_AT: (i32, i32, i32, i32) = (536, 647, 566, 703);
-const VIEW_NEXT_AT: (i32, i32, i32, i32) = (716, 647, 746, 703);
-const VIEW_BACK_AT: (i32, i32, i32, i32) = (1055, 640, 1270, 713);
 
 /// Place of a button on a CG entry's grid (left, top, right, bottom).
 pub fn view_rect(t: &Tables, v: &View, id: i32) -> Option<(i32, i32, i32, i32)> {
     match id {
-        ids::VIEW_PREVIOUS => Some(VIEW_PREVIOUS_AT),
-        ids::VIEW_NEXT => Some(VIEW_NEXT_AT),
-        ids::VIEW_BACK => Some(VIEW_BACK_AT),
+        ids::VIEW_PREVIOUS => Some(t.look.grid.previous),
+        ids::VIEW_NEXT => Some(t.look.grid.next),
+        ids::VIEW_BACK => Some(t.look.grid.back),
         i if (ids::VIEW_CELL..ids::VIEW_CELL + GRID_CELLS as i32).contains(&i) => {
             let n = view_count(t, v);
             let i = (i - ids::VIEW_CELL) as usize;
-            let (x, y) = view_cell(i, n);
+            let (x, y) = view_cell(t, i, n);
             (i < n).then_some((x, y, x + CARD.0 as i32, y + CARD.1 as i32))
         }
         _ => None,
@@ -500,7 +707,7 @@ pub fn hit(
         }
         let n = view_count(t, v);
         if let Some(i) = (0..n).find(|&i| {
-            let (cx, cy) = view_cell(i, n);
+            let (cx, cy) = view_cell(t, i, n);
             x >= cx && x < cx + CARD.0 as i32 && y >= cy && y < cy + CARD.1 as i32
         }) {
             let p = t.cg_entries[v.entry].0 + v.page * GRID_CELLS + i;
@@ -509,11 +716,12 @@ pub fn hit(
                 .then_some(Button::Screen(ids::VIEW_CELL + i as i32));
         }
         let pages = view_pages(t, v.entry);
-        let id = if pages > 1 && inside(VIEW_PREVIOUS_AT, x, y) {
+        let g = &t.look.grid;
+        let id = if pages > 1 && inside(g.previous, x, y) {
             ids::VIEW_PREVIOUS
-        } else if pages > 1 && inside(VIEW_NEXT_AT, x, y) {
+        } else if pages > 1 && inside(g.next, x, y) {
             ids::VIEW_NEXT
-        } else if inside(VIEW_BACK_AT, x, y) {
+        } else if inside(g.back, x, y) {
             ids::VIEW_BACK
         } else {
             return None;
@@ -548,6 +756,7 @@ pub struct Draw<'a> {
     /// Music volume, and whether music is on.
     pub volume: (f32, bool),
     pub clock: u64,
+    pub text: Option<&'a TextRenderer>,
 }
 
 fn part(c: &mut Canvas, img: &Arc<Image>, src: (u32, u32), dst: (i32, i32), size: (u32, u32)) {
@@ -586,6 +795,14 @@ pub fn draw(canvas: &mut Canvas, assets: &mut Assets, ui: &Ui, d: &Draw) -> Resu
     if let Some(v) = &d.omake.view {
         draw_view(canvas, assets, &sheet, ui, d.omake.t, v, d.bytes)?;
     }
+    // The line of help, plain white at the bottom.
+    if let (Some(hint), Some(tr), Some(Button::Screen(id))) =
+        (d.omake.t.look.hint, d.text, ui.hover)
+    {
+        if let Some(line) = hint(d, id) {
+            tr.draw_plain(canvas, &line, 633.0, 714.0, 16.0, [255; 4]);
+        }
+    }
     Ok(())
 }
 
@@ -593,14 +810,10 @@ fn st(ui: &Ui, id: i32, enabled: bool) -> u32 {
     ui.state(Button::Screen(id), enabled, false) as u32
 }
 
-/// Mode buttons, back and the three completions, as the CG and scene
-/// sheets lay them out (the music sheet has its own columns).
+/// Mode buttons, back and the three completions.
 fn draw_frame(canvas: &mut Canvas, sheet: &Arc<Image>, ui: &Ui, d: &Draw) {
-    let digits = match d.kind {
-        Extras::Music => (444, 292),
-        _ => (935, 184),
-    };
-    let places = [(54, 82), (114, 262), (54, 442)];
+    let l = d.omake.t.look;
+    let (w, h) = l.mode;
     for (k, kind) in [Extras::Gallery, Extras::Scenes, Extras::Music]
         .into_iter()
         .enumerate()
@@ -610,109 +823,153 @@ fn draw_frame(canvas: &mut Canvas, sheet: &Arc<Image>, ui: &Ui, d: &Draw) {
         } else {
             st(ui, ids::MODE + k as i32, mode_open(d.bytes, kind))
         };
-        part(
-            canvas,
-            sheet,
-            (148 * k as u32, 148 * row),
-            places[k],
-            (148, 148),
-        );
+        part(canvas, sheet, (w * k as u32, h * row), l.modes[k], l.mode);
     }
+    let (x, size, at) = l.back;
     part(
         canvas,
         sheet,
-        (444, 73 * st(ui, ids::BACK, true)),
-        (28, 617),
-        (215, 73),
+        (x, size.1 * st(ui, ids::BACK, true)),
+        at,
+        size,
     );
-    for (x, value) in [
-        (55, cg_percent(d.omake.t, d.bytes)),
-        (157, scene_percent(d.omake.t, d.bytes)),
-        (265, music_percent(d.omake.t, d.bytes)),
-    ] {
-        draw_percent(canvas, sheet, digits, x, value);
-    }
-}
-
-/// Small digits of a completion, right aligned before the per cent sign.
-fn draw_percent(canvas: &mut Canvas, sheet: &Arc<Image>, at: (u32, u32), x: i32, mut v: u32) {
-    part(canvas, sheet, (at.0 + 120, at.1), (x + 38, 699), (18, 17));
-    let mut dx = x + 26;
-    loop {
-        part(
-            canvas,
-            sheet,
-            (at.0 + 12 * (v % 10), at.1),
-            (dx, 699),
-            (12, 17),
-        );
-        v /= 10;
-        dx -= 13;
-        if v == 0 {
-            break;
+    let p = &l.percent;
+    let src = match d.kind {
+        Extras::Music => p.music_src,
+        _ => p.other_src,
+    };
+    let values = [
+        cg_percent(d.omake.t, d.bytes),
+        scene_percent(d.omake.t, d.bytes),
+        music_percent(d.omake.t, d.bytes),
+    ];
+    for ((mut x, sign), mut v) in p.xs.into_iter().zip(values) {
+        let after_digits = (src.0 + 10 * p.digit.0, src.1);
+        part(canvas, sheet, after_digits, (sign, p.y), p.sign);
+        loop {
+            let at = (src.0 + p.digit.0 * (v % 10), src.1);
+            part(canvas, sheet, at, (x, p.y), p.digit);
+            v /= 10;
+            x -= p.step;
+            if v == 0 {
+                break;
+            }
         }
     }
 }
 
-/// Big digit `n` (26 x 36) of the CG and scene sheets.
-fn digit(canvas: &mut Canvas, sheet: &Arc<Image>, n: usize, x: i32, y: i32) {
-    part(canvas, sheet, (935 + 26 * n as u32, 201), (x, y), (26, 36));
+/// Digit `n` of `d`.
+fn digit(canvas: &mut Canvas, sheet: &Arc<Image>, d: Digits, n: usize, x: i32, y: i32) {
+    let src = (d.src.0 + d.size.0 * n as u32, d.src.1);
+    part(canvas, sheet, src, (x, y), d.size);
 }
 
-/// A number of up to two big digits, the tens left out under ten.
-fn number(canvas: &mut Canvas, sheet: &Arc<Image>, n: usize, tens: i32, ones: i32, y: i32) {
+/// A number of up to two digits, the tens left out under ten.
+#[allow(clippy::too_many_arguments)]
+fn number(
+    canvas: &mut Canvas,
+    sheet: &Arc<Image>,
+    d: Digits,
+    n: usize,
+    tens: i32,
+    ones: i32,
+    y: i32,
+) {
     if n > 9 {
-        digit(canvas, sheet, n / 10 % 10, tens, y);
+        digit(canvas, sheet, d, n / 10 % 10, tens, y);
     }
-    digit(canvas, sheet, n % 10, ones, y);
+    digit(canvas, sheet, d, n % 10, ones, y);
+}
+
+/// The figures of `n` from the highest, without leading zeros.
+fn figures(n: usize) -> impl Iterator<Item = (usize, usize)> {
+    [100, 10, 1]
+        .into_iter()
+        .enumerate()
+        .filter(move |&(_, unit)| n >= unit || unit == 1)
+        .map(move |(place, unit)| (place, n / unit % 10))
+}
+
+/// How many pictures of a CG cell at (x, y) are seen, of how many.
+fn draw_count(
+    canvas: &mut Canvas,
+    sheet: &Arc<Image>,
+    l: &Look,
+    (x, y): (i32, i32),
+    seen: usize,
+    count: usize,
+) {
+    match l.counter {
+        Counter::Pair => {
+            number(canvas, sheet, BIG, seen, x + 153, x + 176, y + 116);
+            part(canvas, sheet, (1195, 201), (x + 199, y + 116), BIG.size);
+            number(canvas, sheet, BIG, count, x + 222, x + 244, y + 116);
+        }
+        Counter::Padded { seen: s, total } => {
+            const LEFT: [i32; 3] = [0, 25, 47];
+            for (place, n) in figures(seen) {
+                digit(canvas, sheet, s, n, x + LEFT[place], y + 110);
+            }
+            part(canvas, sheet, (1434, 320), (x + 64, y + 113), (32, 38));
+            for (k, (_, n)) in figures(count).enumerate() {
+                digit(canvas, sheet, total, n, x + 84 + 16 * k as i32, y + 128);
+            }
+        }
+    }
 }
 
 /// Hover and pressed frames over a cell.
-fn draw_cell_state(canvas: &mut Canvas, sheet: &Arc<Image>, ui: &Ui, id: i32, at: (i32, i32)) {
+fn draw_cell_state(
+    canvas: &mut Canvas,
+    sheet: &Arc<Image>,
+    frames: u32,
+    ui: &Ui,
+    id: i32,
+    at: (i32, i32),
+) {
     let y = match st(ui, id, true) {
         1 => 158,
         2 => 316,
         _ => return,
     };
-    part(canvas, sheet, (659, y), at, CARD);
+    part(canvas, sheet, (frames, y), at, CARD);
 }
 
 /// Page arrows and page buttons on the right.
-fn draw_pages(canvas: &mut Canvas, sheet: &Arc<Image>, ui: &Ui, page: usize, l: &PageLayout) {
+fn draw_pages(
+    canvas: &mut Canvas,
+    sheet: &Arc<Image>,
+    ui: &Ui,
+    page: usize,
+    l: &PageLayout,
+    look: &Look,
+) {
     let (pages, (prev_y, next_y, first_y)) = (l.pages, l.arrows);
-    let prev = if page == 0 {
-        3
-    } else {
-        st(ui, ids::PREVIOUS, true)
-    };
-    part(
-        canvas,
-        sheet,
-        (1445, 97 + 30 * prev),
-        (1185, prev_y),
-        (56, 30),
-    );
-    let next = if page + 1 == pages {
-        3
-    } else {
-        st(ui, ids::NEXT, true)
-    };
-    part(
-        canvas,
-        sheet,
-        (1501, 97 + 30 * next),
-        (1185, next_y),
-        (56, 30),
-    );
-    for p in 0..pages {
-        let id = ids::PAGE + p as i32;
-        let y = if p == page { 92 } else { 46 * st(ui, id, true) };
+    let (w, h) = look.arrow;
+    for (at_end, id, (sx, sy), y) in [
+        (page == 0, ids::PREVIOUS, look.previous_src, prev_y),
+        (page + 1 == pages, ids::NEXT, look.next_src, next_y),
+    ] {
+        let state = if at_end { 3 } else { st(ui, id, true) };
         part(
             canvas,
             sheet,
-            (935 + 51 * p as u32, y),
-            (1187, first_y + 49 * p as i32),
-            (51, 46),
+            (sx, sy + h * state),
+            (look.arrow_x, y),
+            (w, h),
+        );
+    }
+    let (w, h) = look.page_button;
+    for p in 0..pages {
+        let id = ids::PAGE + p as i32;
+        let row = if p == page { 2 } else { st(ui, id, true) };
+        let row = row + 4 * (p / look.page_block) as u32;
+        part(
+            canvas,
+            sheet,
+            (look.page_src + w * (p % look.page_block) as u32, h * row),
+            (look.page_x, first_y + look.page_step * p as i32),
+            (w, h),
         );
     }
 }
@@ -726,6 +983,7 @@ fn draw_cg(
 ) -> Result<()> {
     draw_frame(canvas, sheet, ui, d);
     let t = d.omake.t;
+    let frames = t.look.frames;
     let thumbs = assets.image(&format!("cgmode_thm{:02}.akb", d.page)).ok();
     for i in 0..t.cg.cells {
         let Some(entry) = item(t, Extras::Gallery, d.page, 0, i) else {
@@ -733,10 +991,10 @@ fn draw_cg(
         };
         let (x, y) = cell(&t.cg, i);
         let Some(first) = first_seen(t, d.bytes, entry) else {
-            part(canvas, sheet, (659, 474), (x, y), CARD);
+            part(canvas, sheet, (frames, 474), (x, y), CARD);
             continue;
         };
-        part(canvas, sheet, (659, 0), (x, y), CARD);
+        part(canvas, sheet, (frames, 0), (x, y), CARD);
         let (tw, th) = THUMB;
         if first == 0 {
             if let Some(t) = &thumbs {
@@ -754,15 +1012,13 @@ fn draw_cg(
             let seen = entry_pictures(t, entry)
                 .filter(|&p| t.row_seen(d.bytes, p))
                 .count();
-            number(canvas, sheet, seen, x + 153, x + 176, y + 116);
-            part(canvas, sheet, (1195, 201), (x + 199, y + 116), (26, 36));
-            number(canvas, sheet, count, x + 222, x + 244, y + 116);
+            draw_count(canvas, sheet, t.look, (x, y), seen, count);
         }
         if d.omake.view.is_none() {
-            draw_cell_state(canvas, sheet, ui, i as i32, (x, y));
+            draw_cell_state(canvas, sheet, frames, ui, i as i32, (x, y));
         }
     }
-    draw_pages(canvas, sheet, ui, d.page, &t.cg);
+    draw_pages(canvas, sheet, ui, d.page, &t.cg, t.look);
     Ok(())
 }
 
@@ -775,6 +1031,7 @@ fn draw_scenes(
 ) -> Result<()> {
     draw_frame(canvas, sheet, ui, d);
     let t = d.omake.t;
+    let frames = t.look.frames;
     let thumbs = assets.image("scene_thumb.akb").ok();
     for i in 0..t.scene.cells {
         let Some(scene) = item(t, Extras::Scenes, d.page, 0, i) else {
@@ -782,10 +1039,10 @@ fn draw_scenes(
         };
         let (x, y) = cell(&t.scene, i);
         if !scene_seen(t, d.bytes, scene) {
-            part(canvas, sheet, (659, 474), (x, y), CARD);
+            part(canvas, sheet, (frames, 474), (x, y), CARD);
             continue;
         }
-        part(canvas, sheet, (659, 0), (x, y), CARD);
+        part(canvas, sheet, (frames, 0), (x, y), CARD);
         let (tw, th) = THUMB;
         match d.omake.preview.filter(|p| p.0 == scene) {
             Some((_, since)) => draw_preview(
@@ -810,9 +1067,9 @@ fn draw_scenes(
                 }
             }
         }
-        draw_cell_state(canvas, sheet, ui, i as i32, (x, y));
+        draw_cell_state(canvas, sheet, frames, ui, i as i32, (x, y));
     }
-    draw_pages(canvas, sheet, ui, d.page, &t.scene);
+    draw_pages(canvas, sheet, ui, d.page, &t.scene, t.look);
     Ok(())
 }
 
@@ -848,25 +1105,23 @@ pub fn animates(t: &Tables, scene: usize) -> bool {
     t.scene_frames.get(scene).is_some_and(|&n| n > 1)
 }
 
-/// Music volume bar: the bar, its filled part and the knob.
-const VOLUME_BAR: (i32, i32) = (668, 659);
-const VOLUME_FILL: i32 = 684;
-const VOLUME_WIDTH: f32 = 439.0;
-
 /// Volume for a pointer at `x`.
-pub fn volume_at(x: i32) -> f32 {
-    ((x - 688) as f32 / VOLUME_WIDTH).clamp(0.0, 1.0)
+pub fn volume_at(t: &Tables, x: i32) -> f32 {
+    let m = &t.look.music;
+    ((x - m.volume_from) as f32 / m.width).clamp(0.0, 1.0)
 }
 
 /// Music scroll for a pointer at `y` over the scroll bar.
 pub fn scroll_at(t: &Tables, y: i32) -> usize {
-    let y = (y - 114).clamp(0, 462) as usize;
-    (y * t.scroll_tenths / 462 + 5) / 10
+    let m = &t.look.music;
+    let y = (y - m.drag_from).clamp(0, m.travel);
+    (y as usize * t.scroll_tenths / m.travel as usize + 5) / 10
 }
 
 /// Top of the scroll thumb for a scroll.
 fn thumb_top(t: &Tables, scroll: usize) -> i32 {
-    66 + (scroll as i32 * 462) / t.max_scroll() as i32
+    let m = &t.look.music;
+    m.thumb.2 .1 + (scroll as i32 * m.travel) / t.max_scroll() as i32
 }
 
 fn draw_music(
@@ -877,9 +1132,12 @@ fn draw_music(
     d: &Draw,
 ) -> Result<()> {
     draw_frame(canvas, sheet, ui, d);
-    part(canvas, sheet, (1280, 0), (1183, 63), (55, 565));
-    let list = assets.image("music_title.akb")?;
     let tb = d.omake.t;
+    let m = &tb.look.music;
+    let (src, size, at) = m.column;
+    part(canvas, sheet, src, at, size);
+    let list = assets.image(m.list)?;
+    let (w, h) = m.row;
     for i in 0..ROWS {
         let Some(t) = item(tb, Extras::Music, 0, d.scroll, i) else {
             continue;
@@ -891,62 +1149,44 @@ fn draw_music(
         } else {
             st(ui, i as i32, true).min(2)
         };
-        let src = ((t % 4) as u32 * 615, (row + (t / 4) as u32 * 4) * 67);
-        part(
-            canvas,
-            &list,
-            src,
-            (515 - 30 * i as i32, 66 + 70 * i as i32),
-            (615, 67),
+        let src = ((t % 4) as u32 * w, (row + (t / 4) as u32 * 4) * h);
+        let at = (
+            m.row_at.0 + m.row_step.0 * i as i32,
+            m.row_at.1 + m.row_step.1 * i as i32,
         );
+        part(canvas, &list, src, at, m.row);
     }
-    let up = if d.scroll == 0 {
-        3
-    } else {
-        st(ui, ids::PREVIOUS, true)
-    };
-    part(canvas, sheet, (659, 97 + 30 * up), (1183, 31), (56, 30));
-    let down = if d.scroll == tb.max_scroll() {
-        3
-    } else {
-        st(ui, ids::NEXT, true)
-    };
-    part(canvas, sheet, (715, 97 + 30 * down), (1183, 630), (56, 30));
+    for (at_end, id, ((sx, sy), at)) in [
+        (d.scroll == 0, ids::PREVIOUS, m.up),
+        (d.scroll == tb.max_scroll(), ids::NEXT, m.down),
+    ] {
+        let state = if at_end { 3 } else { st(ui, id, true) };
+        part(canvas, sheet, (sx, sy + m.arrow.1 * state), at, m.arrow);
+    }
     let thumb = if d.omake.dragging_scroll {
         2
     } else {
         st(ui, ids::SCROLL, true).min(1)
     };
-    part(
-        canvas,
-        sheet,
-        (659 + 47 * thumb, 0),
-        (1187, thumb_top(tb, d.scroll)),
-        (47, 97),
-    );
-    part(canvas, sheet, (800, 0), VOLUME_BAR, (480, 28));
+    let (sx, size, (x, _)) = m.thumb;
+    let at = (x, thumb_top(tb, d.scroll));
+    part(canvas, sheet, (sx + size.0 * thumb, 0), at, size);
+    let (src, at, size) = m.bar;
+    part(canvas, sheet, src, at, size);
     let (volume, on) = d.volume;
     if on {
-        let w = (volume.clamp(0.0, 1.0) * VOLUME_WIDTH) as u32;
-        part(
-            canvas,
-            sheet,
-            (816, 28),
-            (VOLUME_FILL, VOLUME_BAR.1),
-            (w, 28),
-        );
-        let knob = if d.omake.dragging_volume {
+        let w = volume.clamp(0.0, 1.0) * m.width;
+        let w = if m.round { w.round() } else { w } as u32;
+        let (src, at) = m.fill;
+        part(canvas, sheet, src, at, (w, m.bar.2 .1));
+        let state = if d.omake.dragging_volume {
             2
         } else {
             st(ui, ids::VOLUME, true).min(1)
         };
-        part(
-            canvas,
-            sheet,
-            (800, (knob + 2) * 28),
-            (VOLUME_FILL + w as i32, VOLUME_BAR.1),
-            (13, 28),
-        );
+        let ((sx, sy), (dx, dy), size, (x, y)) = m.knob;
+        let src = (sx + dx * state, sy + dy * state);
+        part(canvas, sheet, src, (x + w as i32, y), size);
     }
     Ok(())
 }
@@ -960,50 +1200,52 @@ fn draw_view(
     v: &View,
     bytes: &[u8],
 ) -> Result<()> {
-    canvas.fill(0, 0, 1280, 720, VIEW_DIM);
-    part(canvas, sheet, (0, 632), (0, 630), (1280, 90));
+    let look = t.look;
+    let (g, frames) = (&look.grid, look.frames);
+    canvas.fill(0, 0, 1280, 720, [0, 0, 0, g.dim]);
+    let (src, at, size) = g.bar;
+    part(canvas, sheet, src, at, size);
     let (first, _, name) = t.cg_entries[v.entry];
     let strip = assets.image(&format!("{name}.akb")).ok();
     let n = view_count(t, v);
     let (tw, th) = THUMB;
     for i in 0..n {
         let k = v.page * GRID_CELLS + i;
-        let (x, y) = view_cell(i, n);
+        let (x, y) = view_cell(t, i, n);
         if !t.row_seen(bytes, first + k) {
-            part(canvas, sheet, (659, 474), (x, y), CARD);
+            part(canvas, sheet, (frames, 474), (x, y), CARD);
             continue;
         }
-        part(canvas, sheet, (659, 0), (x, y), CARD);
+        part(canvas, sheet, (frames, 0), (x, y), CARD);
         if let Some(t) = &strip {
             let src = ((k % 4) as u32 * tw, (k / 4) as u32 * th);
             part(canvas, t, src, (x + 3, y + 3), THUMB);
         }
-        draw_cell_state(canvas, sheet, ui, ids::VIEW_CELL + i as i32, (x, y));
+        draw_cell_state(canvas, sheet, frames, ui, ids::VIEW_CELL + i as i32, (x, y));
     }
     let pages = view_pages(t, v.entry);
     if pages > 1 {
-        let prev = if v.page == 0 {
-            3
-        } else {
-            st(ui, ids::VIEW_PREVIOUS, true)
-        };
-        part(canvas, sheet, (1446, 217 + 56 * prev), (536, 647), (30, 56));
-        let next = if v.page + 1 == pages {
-            3
-        } else {
-            st(ui, ids::VIEW_NEXT, true)
-        };
-        part(canvas, sheet, (1476, 217 + 56 * next), (716, 647), (30, 56));
-        number(canvas, sheet, v.page + 1, 584, 606, 657);
-        part(canvas, sheet, (1195, 201), (629, 657), (26, 36));
-        number(canvas, sheet, pages, 652, 674, 657);
+        for (at_end, id, (sx, sy), r) in [
+            (v.page == 0, ids::VIEW_PREVIOUS, g.previous_src, g.previous),
+            (v.page + 1 == pages, ids::VIEW_NEXT, g.next_src, g.next),
+        ] {
+            let state = if at_end { 3 } else { st(ui, id, true) };
+            let src = (sx, sy + g.arrow.1 * state);
+            part(canvas, sheet, src, (r.0, r.1), g.arrow);
+        }
+        for (f, value) in [(&g.page, v.page + 1), (&g.pages, pages)] {
+            number(canvas, sheet, f.digits, value, f.tens, f.ones, f.y);
+        }
+        let (src, size, at) = g.slash;
+        part(canvas, sheet, src, at, size);
     }
+    let (x, size, _) = look.back;
     part(
         canvas,
         sheet,
-        (444, 73 * st(ui, ids::VIEW_BACK, true)),
-        (1055, 640),
-        (215, 73),
+        (x, size.1 * st(ui, ids::VIEW_BACK, true)),
+        (g.back.0, g.back.1),
+        size,
     );
     Ok(())
 }
@@ -1142,8 +1384,8 @@ mod tests {
     #[test]
     fn grid_of_three() {
         // As the original draws an entry of three pictures.
-        assert_eq!(view_cell(0, 3), (215, 276));
-        assert_eq!(view_cell(2, 3), (787, 276));
+        assert_eq!(view_cell(&APEIRIA, 0, 3), (215, 276));
+        assert_eq!(view_cell(&APEIRIA, 2, 3), (787, 276));
     }
 
     #[test]

@@ -101,6 +101,14 @@ impl Session {
         true
     }
 
+    /// A cancel leaves the extras.
+    pub(crate) fn koto_left_extras(&mut self) {
+        let _ = self.rt.play_sound(title::CANCEL_SOUND);
+        if let Some(k) = &mut self.ui.koto {
+            k.scene_page = 0;
+        }
+    }
+
     /// An arrow key on the title: the new place of the pointer.
     #[allow(clippy::option_option)]
     pub(crate) fn koto_title_arrow(&mut self, key: Arrow) -> Option<Option<(i32, i32)>> {

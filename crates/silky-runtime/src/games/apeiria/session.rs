@@ -159,6 +159,10 @@ impl Session {
         };
         self.frame = None;
         let t = s.ap.t;
+        if t.look.own_input {
+            // A missing sound only leaves the click silent.
+            let _ = self.rt.play_sound(crate::games::kotonatsu::title::OK_SOUND);
+        }
         if let Some(v) = &mut s.ap.view {
             match id {
                 VIEW_PREVIOUS => v.page = v.page.saturating_sub(1),
@@ -183,6 +187,9 @@ impl Session {
             _ if (MODE..MODE + 3).contains(&id) => {
                 let kind = [Extras::Gallery, Extras::Scenes, Extras::Music][(id - MODE) as usize];
                 if kind != s.kind {
+                    if let Some(k) = &mut self.ui.koto {
+                        k.scene_page = 0;
+                    }
                     *s = ExtrasScreen::new(kind);
                     s.ap = omake::Omake::new(t);
                     self.ui.hover = None;
@@ -190,7 +197,12 @@ impl Session {
                 }
                 return Ok(());
             }
-            BACK => return self.leave_extras(-1),
+            BACK => {
+                if let Some(k) = &mut self.ui.koto {
+                    k.scene_page = 0;
+                }
+                return self.leave_extras(-1);
+            }
             _ if s.kind == Extras::Music => match id {
                 PREVIOUS => s.scroll = s.scroll.saturating_sub(1),
                 NEXT => s.scroll = (s.scroll + 1).min(t.max_scroll()),
@@ -218,7 +230,12 @@ impl Session {
                 };
                 match s.kind {
                     // The engine plays the scene without asking.
-                    Extras::Scenes => return self.leave_extras(item as i32),
+                    Extras::Scenes => {
+                        if let Some(k) = &mut self.ui.koto {
+                            k.scene_page = s.page;
+                        }
+                        return self.leave_extras(item as i32);
+                    }
                     _ => {
                         s.ap.view = Some(View {
                             entry: item,

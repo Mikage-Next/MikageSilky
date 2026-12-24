@@ -39,6 +39,8 @@ pub static TABLES: Tables = Tables {
     track_files: &TRACK_FILES,
     track_bytes: &TRACK_BYTES,
     extras_music: "op_inst_short.wav",
+    look: &super::omake::LOOK,
+    cg_close_gaps: true,
     scroll_tenths: 220,
 };
 

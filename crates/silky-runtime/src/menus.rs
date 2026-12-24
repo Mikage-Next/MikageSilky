@@ -1076,6 +1076,7 @@ impl Menus {
                 bytes,
                 volume: (st.music, st.music_on),
                 clock: ui.clock,
+                text,
             };
             return crate::games::apeiria::omake::draw(canvas, assets, ui, &d);
         }
