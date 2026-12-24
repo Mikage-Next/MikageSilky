@@ -1395,6 +1395,10 @@ impl Renderer {
         if scene.shake != (0, 0) {
             canvas.shift(scene.shake.0, scene.shake.1);
         }
+        // 言の葉舞い散る夏の風鈴: the staff roll is a panel over it all.
+        if let Some(roll) = &scene.ending {
+            roll.draw(&mut canvas, assets)?;
+        }
         Ok(canvas)
     }
 }

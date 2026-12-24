@@ -40,10 +40,7 @@ impl Runtime {
             LIBRETTO => self.libretto(vm, c),
             PULSE | MOSAIC | 2010..=2013 => self.kotonatsu_effect(vm, c),
             SEQUENCE => self.sequence(vm, c),
-            STAFF => {
-                vm.push(0);
-                self.done()
-            }
+            STAFF => self.kotonatsu_staff(vm, c),
             _ => None,
         }
     }

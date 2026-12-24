@@ -230,6 +230,9 @@ pub struct Scene {
     pub speaker_hero: bool,
     /// Music playing, by channel, so a loaded save can start it again.
     pub music: BTreeMap<i32, String>,
+    /// 言の葉舞い散る夏の風鈴: the staff roll, while it runs.
+    #[serde(skip)]
+    pub ending: Option<crate::games::kotonatsu::staff::Roll>,
     /// Screen covered by a colour (0xRRGGBB) after a fade out.
     pub cover: Option<u32>,
     /// Colour (0xRRGGBB) and opacity laid over the pictures by sprite 6,

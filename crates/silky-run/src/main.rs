@@ -683,6 +683,8 @@ struct Picks {
 }
 
 #[allow(clippy::too_many_arguments)]
+use silky_runtime::games::kotonatsu::title::Title;
+
 fn snap(
     vm: &mut Vm,
     game: Game,
@@ -727,6 +729,7 @@ fn snap(
         ..Config::default()
     };
     renderer.set_title(game.title);
+    let game_title = game.title;
     renderer.scale = (height as f32 / renderer.size().1 as f32).max(1.0);
     let st = silky_runtime::system::Settings::for_title(game.title);
     renderer.window = (st.window_color, st.window_opacity);
@@ -825,8 +828,19 @@ fn snap(
                     if !title_saved {
                         let mut frame = renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
                         // The menu as it settles (its buttons jump in first).
+                        // 言の葉舞い散る夏の風鈴 draws its own menu, with
+                        // or without the list of extras.
+                        let koto = |list: bool, assets: &Assets| {
+                            (game_title == silky_format::game::Title::Kotonatsu)
+                                .then(|| Title::settled(list, |i| vm.var_b(i), assets))
+                        };
+                        let mut menu = koto(false, &rt.assets);
+                        if let Some(k) = &mut menu {
+                            k.advance(10_000);
+                        }
                         let ui = Ui {
                             title: Some(false),
+                            koto: menu,
                             clock: 10_000,
                             title_shown: 0,
                             title_opened: 10_000,
@@ -836,11 +850,16 @@ fn snap(
                         let path = out.join("title.png");
                         write_png(&path, &frame)?;
                         println!("{}", path.display());
-                        if layout.is_kimaten1() || bs_game {
+                        if layout.is_kimaten1() || bs_game || ui.koto.is_some() {
                             let mut frame =
                                 renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                            let mut menu = koto(true, &rt.assets);
+                            if let Some(k) = &mut menu {
+                                k.advance(10_000);
+                            }
                             let ui = Ui {
                                 title: Some(true),
+                                koto: menu,
                                 ..ui
                             };
                             layout.draw(&mut frame, &mut rt.assets, &ui, false, None)?;

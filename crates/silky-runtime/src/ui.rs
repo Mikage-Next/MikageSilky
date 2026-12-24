@@ -65,6 +65,8 @@ pub mod title {
     pub const BODY_TOUCH: usize = 13;
     /// 同級生 Remake: loads the quick save.
     pub const QUICK_LOAD: usize = 14;
+    /// 言の葉舞い散る夏の風鈴: its seventh entry, 夏の卒業式.
+    pub const GRADUATION: usize = 15;
 
     /// きまぐれテンプテーション2: extras entries and the byte variable that
     /// unlocks each (from the executable's title menu): music
@@ -244,6 +246,8 @@ pub struct Ui {
     /// 景の海のアペイリア: the button ring folds or unfolds on its own
     /// while the window fades; the window's drawing leaves it out.
     pub ring_turn: Option<crate::games::apeiria::ui::RingTurn>,
+    /// 言の葉舞い散る夏の風鈴: its title menu, once it came up.
+    pub koto: Option<crate::games::kotonatsu::title::Title>,
     /// Buttons of きまぐれテンプテーション2's action menu, while it is up.
     pub actions: Vec<crate::ActionButton>,
     /// きまぐれテンプテーション2's map, while it is up.
@@ -2154,7 +2158,13 @@ impl Layout {
                 bar: Vec::new(),
                 bar_help: None,
                 kimaten2: None,
-                sheet_title: Some(SheetTitle::load_apeiria(assets)?),
+                sheet_title: Some(
+                    if assets.game().title == silky_format::game::Title::Kotonatsu {
+                        SheetTitle::load_kotonatsu()
+                    } else {
+                        SheetTitle::load_apeiria(assets)?
+                    },
+                ),
                 ring: Some(Ring::load(assets)?),
                 douk: None,
                 k1: None,
@@ -2360,6 +2370,9 @@ impl Layout {
         }
         if let (Some(extras), Some(_)) = (ui.title, &self.k1) {
             return crate::games::kimaten1::title::hit(extras, x, y);
+        }
+        if let (Some(_), Some(k)) = (ui.title, &ui.koto) {
+            return k.hit(ui, x, y);
         }
         if let (Some(extras), Some(t)) = (ui.title, &self.sheet_title) {
             return t.hit(extras, x, y);
@@ -2649,6 +2662,9 @@ impl Layout {
         if let (Some(extras), Some(_)) = (ui.title, &self.k1) {
             let from = (ui.title_shown > ui.title_opened).then_some(!extras);
             return crate::games::kimaten1::title::draw(canvas, assets, ui, extras, from);
+        }
+        if let (Some(_), Some(k)) = (ui.title, &ui.koto) {
+            return k.draw(canvas, assets, ui);
         }
         if let (Some(extras), Some(t)) = (ui.title, &self.sheet_title) {
             return t.draw(canvas, assets, ui, extras, self.language);

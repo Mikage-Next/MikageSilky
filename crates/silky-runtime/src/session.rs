@@ -768,6 +768,7 @@ impl Session {
                             .map(|&(entry, _)| entry)
                             .collect();
                         self.k1_sync_continue();
+                        self.koto_title_opened();
                         self.ui.auto = false;
                         self.ui.skip = false;
                         break;
@@ -785,6 +786,9 @@ impl Session {
                         }
                         if let (true, Some(intro)) = (t.live, &mut self.rt.scene.intro) {
                             intro.progress(0, t.ms);
+                        }
+                        if self.rt.scene.ending.is_some() {
+                            self.base = None;
                         }
                         if let (true, Some(pan)) = (t.live, &mut self.rt.scene.pan) {
                             pan.progress(0, t.ms);
@@ -1942,7 +1946,12 @@ impl Session {
         if self.state != State::Busy || !self.rt.rolling() {
             return false;
         }
-        if !self.rt.roll_locked {
+        // 言の葉舞い散る夏の風鈴: not once the last card comes in.
+        let late = match (&self.rt.scene.ending, &self.busy) {
+            (Some(r), Some(b)) => !r.may_skip(u64::from(b.elapsed)),
+            _ => false,
+        };
+        if !self.rt.roll_locked && !late {
             if let Some(b) = &mut self.busy {
                 self.rt.cut_roll(b.elapsed);
                 b.elapsed = b.ms;
@@ -2493,6 +2502,9 @@ impl Session {
             self.frame = None;
             return Ok(true);
         }
+        if self.koto_title_cancel() {
+            return Ok(true);
+        }
         if let Some(Screen::DoukFlag(s)) = &mut self.screen {
             use crate::games::doukyuusei::flaglist::Click as FlagClick;
             if s.cancel() == FlagClick::Leave {
@@ -2720,6 +2732,9 @@ impl Session {
         use crate::games::apeiria::keys::{self, Move};
         use crate::games::apeiria::omake;
         if let Some(to) = self.k1_arrow(key) {
+            return Ok(to);
+        }
+        if let Some(to) = self.koto_title_arrow(key) {
             return Ok(to);
         }
         if let Some(to) = self.nanairo_arrow(key) {
@@ -3871,9 +3886,11 @@ impl Session {
             self.pointer_down(x, y)?;
             return self.pointer_up(x, y);
         }
-        // 景の海のアペイリア's extras: Enter clicks where the arrow keys
-        // put the pointer.
-        if self.menus.is_apeiria() && matches!(self.screen, Some(Screen::Extras(_))) {
+        // 景の海のアペイリア's extras (and 言の葉舞い散る夏の風鈴's title):
+        // Enter clicks where the arrow keys put the pointer.
+        if (self.menus.is_apeiria() && matches!(self.screen, Some(Screen::Extras(_))))
+            || self.koto_title_up()
+        {
             let (x, y) = self.ui.pointer;
             self.pointer_down(x, y)?;
             return self.pointer_up(x, y);
@@ -3920,6 +3937,11 @@ impl Session {
         };
         if b != Button::Bar(bar::MENU) && !keeps {
             self.ui.side_menu = false;
+        }
+        if let Button::Title(i) = b {
+            if self.koto_title_press(i) {
+                return Ok(());
+            }
         }
         match b {
             Button::Title(i) => match i {
@@ -4569,6 +4591,7 @@ impl Session {
                 self.frame = None;
             }
         }
+        self.koto_title_tick(before);
         if let Some(Screen::Extras(e)) = &mut self.screen {
             if let Some((scene, _)) = e.ap.preview {
                 if crate::games::apeiria::omake::animates(e.ap.t, scene)
@@ -4660,6 +4683,11 @@ impl Session {
                 let step = left.min(b.ms - b.elapsed.min(b.ms));
                 b.elapsed += step;
                 left -= step;
+                if let Some(roll) = &mut self.rt.scene.ending {
+                    roll.ms = u64::from(b.elapsed);
+                    self.base = None;
+                    self.frame = None;
+                }
                 if let Some(train) = &mut self.rt.scene.train {
                     if train.frame.is_some() {
                         train.progress(b.elapsed, b.ms);

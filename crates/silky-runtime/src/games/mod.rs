@@ -461,7 +461,13 @@ impl Runtime {
             }
             // The result is pushed by [`Runtime::answer_title`] once the
             // player picks an entry.
-            (cmd::TITLE, _, _) => return self.wait_for(Pause::Title),
+            (cmd::TITLE, _, _) => {
+                // 言の葉舞い散る夏の風鈴 passes the page: 1 opens its extras.
+                if self.assets.game().title == Title::Kotonatsu {
+                    self.k1_title_extras = c.int(0) == 1;
+                }
+                return self.wait_for(Pause::Title);
+            }
             // Also used inside the arguments of another call, as in
             // Game.12(0, 1, Game.223("x.akb"), 1): the values before the
             // name belong to the outer call and go back on the stack.

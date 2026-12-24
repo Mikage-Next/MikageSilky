@@ -570,6 +570,7 @@ impl Runtime {
             },
             FollowUp::EndRoll => {
                 self.roll_locked = false;
+                self.scene.ending = None;
                 // The staff roll answers once it is over.
                 vm.push(std::mem::take(&mut self.roll_cut) as i32);
                 Flow::Continue
