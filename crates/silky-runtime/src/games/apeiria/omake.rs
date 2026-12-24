@@ -732,7 +732,9 @@ pub fn hit(
     let id = a.id;
     if (0..0x100).contains(&id) {
         let it = item(t, kind, page, scroll, id as usize)?;
-        if !open(t, kind, bytes, it) {
+        // The line of help speaks of tracks not heard yet, too.
+        let named = kind == Extras::Music && t.look.hint.is_some();
+        if !named && !open(t, kind, bytes, it) {
             return None;
         }
     }
@@ -795,12 +797,12 @@ pub fn draw(canvas: &mut Canvas, assets: &mut Assets, ui: &Ui, d: &Draw) -> Resu
     if let Some(v) = &d.omake.view {
         draw_view(canvas, assets, &sheet, ui, d.omake.t, v, d.bytes)?;
     }
-    // The line of help, plain white at the bottom.
+    // The line of help at the bottom.
     if let (Some(hint), Some(tr), Some(Button::Screen(id))) =
         (d.omake.t.look.hint, d.text, ui.hover)
     {
         if let Some(line) = hint(d, id) {
-            tr.draw_plain(canvas, &line, 633.0, 714.0, 16.0, [255; 4]);
+            super::system::letters(tr, canvas, &line, (632.0, 713.0), 16.0, [255; 4]);
         }
     }
     Ok(())

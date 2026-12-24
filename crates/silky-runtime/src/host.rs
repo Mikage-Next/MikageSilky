@@ -899,10 +899,13 @@ impl Runtime {
     }
 
     /// Whether a movie answers if it was cut short (`Movie.3` of
-    /// 景の海のアペイリア and 同級生 Remake: 0 when it ran to its end).
+    /// 景の海のアペイリア, 言の葉舞い散る夏の風鈴 and 同級生 Remake: 0 when it ran to its end).
     pub fn movie_answers_skip(&self) -> bool {
         use silky_format::game::Title;
-        matches!(self.assets.game().title, Title::Apeiria | Title::Doukyuusei)
+        matches!(
+            self.assets.game().title,
+            Title::Apeiria | Title::Kotonatsu | Title::Doukyuusei
+        )
     }
 
     /// Returns from a movie: `played` is false if it could not be shown.
@@ -959,7 +962,7 @@ impl Runtime {
     }
 
     /// Whether the program maps volumes the way casablanca.exe does (and
-    /// apeiria.exe and nanairo.exe, which have the same engine code):
+    /// apeiria.exe, nanairo.exe and kotonatsu.exe, which have the same engine code):
     /// through a DirectSound attenuation in dB, see [`db_gain`].
     fn db_volumes(&self) -> bool {
         let game = self.assets.game();
@@ -967,6 +970,7 @@ impl Runtime {
             b.exe.eq_ignore_ascii_case("casablanca.exe")
                 || b.exe.eq_ignore_ascii_case("apeiria.exe")
                 || b.exe.eq_ignore_ascii_case("nanairo.exe")
+                || b.exe.eq_ignore_ascii_case("kotonatsu.exe")
         })
     }
 

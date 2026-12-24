@@ -459,14 +459,15 @@ impl Session {
     pub(crate) fn scene_thumb(&mut self) -> Result<Image> {
         // きまぐれテンプテーション's selection screens are in the picture,
         // with the bar and the window as they show.
-        let canvas = if self.k1_selection_up() {
+        // The family's saves made from the game show all of the screen; those
+        // made after another page only the picture.
+        let family = self.ap_system.is_some();
+        let canvas = if self.k1_selection_up() || (family && self.screen.is_none()) {
             self.game_frame()?
         } else {
-            self.renderer.render_scene(
-                &self.rt.scene,
-                &mut self.rt.assets,
-                !self.ui.window_hidden && self.state != State::Title,
-            )?
+            let window = !family && !self.ui.window_hidden && self.state != State::Title;
+            self.renderer
+                .render_scene(&self.rt.scene, &mut self.rt.assets, window)?
         };
         let canvas = canvas.rasterize();
         let size = match (&self.douk_system, &self.ap_system) {

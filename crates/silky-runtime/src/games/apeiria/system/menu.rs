@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use silky_format::akb::Image;
 
-use super::{button_row, cell, menu_ids, Page};
+use super::{button_row, cell, letters, menu_ids, Page};
 use crate::render::Canvas;
 use crate::text::TextRenderer;
 use crate::ui::Ui;
@@ -97,7 +97,7 @@ pub(crate) fn draw_strip(canvas: &mut Canvas, background: &Arc<Image>) {
 }
 
 pub(crate) fn draw_help(tr: &TextRenderer, canvas: &mut Canvas, line: &str) {
-    tr.draw_plain(canvas, line, HELP.0, HELP.1, HELP_SIZE, WHITE);
+    letters(tr, canvas, line, HELP, HELP_SIZE, WHITE);
 }
 
 /// The help line of a button of the column.

@@ -17,6 +17,7 @@ use crate::screens::{Action, Mode, Screen};
 use crate::session::{Session, State};
 use crate::system::Settings;
 use crate::text::TextRenderer;
+use crate::ui::{draw_family_help, BalloonPlace};
 use crate::ui::{Button, Ui};
 use crate::{Error, Result};
 
@@ -481,15 +482,17 @@ impl Session {
         }
     }
 
+    /// A notch of the wheel: half an arrow click on the settings pages, one row
+    /// or message elsewhere.
     pub(crate) fn family_wheel(&mut self, up: bool) -> Result<()> {
         let d: i32 = if up { -1 } else { 1 };
         match &mut self.screen {
             Some(Screen::FamilyMenu(m)) if m.anim.is_none() => match m.page {
                 Page::Config => {
-                    m.scroll = (m.scroll + d * config::STEP).clamp(0, config::MAX_SCROLL);
+                    m.scroll = (m.scroll + d * config::STEP / 2).clamp(0, config::MAX_SCROLL);
                 }
                 Page::Sound => {
-                    m.scroll = (m.scroll + d * sound::STEP).clamp(0, sound::MAX_SCROLL);
+                    m.scroll = (m.scroll + d * sound::STEP / 2).clamp(0, sound::MAX_SCROLL);
                 }
                 Page::Save | Page::Load => {
                     let max = saveload::max_top(m.page == Page::Save) as i32;
@@ -679,10 +682,10 @@ impl Session {
 
     /// The frame of a page or of the backlog.
     pub(crate) fn family_frame(&mut self) -> Result<Canvas> {
-        // The window backlog lies over the game picture without its
-        // message window.
+        // The backlog lies over the game picture without its message
+        // window (the full screen's own background lets it through).
         let mut canvas = match &self.screen {
-            Some(Screen::FamilyLog(l)) if l.window => {
+            Some(Screen::FamilyLog(_)) => {
                 self.renderer
                     .render_scene(&self.rt.scene, &mut self.rt.assets, false)?
             }
@@ -792,10 +795,13 @@ impl Session {
                 };
                 if l.window {
                     let sheet = assets.image("log_message_p.akb")?;
-                    let c = st.window_color.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
-                    let alpha = (st.window_opacity.clamp(0.0, 1.0) * 255.0) as u8;
-                    let band = [c[0], c[1], c[2], alpha];
-                    backlog::draw_window(&mut canvas, &draw, &sheet, band, text);
+                    backlog::draw_window(
+                        &mut canvas,
+                        &draw,
+                        &sheet,
+                        (st.window_color, st.window_opacity),
+                        text,
+                    );
                 } else {
                     canvas.draw(&assets.image("log_bg.akb")?, 0, 0, false);
                     let sheet = assets.image("log_p.akb")?;
@@ -807,13 +813,35 @@ impl Session {
                 }
                 if let (Some(tr), Some(Button::Screen(id)), false) = (text, ui.hover, l.hidden) {
                     if let Some(line) = backlog::help(l.window, id) {
-                        // The window's own text leaves the last lines
-                        // free.
-                        let (x, y) = match l.window {
-                            true => (LOG_HELP.0, WINDOW_HELP_Y),
-                            false => LOG_HELP,
-                        };
-                        tr.draw_plain(&mut canvas, line, x, y, menu::HELP_SIZE, [255; 4]);
+                        if l.window {
+                            // Balloons like those of the message window.
+                            use backlog::window_ids;
+                            let sheet = assets.image("message_p.akb")?;
+                            let area = sys.window_log.iter().find(|a| a.id == id);
+                            let (area, place) = match (id, area) {
+                                (window_ids::TRACK, _) => (
+                                    Some(backlog::window_thumb(&shown_screen, self.log.len())),
+                                    BalloonPlace::Left,
+                                ),
+                                (window_ids::UP | window_ids::DOWN, a) => {
+                                    (a.copied(), BalloonPlace::Left)
+                                }
+                                (_, a) => (a.copied(), BalloonPlace::Over),
+                            };
+                            if let (Some(area), true) = (area, st.tooltips) {
+                                let title = sys.tables.title;
+                                draw_family_help(&mut canvas, &sheet, title, line, area, place, tr);
+                            }
+                        } else {
+                            super::letters(
+                                tr,
+                                &mut canvas,
+                                line,
+                                LOG_HELP,
+                                menu::HELP_SIZE,
+                                [255; 4],
+                            );
+                        }
                     }
                 }
             }
@@ -830,7 +858,6 @@ impl Session {
 
 /// The help line of the backlog: left and baseline.
 const LOG_HELP: (f32, f32) = (275.0, 689.0);
-const WINDOW_HELP_Y: f32 = 712.0;
 
 fn view(m: &MenuScreen) -> saveload::View {
     saveload::View {

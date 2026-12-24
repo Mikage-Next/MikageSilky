@@ -1,6 +1,7 @@
 //! Apeiria and Casablanca: the session's parts that only these games use.
 
 use crate::session::{Session, State};
+use silky_format::game::Title;
 
 use crate::audio::Bus;
 use crate::menus::ExtrasScreen;
@@ -23,11 +24,14 @@ impl Session {
         true
     }
 
-    /// 景の海のアペイリア: whether a movie plays (`Movie.3`). The primary
+    /// 景の海のアペイリア and 言の葉舞い散る夏の風鈴: whether a movie plays (`Movie.3`). The primary
     /// click does nothing then.
     pub(crate) fn apeiria_movie_up(&self) -> bool {
         self.state == State::Movie
-            && self.rt.assets.game().title == silky_format::game::Title::Apeiria
+            && matches!(
+                self.rt.assets.game().title,
+                Title::Apeiria | Title::Kotonatsu
+            )
     }
 
     /// 景の海のアペイリア: a cancel (Escape, Delete, the secondary click; or
@@ -159,6 +163,13 @@ impl Session {
         };
         self.frame = None;
         let t = s.ap.t;
+        // A track not heard yet takes no click.
+        if s.kind == Extras::Music && s.ap.view.is_none() && (0..8).contains(&id) {
+            let track = omake::item(t, s.kind, 0, s.scroll, id as usize);
+            if !track.is_some_and(|k| omake::track_heard(t, &self.vm.bytes, k)) {
+                return Ok(());
+            }
+        }
         if t.look.own_input {
             // A missing sound only leaves the click silent.
             let _ = self.rt.play_sound(crate::games::kotonatsu::title::OK_SOUND);

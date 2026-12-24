@@ -1151,7 +1151,11 @@ impl Ring {
             .find(|(id, _, _)| ui.hover == Some(Button::Bar(*id)));
         if let (Some(tr), Some(&(id, area, _)), false) = (text, hover, turning) {
             if let Some(line) = Self::help(id) {
-                draw_help_balloon(canvas, &sheet, self.help, line, area, id == bar::HIDE, tr);
+                let place = match id == bar::HIDE {
+                    true => BalloonPlace::Aside,
+                    false => BalloonPlace::Over,
+                };
+                draw_help_balloon(canvas, &sheet, self.help, line, area, place, tr);
             }
         }
         Ok(())
@@ -1939,28 +1943,40 @@ struct BalloonArt {
     step: i32,
     /// Cell of the point under the balloon.
     point: (u32, u32, u32, u32),
+    /// The same for a balloon left of what it speaks of.
+    side_point: Option<(u32, u32, u32, u32)>,
+    /// Letters 4 pixels smaller than their cells, bold, with a black edge.
+    bold: bool,
 }
 
 const HELP_KIMATEN2: BalloonArt = BalloonArt {
     sheet: (50, 736),
     step: 16,
     point: (140, 796, 30, 30),
+    side_point: None,
+    bold: false,
 };
 const HELP_FUYUKURU: BalloonArt = BalloonArt {
     sheet: (0, 744),
     step: 18,
     point: (120, 804, 30, 30),
+    side_point: None,
+    bold: false,
 };
 const HELP_APEIRIA: BalloonArt = BalloonArt {
     sheet: (1190, 424),
     step: 18,
     point: (1220, 574, 30, 30),
+    side_point: Some((1250, 544, 30, 30)),
+    bold: true,
 };
 
 const HELP_KOTONATSU: BalloonArt = BalloonArt {
     sheet: (1356, 320),
     step: 18,
     point: (1386, 470, 30, 30),
+    side_point: Some((1416, 440, 30, 30)),
+    bold: true,
 };
 
 /// A tooltip balloon put together from the pieces on `message_p.akb`:
@@ -2027,15 +2043,40 @@ const HELP_BASELINE: f32 = 11.0;
 const BAR_HELP_SIZE: f32 = 16.0;
 const BAR_HELP_BASELINE: f32 = 14.0;
 
-/// A tooltip balloon with its text over a button, its point on the button;
-/// `aside`: the balloon ends at the button's left edge.
+/// Where a tooltip balloon stands: over the button, over it and ending at
+/// its left edge, or left of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BalloonPlace {
+    Over,
+    Aside,
+    Left,
+}
+
+/// The tooltip of a control of the family's backlog window.
+pub(crate) fn draw_family_help(
+    canvas: &mut Canvas,
+    sheet: &Arc<silky_format::akb::Image>,
+    title: silky_format::game::Title,
+    text: &str,
+    area: Area,
+    place: BalloonPlace,
+    tr: &TextRenderer,
+) {
+    let art = match title {
+        silky_format::game::Title::Kotonatsu => &HELP_KOTONATSU,
+        _ => &HELP_APEIRIA,
+    };
+    draw_help_balloon(canvas, sheet, art, text, area, place, tr);
+}
+
+/// A tooltip balloon with its text, its point on the button.
 fn draw_help_balloon(
     canvas: &mut Canvas,
     sheet: &Arc<silky_format::akb::Image>,
     art: &BalloonArt,
     text: &str,
     area: Area,
-    aside: bool,
+    place: BalloonPlace,
     tr: &TextRenderer,
 ) {
     let advance = |c: char| {
@@ -2050,16 +2091,23 @@ fn draw_help_balloon(
     let text_w = widths.max().unwrap_or(0);
     let text_h = art.step * rows.len() as i32;
     let cols = (text_w + art.step - 1) / art.step;
-    let y = area.top - text_h - 45;
-    let (x, point_x) = if aside {
-        (area.left - text_w, text_w)
-    } else {
-        let half = (text_w + 60) / 2;
-        let quarter = half / 2;
-        let middle = area.left + area.width() as i32 / 2;
-        (middle - quarter - half, half + quarter - 15)
+    let over = area.top - text_h - 45;
+    let (x, y, point) = match place {
+        BalloonPlace::Aside => (area.left - text_w, over, (text_w, text_h + 30, art.point)),
+        BalloonPlace::Over => {
+            let half = (text_w + 60) / 2;
+            let quarter = half / 2;
+            let middle = area.left + area.width() as i32 / 2;
+            let point = (half + quarter - 15, text_h + 30, art.point);
+            (middle - quarter - half, over, point)
+        }
+        BalloonPlace::Left => {
+            let cell = art.side_point.unwrap_or(art.point);
+            let point = (text_w + 30, (text_h + 30) / 2, cell);
+            (area.left - text_w - 60, area.top, point)
+        }
     };
-    let img = balloon(sheet, art, cols, text_h, (point_x, text_h + 30, art.point));
+    let img = balloon(sheet, art, cols, text_h, point);
     let img = Arc::new(img);
     canvas.draw_part(&img, (0, 0, img.width, img.height), x, y, false, 255);
     for (i, l) in rows.iter().enumerate() {
@@ -2068,15 +2116,20 @@ fn draw_help_balloon(
         for c in l.chars() {
             let mut buf = [0; 4];
             let c1 = c.encode_utf8(&mut buf);
-            tr.draw_outlined(
-                canvas,
-                c1,
-                gx as f32,
-                base,
-                BAR_HELP_SIZE,
-                [255; 4],
-                [0, 0, 0, 200],
-            );
+            if art.bold {
+                let size = (art.step - 4) as f32;
+                tr.draw_bold_outlined(canvas, c1, gx as f32, base, size, [255; 4]);
+            } else {
+                tr.draw_outlined(
+                    canvas,
+                    c1,
+                    gx as f32,
+                    base,
+                    BAR_HELP_SIZE,
+                    [255; 4],
+                    [0, 0, 0, 200],
+                );
+            }
             gx += advance(c);
         }
     }
@@ -2864,7 +2917,10 @@ impl Layout {
             &HELP_FUYUKURU,
             text,
             *area,
-            id == bar::CLOSE,
+            match id == bar::CLOSE {
+                true => BalloonPlace::Aside,
+                false => BalloonPlace::Over,
+            },
             tr,
         );
     }

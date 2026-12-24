@@ -6,7 +6,7 @@ use std::sync::Arc;
 use silky_format::akb::Image;
 use silky_format::area::Area;
 
-use super::{button_row, cell, scroll_ids, Tables};
+use super::{button_row, cell, letters, scroll_ids, Tables};
 use crate::render::Canvas;
 use crate::system::{RightClick, Settings};
 use crate::text::TextRenderer;
@@ -185,6 +185,10 @@ pub fn reset(st: &mut Settings, d: &Settings) {
 
 // Cells of `system_p`.
 const TOGGLE: u32 = 34;
+/// The track under the thumb, and where it goes on this page and the
+/// sound page.
+const TRACK: (u32, u32, u32, u32) = (34, 0, 55, 524);
+pub const TRACK_AT: (i32, i32) = (1213, 102);
 const THUMB: (u32, u32, u32) = (89, 47, 247);
 const THUMB_AT: (i32, i32) = (1217, 106);
 const THUMB_TRAVEL: i32 = 270;
@@ -260,19 +264,34 @@ pub(crate) fn draw(
     text: Option<&TextRenderer>,
 ) {
     let s = d.scroll;
-    let height = (cover.height.saturating_sub(s as u32)).min(VIEW_BOTTOM as u32);
-    cell(
-        canvas,
-        cover,
-        (0, s as u32, cover.width, height),
-        COVER_X,
-        0,
+    let height = (cover.height.saturating_sub(s as u32)).min(VIEW_BOTTOM as u32) as i32;
+    // The colour sample lies on the page's background: the picture stays
+    // away from it.
+    let (bx, bw, bh) = SAMPLE_BOX;
+    let (hole_top, hole_bottom) = (
+        (d.tables.sample_box_y - s).clamp(0, height),
+        (d.tables.sample_box_y - s + bh as i32).clamp(0, height),
     );
+    let right = bx + bw as i32;
+    let end = COVER_X + cover.width as i32;
+    for (left, top, right, bottom) in [
+        (COVER_X, 0, end, hole_top),
+        (COVER_X, hole_top, bx, hole_bottom),
+        (right, hole_top, end, hole_bottom),
+        (COVER_X, hole_bottom, end, height),
+    ] {
+        let part = (
+            (left - COVER_X) as u32,
+            (s + top) as u32,
+            (right - left) as u32,
+            (bottom - top) as u32,
+        );
+        cell(canvas, cover, part, left, top);
+    }
     let st = d.st;
     // The colour of the message window.
     let c = st.window_color.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
     let alpha = (st.window_opacity.clamp(0.0, 1.0) * 255.0) as u8;
-    let (bx, bw, bh) = SAMPLE_BOX;
     canvas.fill(
         bx,
         d.tables.sample_box_y - s,
@@ -287,9 +306,7 @@ pub(crate) fn draw(
         };
         let line: String = SAMPLE.chars().take(n).collect();
         let y = (d.tables.sample_text_y - s + SAMPLE_BASELINE) as f32;
-        tr.with_fixed_cells(1.0, |tr| {
-            tr.draw_plain(canvas, &line, SAMPLE_X, y, SAMPLE_SIZE, [255; 4])
-        });
+        letters(tr, canvas, &line, (SAMPLE_X, y), SAMPLE_SIZE, [255; 4]);
     }
     let effect_y = d.tables.effect_y - s;
     for a in d.areas {
@@ -345,6 +362,7 @@ pub(crate) fn draw(
             cell(canvas, sheet, src, a.left, a.top);
         }
     }
+    cell(canvas, sheet, TRACK, TRACK_AT.0, TRACK_AT.1);
     let (tx, tw, th) = THUMB;
     let r = button_row(d.ui, scroll_ids::TRACK, true, false).min(2);
     let top = thumb_top(s, MAX_SCROLL, THUMB_TRAVEL);

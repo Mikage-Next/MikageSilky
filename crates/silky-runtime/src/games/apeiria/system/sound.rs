@@ -6,7 +6,7 @@ use std::sync::Arc;
 use silky_format::akb::Image;
 use silky_format::area::Area;
 
-use super::config::{on_screen, thumb_top};
+use super::config::{on_screen, thumb_top, TRACK_AT};
 use super::{button_row, cell, scroll_ids, Tables};
 use crate::render::Canvas;
 use crate::system::Settings;
@@ -156,6 +156,7 @@ const SMALL_BAR: (u32, u32) = (302, 33);
 const BAR_DOWN: i32 = 3;
 /// The main rows' values, below their area's top.
 const VALUE_DOWN: i32 = 10;
+const TRACK: (u32, u32, u32, u32) = (519, 0, 55, 524);
 const THUMB: (u32, u32, u32) = (574, 47, 156);
 const THUMB_AT_X: i32 = 1217;
 const THUMB_TRAVEL: i32 = 360;
@@ -276,6 +277,7 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, cover: &Arc<Image>, sheet: &Ar
             None => {}
         }
     }
+    cell(canvas, sheet, TRACK, TRACK_AT.0, TRACK_AT.1);
     let (tx, tw, th) = THUMB;
     let r = button_row(d.ui, scroll_ids::TRACK, true, false).min(2);
     let top = thumb_top(s, MAX_SCROLL, THUMB_TRAVEL);

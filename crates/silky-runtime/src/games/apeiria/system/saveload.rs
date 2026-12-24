@@ -9,7 +9,7 @@ use silky_format::akb::Image;
 use silky_format::area::Area;
 
 use super::tables::{Figures, SaveGeometry};
-use super::{button_row, cell};
+use super::{button_row, cell, letters};
 use crate::canvas::Canvas;
 use crate::save::Saves;
 use crate::screens::Action;
@@ -72,8 +72,7 @@ pub struct Record {
 /// The entries as read from the saves.
 pub struct Records {
     list: Vec<Option<Record>>,
-    /// The newest entry that is no auto save: its row is marked.
-    newest: Option<usize>,
+    /// The newest manual save: its row is marked.
     newest_manual: Option<usize>,
 }
 
@@ -81,7 +80,6 @@ impl Default for Records {
     fn default() -> Self {
         Self {
             list: (0..TOTAL).map(|_| None).collect(),
-            newest: None,
             newest_manual: None,
         }
     }
@@ -98,9 +96,6 @@ impl Records {
             let Ok(file) = saves.read(&slot) else {
                 continue;
             };
-            if r.newest.is_none() && i < MANUAL + QUICK {
-                r.newest = Some(i);
-            }
             if r.newest_manual.is_none() && i < MANUAL {
                 r.newest_manual = Some(i);
             }
@@ -242,6 +237,9 @@ pub fn click(v: &mut View, records: &Records, id: i32) -> Click {
 
 // The scroll thumb.
 const THUMB_X: i32 = 1217;
+/// The track under the thumb.
+const TRACK: (u32, u32, u32, u32) = (1612, 217, 55, 524);
+const TRACK_AT: (i32, i32) = (1213, 124);
 const TRACK_TOP: i32 = 131;
 const TRACK_ROOM: usize = 419;
 
@@ -399,7 +397,7 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Opti
                 let record = records.get(i);
                 let base = match record {
                     None => ROW_EMPTY,
-                    Some(_) if records.newest == Some(i) => ROW_NEWEST,
+                    Some(_) if records.newest_manual == Some(i) => ROW_NEWEST,
                     Some(_) => ROW_SAVED,
                 };
                 let (w, h) = ROW_SIZE;
@@ -432,7 +430,7 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Opti
                 let (mx, my, mw, mh) = MEMO;
                 canvas.fill(a.left + mx, a.top + my, mw, mh, BLACK);
                 let Some(tr) = text else { continue };
-                let colour = match records.newest == Some(i) {
+                let colour = match records.newest_manual == Some(i) {
                     true => ORANGE,
                     false => WHITE,
                 };
@@ -440,10 +438,8 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Opti
                 let top = a.top + my + mh as i32 - MEMO_SIZE as i32 * lines.len() as i32;
                 for (k, line) in lines.iter().enumerate() {
                     let y = top + MEMO_SIZE as i32 * k as i32 + MEMO_BASELINE;
-                    tr.with_fixed_cells(1.0, |tr| {
-                        let x = (a.left + mx) as f32;
-                        tr.draw_plain(canvas, line, x, y as f32, MEMO_SIZE, colour)
-                    });
+                    let at = ((a.left + mx) as f32, y as f32);
+                    letters(tr, canvas, line, at, MEMO_SIZE, colour);
                 }
             }
             ids::QUICK_BOX | ids::AUTO_BOX => {
@@ -499,6 +495,7 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Opti
             _ => {}
         }
     }
+    cell(canvas, sheet, TRACK, TRACK_AT.0, TRACK_AT.1);
     // The thumb: a cap, a repeated middle line and a foot.
     let s = button_row(d.ui, ids::TRACK, true, false).min(2);
     let x = 1612 + 47 * s;

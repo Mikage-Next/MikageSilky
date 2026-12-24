@@ -23,6 +23,7 @@ use silky_format::area::Area;
 use crate::assets::Assets;
 use crate::canvas::Canvas;
 use crate::screens::area_file;
+use crate::text::TextRenderer;
 use crate::ui::{Button, Ui};
 pub use tables::Tables;
 
@@ -219,6 +220,22 @@ pub(crate) fn cell(
     if part.2 > 0 && part.3 > 0 {
         canvas.draw_part(sheet, part, x, y, false, 255);
     }
+}
+
+/// A line as the program letters it: full-width characters `size` apart,
+/// the letters 4 pixels smaller, bold with a black edge.
+pub(crate) fn letters(
+    tr: &TextRenderer,
+    canvas: &mut Canvas,
+    line: &str,
+    (x, base): (f32, f32),
+    size: f32,
+    colour: [u8; 4],
+) {
+    let glyph = size - 4.0;
+    tr.with_fixed_cells(size / glyph, |tr| {
+        tr.draw_bold_outlined(canvas, line, x, base, glyph, colour)
+    });
 }
 
 /// The sheet row of a button: 0 normal, 1 pointer on it, 2 pressed or

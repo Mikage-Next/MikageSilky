@@ -128,16 +128,15 @@ const BUTTON: (u32, u32) = (88, 71);
 const PAGE_X: [u32; 2] = [303, 391];
 const CLOSE_X: u32 = 479;
 const PLAY: (u32, u32) = (567, 100);
-const NAME_AT: (f32, f32) = (174.0, 32.0);
-const TEXT_AT: (f32, f32) = (168.0, 60.0);
+const NAME_AT: (f32, f32) = (174.0, 31.0);
+const TEXT_AT: (f32, f32) = (168.0, 71.0);
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 /// A message while its voice plays.
 const BLUE: [u8; 4] = [0, 0, 255, 255];
-const BLACK: [u8; 4] = [0, 0, 0, 255];
 /// The messages are drawn as the message window draws them.
 const SIZE: f32 = 24.0;
-const ADVANCE: f32 = 28.3 / 24.0;
-const WIDTH: f32 = 26.0 * 28.3;
+const ADVANCE: f32 = 28.0 / 24.0;
+const WIDTH: f32 = 26.0 * 28.0;
 /// Baseline below the top of a line.
 const BASELINE: f32 = 22.0;
 
@@ -154,7 +153,8 @@ const W_TRACK_ART: (u32, u32, u32, u32) = (1432, 0, 45, 524);
 const W_TRACK_AT: (i32, i32) = (1224, 97);
 const W_THUMB: (u32, u32, u32, u32) = (300, 424, 37, 97);
 const W_THUMB_X: i32 = 1228;
-const W_TEXT_AT: (f32, f32) = (147.0, 530.0);
+/// The speaker's line; the message is under it, whether or not there is one.
+const W_TEXT_AT: (f32, f32) = (179.0, 530.0);
 
 /// What both screens are drawn from.
 pub(crate) struct Draw<'a> {
@@ -183,7 +183,7 @@ impl Draw<'_> {
         tr.with_wide_advance(ADVANCE, |tr| {
             for (k, line) in tr.wrap(&e.text, SIZE, WIDTH).iter().take(4).enumerate() {
                 let base = y + BASELINE + self.line * k as f32;
-                tr.draw_outlined(canvas, line, x, base, SIZE, colour, BLACK);
+                tr.draw_bold_outlined(canvas, line, x, base, SIZE, colour);
             }
         });
     }
@@ -191,7 +191,7 @@ impl Draw<'_> {
     /// The speaker's name, a line of its own.
     fn name(&self, canvas: &mut Canvas, tr: &TextRenderer, i: usize, (x, y): (f32, f32)) {
         if let Some(name) = &self.log[i].speaker_name {
-            tr.draw_outlined(canvas, name, x, y + BASELINE, SIZE, WHITE, BLACK);
+            tr.draw_bold_outlined(canvas, name, x, y + BASELINE, SIZE, WHITE);
         }
     }
 }
@@ -269,27 +269,52 @@ pub(crate) fn draw_full(
     );
 }
 
+/// The window's band: the window colour (0 to 1 each) darkened by the sheet's
+/// gradient, which is also its mask, at the window's opacity.
+fn band(sheet: &Image, colour: [f32; 3], opacity: f32) -> Image {
+    let (w, h) = (BAND.2.min(sheet.width), BAND.3.min(sheet.height));
+    let opacity = opacity.clamp(0.0, 1.0);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        let row = (y * sheet.width * 4) as usize;
+        for p in sheet.rgba[row..row + w as usize * 4].chunks_exact(4) {
+            let a = f32::from(p[3]) / 255.0;
+            for c in 0..3 {
+                let own = colour[c].clamp(0.0, 1.0) * 255.0;
+                rgba.push((own * (1.0 - a) + f32::from(p[c]) * a) as u8);
+            }
+            rgba.push((f32::from(p[3]) * opacity) as u8);
+        }
+    }
+    Image {
+        width: w,
+        height: h,
+        rgba,
+    }
+}
+
 /// The window, over the game picture drawn without its message window.
 pub(crate) fn draw_window(
     canvas: &mut Canvas,
     d: &Draw,
     sheet: &Arc<Image>,
-    band: [u8; 4],
+    (colour, opacity): ([f32; 3], f32),
     text: Option<&TextRenderer>,
 ) {
     let (s, log) = (d.screen, d.log);
     if s.hidden {
         return;
     }
-    canvas.fill(BAND.0, BAND.1, BAND.2, BAND.3, band);
-    cell(canvas, sheet, (0, 0, BAND.2, BAND.3), BAND.0, BAND.1);
+    let band = Arc::new(band(sheet, colour, opacity));
+    let whole = (0, 0, band.width, band.height);
+    canvas.draw_part(&band, whole, BAND.0, BAND.1, false, 255);
     let shown = entry(true, s.back, log.len(), 0);
     if let (Some(i), Some(tr)) = (shown, text) {
         let (x, mut y) = W_TEXT_AT;
         if log[i].speaker_name.is_some() {
             d.name(canvas, tr, i, (x, y));
-            y += d.line;
         }
+        y += d.line;
         d.message(canvas, tr, i, (x, y));
     }
     cell(canvas, sheet, W_TRACK_ART, W_TRACK_AT.0, W_TRACK_AT.1);
@@ -326,6 +351,18 @@ pub(crate) fn draw_window(
         W_THUMB_X,
         thumb_top(s.back, max, WINDOW_THUMB_LOW),
     );
+}
+
+/// The thumb of the window's track, where its tooltip points.
+pub fn window_thumb(s: &LogScreen, entries: usize) -> Area {
+    let top = thumb_top(s.back, max_back(true, entries), WINDOW_THUMB_LOW);
+    Area {
+        left: W_THUMB_X,
+        top,
+        right: W_THUMB_X + W_THUMB.2 as i32,
+        bottom: top + W_THUMB.3 as i32,
+        id: window_ids::TRACK,
+    }
 }
 
 /// The help line of a control.
