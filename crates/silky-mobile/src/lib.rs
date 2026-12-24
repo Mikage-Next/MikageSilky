@@ -7,14 +7,20 @@
 //! to `saves/<game folder>` there, and fonts in `fonts/` are used before
 //! the system's.
 
+mod app;
+mod controls;
 mod fonts;
-mod launcher;
+mod import;
+mod platform;
+mod settings;
+mod text;
+mod ui;
 
 use std::path::PathBuf;
 
 use winit::event_loop::EventLoop;
 
-pub use launcher::Launcher;
+pub use app::Launcher;
 
 /// Where the app keeps its games, and how to tell the user where that is.
 pub struct Place {
@@ -35,6 +41,7 @@ pub fn run(event_loop: EventLoop<()>, place: Place) {
 #[no_mangle]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
+    platform::init(&app);
     let data = app
         .external_data_path()
         .or_else(|| app.internal_data_path())

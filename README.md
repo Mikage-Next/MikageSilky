@@ -63,7 +63,7 @@ Click, Enter or Space goes on, right click hides the message window, the mouse w
 | `silky-run` | Headless runner: logs engine calls, or saves frames as PNG; writes and compares traces. |
 | `silky-trace` | Trace files of engine calls and the diff of two traces. Nothing in the runtime depends on it. |
 | `silky-player` | Desktop player (winit, wgpu); its window is also a library for the mobile app. |
-| `silky-mobile` | Android and iOS app: a game list, then the player, driven by touch. |
+| `silky-mobile` | Android and iOS app: a game library, then the player, driven by touch. |
 
 Before committing, run `cargo test --workspace`.
 

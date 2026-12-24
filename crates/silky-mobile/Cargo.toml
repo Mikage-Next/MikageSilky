@@ -22,9 +22,55 @@ silky-format.workspace = true
 silky-runtime.workspace = true
 anyhow.workspace = true
 winit = "0.30"
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30", features = ["android-native-activity"] }
+# The version the sound library uses already.
+jni = "0.21"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 core-text = "21"
+objc2 = "0.5.2"
+block2 = "0.5.1"
+objc2-foundation = { version = "0.2.2", features = [
+    "block2",
+    "NSArray",
+    "NSDictionary",
+    "NSError",
+    "NSFileCoordinator",
+    "NSLocale",
+    "NSObject",
+    "NSString",
+    "NSThread",
+    "NSURL",
+    "NSValue",
+] }
+objc2-ui-kit = { version = "0.2.2", features = [
+    "block2",
+    "objc2-uniform-type-identifiers",
+    "UIAlertController",
+    "UIApplication",
+    "UIControl",
+    "UIDevice",
+    "UIDocumentPickerViewController",
+    "UIGeometry",
+    "UIOrientation",
+    "UIPasteboard",
+    "UIResponder",
+    "UIScene",
+    "UITextField",
+    "UIView",
+    "UIViewController",
+    "UIWindow",
+    "UIWindowScene",
+] }
+objc2-uniform-type-identifiers = { version = "0.2.2", features = [
+    "UTCoreTypes",
+    "UTType",
+] }

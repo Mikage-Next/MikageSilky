@@ -6,9 +6,8 @@ use std::path::{Path, PathBuf};
 use silky_runtime::text::TextRenderer;
 use silky_runtime::Language;
 
-/// Font files in fallback order: every file in `fonts/`, then up to two
-/// of the system's.
-pub fn files(data: &Path, lang: Language) -> Vec<PathBuf> {
+/// The font files of `fonts/`, by name.
+pub fn own(data: &Path) -> Vec<PathBuf> {
     let mut own: Vec<PathBuf> = std::fs::read_dir(data.join("fonts"))
         .into_iter()
         .flatten()
@@ -23,33 +22,62 @@ pub fn files(data: &Path, lang: Language) -> Vec<PathBuf> {
         })
         .collect();
     own.sort();
-    if !own.is_empty() {
+    own
+}
+
+/// Font files in fallback order. With one of `fonts/` chosen: that file,
+/// then up to two of the system's. Else every file in `fonts/`, or the
+/// system's without any.
+pub fn files(data: &Path, lang: Language, chosen: Option<&str>) -> Vec<PathBuf> {
+    let own = own(data);
+    let chosen = own
+        .iter()
+        .find(|p| p.file_name().and_then(|n| n.to_str()) == chosen && chosen.is_some());
+    if chosen.is_none() && !own.is_empty() {
         return own;
     }
-    let mut found = Vec::new();
+    let mut found: Vec<PathBuf> = chosen.into_iter().cloned().collect();
+    let mut left = 2;
     for p in system(lang) {
-        if p.is_file() && !found.contains(&p) {
+        if left > 0 && p.is_file() && !found.contains(&p) {
             found.push(p);
-        }
-        if found.len() == 2 {
-            break;
+            left -= 1;
         }
     }
     found
 }
 
-/// Loads the fonts for a language; `None` when there are none (the text
-/// is then not shown) or none can be read.
-pub fn load(data: &Path, lang: Language) -> Option<TextRenderer> {
-    let data: Vec<Vec<u8>> = files(data, lang)
-        .iter()
-        .filter_map(|f| std::fs::read(f).ok())
+/// Loads a game's fonts for a language; `None` when there are none (the
+/// text is then not shown) or none can be read.
+pub fn load(data: &Path, lang: Language, chosen: Option<&str>) -> Option<TextRenderer> {
+    read(&files(data, lang, chosen))
+}
+
+/// The fonts of the app's own screens: the system's first, so that a game
+/// font with few letters leaves the names readable.
+pub fn load_pages(data: &Path, lang: Language) -> Option<TextRenderer> {
+    let mut files: Vec<PathBuf> = system(lang)
+        .into_iter()
+        .filter(|p| p.is_file())
+        .take(2)
         .collect();
+    files.extend(own(data));
+    read(&files)
+}
+
+fn read(files: &[PathBuf]) -> Option<TextRenderer> {
+    let data: Vec<Vec<u8>> = files.iter().filter_map(|f| std::fs::read(f).ok()).collect();
     if data.is_empty() {
         eprintln!("no font found: text is not shown");
         return None;
     }
-    TextRenderer::new(&data).ok()
+    match TextRenderer::new(&data) {
+        Ok(t) => Some(t),
+        Err(e) => {
+            eprintln!("fonts: {e}");
+            None
+        }
+    }
 }
 
 #[cfg(target_os = "android")]

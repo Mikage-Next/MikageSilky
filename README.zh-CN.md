@@ -63,7 +63,7 @@ cargo run --release -p silky-player -- <光盘镜像.iso>
 | `silky-run` | 无界面运行器：记录引擎调用，或把画面保存为 PNG；写出并比较调用记录。 |
 | `silky-trace` | 引擎调用记录文件及两份记录的比较。运行时不依赖它。 |
 | `silky-player` | 桌面播放器（winit、wgpu）；它的窗口部分也作为库供移动端应用使用。 |
-| `silky-mobile` | Android 和 iOS 应用：先是游戏列表，然后是播放器，用触屏操作。 |
+| `silky-mobile` | Android 和 iOS 应用：先是游戏库，然后是播放器，用触屏操作。 |
 
 提交前运行 `cargo test --workspace`。
 

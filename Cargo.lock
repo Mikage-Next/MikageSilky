@@ -2421,7 +2421,17 @@ name = "silky-mobile"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "block2 0.5.1",
+ "chrono",
  "core-text",
+ "jni 0.21.1",
+ "libc",
+ "objc2 0.5.3",
+ "objc2-foundation 0.2.2",
+ "objc2-ui-kit",
+ "objc2-uniform-type-identifiers",
+ "serde",
+ "serde_json",
  "silky-format",
  "silky-player",
  "silky-runtime",
