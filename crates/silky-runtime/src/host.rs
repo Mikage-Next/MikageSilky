@@ -296,6 +296,9 @@ pub struct Runtime {
     /// Longest time of the character changes since they were last
     /// applied (game command 13).
     pub(crate) character_time: i32,
+    /// 景の海のアペイリア: the characters as they were before the changes
+    /// that wait to be applied.
+    pub(crate) characters_before: Option<std::collections::BTreeMap<i32, crate::scene::Character>>,
     /// Sound output; disabled unless the frontend plays sound.
     pub audio: Mixer,
     /// Voice file of the current message, for the backlog.
@@ -473,6 +476,7 @@ impl Runtime {
             wheel: Default::default(),
             cancelled: false,
             character_time: 0,
+            characters_before: None,
             jolts: Vec::new(),
             audio,
             voice: None,
@@ -847,6 +851,7 @@ impl Runtime {
         }
         self.pause = None;
         self.option_count = 0;
+        self.characters_before = None;
         self.choices.clear();
         self.choice_status.clear();
         Ok(())
@@ -873,6 +878,7 @@ impl Runtime {
         self.choices.clear();
         self.choice_status.clear();
         self.character_time = 0;
+        self.characters_before = None;
         self.lip = None;
         self.jolts.clear();
         self.clicked = false;

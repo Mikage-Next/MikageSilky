@@ -354,7 +354,10 @@ impl Runtime {
                 }
                 return self.done();
             }
-            (2 | 3 | 4 | 6 | 11, _) => track.shown(vm),
+            (2 | 3 | 4 | 6 | 11, _) => {
+                track.shown(vm);
+                self.characters_before = None;
+            }
             _ => {}
         }
         None
@@ -872,6 +875,13 @@ impl Runtime {
     /// `Game.13`, standing characters, as far as they differ from the
     /// common set.
     fn apeiria_character(&mut self, c: &Call) -> Option<silky_vm::Result<Flow>> {
+        // What is on screen is kept until the changes are applied.
+        if matches!(c.sub, 0 | 1 | 3 | 4 | 10 | 12 | 13 | 14) && self.characters_before.is_none() {
+            self.characters_before = Some(self.scene.characters.clone());
+        }
+        if (c.sub, c.args.len()) == (2, 0) {
+            return self.apeiria_show_characters();
+        }
         let chars = &mut self.scene.characters;
         match (c.sub, c.args.len()) {
             // (slot, file): cheeks over the expression, until a new body.
@@ -900,6 +910,28 @@ impl Runtime {
             _ => return None,
         }
         self.done()
+    }
+
+    /// `Game.13` sub 2: the changes come in over their time, those of the
+    /// side slots sliding (see [`super::slide`]). `None` when nothing
+    /// slides: the common crossfade.
+    fn apeiria_show_characters(&mut self) -> Option<silky_vm::Result<Flow>> {
+        let before = self.characters_before.take()?;
+        // Under the screen fade's cover nothing moves.
+        if self.scene.cover.is_some() || self.character_time <= 0 {
+            return None;
+        }
+        let slide = super::slide::Slide::new(before, &self.scene.characters)?;
+        let time = std::mem::take(&mut self.character_time);
+        self.handled += 1;
+        let flow = self.transition(time, None);
+        if let Some(Pause::Transition(t)) = &mut self.pause {
+            if matches!(flow, Flow::Yield) {
+                t.live = true;
+                self.scene.slide = Some(slide);
+            }
+        }
+        Some(Ok(flow))
     }
 
     /// `Game.1013`. The original skips the pictures while the scene skip

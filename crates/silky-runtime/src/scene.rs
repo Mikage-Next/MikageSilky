@@ -325,6 +325,10 @@ pub struct Scene {
     /// [`crate::games::kimaten1::effects`]). Not saved.
     #[serde(skip)]
     pub k1fx: crate::games::kimaten1::effects::Fx,
+    /// 景の海のアペイリア: characters sliding in or out of the side slots
+    /// (see [`crate::games::apeiria::slide`]). Not saved.
+    #[serde(skip)]
+    pub slide: Option<crate::games::apeiria::slide::Slide>,
     /// Screen shake offset in pixels.
     pub shake: (i32, i32),
     /// Current message text.

@@ -704,6 +704,9 @@ impl Renderer {
     /// characters. Kept by the session so that an E-mote frame only
     /// redraws what lies above it.
     pub fn render_under(&mut self, scene: &Scene, assets: &mut Assets) -> Result<Canvas> {
+        if let Some(slide) = &scene.slide {
+            return self.render_slide(scene, slide, assets);
+        }
         let mut canvas = self.canvas();
         if let (None, Some(town)) = (&scene.background, &scene.town) {
             town.draw(&mut canvas, assets, self.language)?;

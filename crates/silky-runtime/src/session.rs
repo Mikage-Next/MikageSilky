@@ -789,6 +789,9 @@ impl Session {
                         if let (true, Some(pan)) = (t.live, &mut self.rt.scene.pan) {
                             pan.progress(0, t.ms);
                         }
+                        if let (true, Some(slide)) = (t.live, &mut self.rt.scene.slide) {
+                            slide.progress(0, t.ms);
+                        }
                         let from = self.base.take().filter(|_| !t.live);
                         let rule = t.rule.and_then(|n| self.rule(n));
                         let covered = self.rt.scene.cover.is_some();
@@ -1177,6 +1180,9 @@ impl Session {
             if train.frame.take().is_some() {
                 self.base = None;
             }
+        }
+        if self.rt.scene.slide.take().is_some() {
+            self.base = None;
         }
         // The pan stops at its end position as the script runs on.
         if self.rt.scene.pan.take().is_some() {
@@ -4665,6 +4671,10 @@ impl Session {
                 }
                 if let Some(pan) = &mut self.rt.scene.pan {
                     pan.progress(b.elapsed, b.ms);
+                    self.base = None;
+                }
+                if let Some(slide) = &mut self.rt.scene.slide {
+                    slide.progress(b.elapsed, b.ms);
                     self.base = None;
                 }
                 if b.elapsed < b.ms {
