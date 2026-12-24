@@ -257,13 +257,14 @@ fn draw_wait(canvas: &mut Canvas, sheet: &Arc<Image>, ui: &Ui) {
 /// Breaks a paragraph into lines the way the executable does: a character
 /// is set while the pen is short of the right edge of the box; a closing
 /// mark may still hang past it, two at the most, and any other character
-/// starts the next line. `advance` is the width of one character.
-pub fn wrap(para: &str, advance: impl Fn(char) -> f32) -> Vec<String> {
+/// starts the next line. `width` is that of the box, `advance` the width of
+/// one character.
+pub fn wrap(para: &str, width: f32, advance: impl Fn(char) -> f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
     let (mut pen, mut hung) = (0.0, 0);
     for c in para.chars() {
-        if pen >= TEXT_WIDTH - 0.01 {
+        if pen >= width - 0.01 {
             if hung < HANGING_MAX && HANGING.contains(c) {
                 hung += 1;
             } else {
@@ -294,17 +295,17 @@ mod tests {
     #[test]
     fn a_line_holds_27_cells_and_two_hanging_marks() {
         let text: String = "あ".repeat(27) + "。」" + "い";
-        let lines = wrap(&text, cell);
+        let lines = wrap(&text, TEXT_WIDTH, cell);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].chars().count(), 29);
         assert_eq!(lines[1], "い");
         // A third mark, or any other character, starts the next line.
-        let lines = wrap(&("あ".repeat(27) + "。。。"), cell);
+        let lines = wrap(&("あ".repeat(27) + "。。。"), TEXT_WIDTH, cell);
         assert_eq!(lines[1], "。");
-        let lines = wrap(&("あ".repeat(28)), cell);
+        let lines = wrap(&("あ".repeat(28)), TEXT_WIDTH, cell);
         assert_eq!(lines[1], "あ");
         // Half-width letters take half a cell.
-        let lines = wrap(&("a".repeat(54) + "b"), cell);
+        let lines = wrap(&("a".repeat(54) + "b"), TEXT_WIDTH, cell);
         assert_eq!(lines[0].len(), 54);
     }
 

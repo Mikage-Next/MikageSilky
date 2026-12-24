@@ -170,19 +170,20 @@ impl TextLayout {
                 edge: TextEdge::Outline,
                 cells: true,
             },
-            // Measured under Wine: glyphs about 24 pixels tall every 28.3
-            // pixels (Font.0(28, 28) sets 28-pixel cells) from x = 152
-            // (the full-width space that starts most lines ends at 180),
-            // lines 41 apart. The line length is not measured yet.
+            // Measured under Wine: glyphs about 24 pixels tall in 28-pixel
+            // cells (Font.0(28, 28)) from x = 152 (the full-width space
+            // that starts most lines ends at 180), lines 42 apart, 30 cells
+            // to a line and closing marks past that. Messages of four lines
+            // have smaller cells (see `sized`).
             Title::Apeiria | Title::Casablanca => Self {
                 left: 152.0,
-                baseline: 601.0,
-                width: 26.0 * 28.3,
-                line: 41.0,
+                baseline: 598.0,
+                width: 30.0 * 28.0,
+                line: 42.0,
                 size: 24.0,
-                wide_advance: 28.3 / 24.0,
+                wide_advance: 28.0 / 24.0,
                 edge: TextEdge::Outline,
-                cells: false,
+                cells: true,
             },
             // Measured on PC screenshots of the Chinese patch and under
             // Wine: 24 pixel glyphs every 28 pixels from x = 180, lines 36
@@ -201,6 +202,26 @@ impl TextLayout {
         }
     }
 }
+
+impl TextLayout {
+    /// The layout with the cells and line distance a message is set in.
+    fn sized(self, cell: Option<(i32, i32)>) -> Self {
+        let Some((cell, line)) = cell else {
+            return self;
+        };
+        let usual = self.size * self.wide_advance;
+        let size = self.size * cell as f32 / usual;
+        Self {
+            baseline: self.baseline - (usual - cell as f32) * TEXT_RISE,
+            line: line as f32,
+            size,
+            ..self
+        }
+    }
+}
+
+/// How much higher the letters stand per pixel their cell is smaller.
+const TEXT_RISE: f32 = 2.4;
 
 pub struct Renderer {
     pub(crate) text: Option<TextRenderer>,
@@ -403,13 +424,20 @@ impl Renderer {
     }
 
     /// Draws one line of message text with the title's edge.
-    fn draw_edged(&self, tr: &TextRenderer, canvas: &mut Canvas, line: &str, x: f32, y: f32) {
-        let l = self.text_layout;
+    fn draw_edged(
+        &self,
+        tr: &TextRenderer,
+        canvas: &mut Canvas,
+        line: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+    ) {
         let white = [255, 255, 255, 255];
-        match l.edge {
-            TextEdge::Soft => tr.draw_line(canvas, line, x, y, l.size, white),
-            TextEdge::Drop => tr.draw_dropped(canvas, line, x, y, l.size, white),
-            TextEdge::Outline => tr.draw_bold_outlined(canvas, line, x, y, l.size, white),
+        match self.text_layout.edge {
+            TextEdge::Soft => tr.draw_line(canvas, line, x, y, size, white),
+            TextEdge::Drop => tr.draw_dropped(canvas, line, x, y, size, white),
+            TextEdge::Outline => tr.draw_bold_outlined(canvas, line, x, y, size, white),
         }
     }
 
@@ -427,7 +455,7 @@ impl Renderer {
         let (Some(text), Some(tr)) = (&scene.text, &self.text) else {
             return;
         };
-        let l = self.text_layout;
+        let l = self.text_layout.sized(scene.text_cell);
         let (plain, rubies) = silky_vm::split_ruby(text);
         let mut left = limit.unwrap_or(usize::MAX);
         // Each line with the number of plain characters before it (a line
@@ -435,8 +463,8 @@ impl Renderer {
         let mut lines = Vec::new();
         let mut at = 0;
         for para in plain.split('\n') {
-            let wrapped = if self.title.is_butterfly() {
-                butterflyseeker::window::wrap(para, |c| tr.advance(c, l.size))
+            let wrapped = if self.title.is_butterfly() || self.title.is_apeiria() {
+                butterflyseeker::window::wrap(para, l.width, |c| tr.advance(c, l.size))
             } else {
                 tr.wrap(para, l.size, l.width)
             };
@@ -456,7 +484,7 @@ impl Renderer {
             let shown: String = line.chars().take(left).collect();
             let y = l.baseline + l.line * i as f32 + shift.1 as f32;
             let x = l.left + shift.0 as f32;
-            self.draw_edged(tr, canvas, &shown, x, y);
+            self.draw_edged(tr, canvas, &shown, x, y, l.size);
             // A ruby starts above its text, at half the size, once that
             // text is shown; the script centres it with spaces.
             for (at, ruby) in &rubies {
@@ -1161,7 +1189,7 @@ impl Renderer {
                 if let (Some(name), Some(tr)) = (&scene.speaker_name, &self.text) {
                     let l = self.text_layout;
                     let y = l.baseline - l.line;
-                    self.draw_edged(tr, &mut canvas, name, l.left, y);
+                    self.draw_edged(tr, &mut canvas, name, l.left, y, l.size);
                 }
             }
         } else if scene.text.is_some() && window && self.title.is_butterfly() {
@@ -1199,7 +1227,8 @@ impl Renderer {
                 let name = scene.speaker_name.as_deref();
                 if let (Some((name, x, y)), Some(tr)) = (window::name_row(name), &self.text) {
                     let (dx, dy) = scene.shake;
-                    self.draw_edged(tr, &mut canvas, name, x + dx as f32, y + dy as f32);
+                    let size = self.text_layout.size;
+                    self.draw_edged(tr, &mut canvas, name, x + dx as f32, y + dy as f32, size);
                 }
             }
         } else if scene.text.is_some() && window {
@@ -1519,6 +1548,16 @@ mod tests {
         c.draw_zoomed(&Arc::new(img), 0.0, 0.0, 2.0);
         assert_eq!((c.rgba[0], c.rgba[12]), (0, 200));
         assert!(c.rgba[4] > 0 && c.rgba[4] < 200);
+    }
+
+    #[test]
+    fn a_message_of_small_cells_has_smaller_letters_closer_together() {
+        let l = TextLayout::for_title(Title::Apeiria, Language::Japanese);
+        let usual = l.sized(Some((28, 42)));
+        assert!((usual.size - 24.0).abs() < 0.01 && (usual.baseline - l.baseline).abs() < 0.01);
+        let small = l.sized(Some((26, 37)));
+        assert!((small.size * small.wide_advance - 26.0).abs() < 0.01);
+        assert!(small.line == 37.0 && small.baseline < l.baseline);
     }
 
     #[test]

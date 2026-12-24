@@ -329,6 +329,10 @@ pub struct Scene {
     pub shake: (i32, i32),
     /// Current message text.
     pub text: Option<String>,
+    /// Cell size and line distance of the message, where the script sets
+    /// them (景の海のアペイリア).
+    #[serde(default)]
+    pub text_cell: Option<(i32, i32)>,
     /// Characters jumping or shaking now: pixels by slot (command 13,
     /// sub 7). Not saved.
     #[serde(skip)]

@@ -579,6 +579,13 @@ impl Runtime {
     /// Shows a message and waits for the player (`MesWnd.3`).
     fn show_message(&mut self, vm: &mut Vm, text: String, index: usize) -> Flow {
         self.scene.text = Some(text);
+        // 景の海のアペイリア: the scripts keep the message's cell size and
+        // line distance in globals 30 and 31 and make both smaller for a
+        // message of four lines.
+        if self.assets.game().title.is_apeiria() {
+            let cell = (vm.var_g(30).int(), vm.var_g(31).int());
+            self.scene.text_cell = (cell.0 > 0 && cell.1 > 0).then_some(cell);
+        }
         if self.message_script.is_empty() {
             self.message_script = vm.script_name().unwrap_or("").to_ascii_lowercase();
         }
@@ -1570,6 +1577,13 @@ impl Host for Runtime {
                 // its result 0 means "go on".
                 // A name the script keeps in a string variable comes as a
                 // string of its own between the pieces of text.
+                // One message of 景の海のアペイリア has its text left on
+                // the stack through a BackLog.2 for the BackLog.3 after it.
+                if class == BACKLOG && sub == 2 {
+                    if let Some(text) = args.iter().filter_map(Value::as_str).next_back() {
+                        self.pending_text = Some(text.to_string());
+                    }
+                }
                 if class == BACKLOG && sub == 3 {
                     // Without text: the end of the entry's voice mark.
                     if args.is_empty() && engine.backlog_voice_end {
