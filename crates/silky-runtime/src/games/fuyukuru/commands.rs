@@ -122,6 +122,14 @@ impl Runtime {
             // swings out by the pixels (sideways if `across` is 1, else up
             // and down) over the time in frames, to the other side over
             // twice that and back over the time.
+            // Scene start marker: it ends a running jump of the bar's jump
+            // button.
+            (crate::games::cmd::PORTRAIT, 4, 0) => {
+                if self.jump_scene_skip {
+                    self.jump_scene_skip = false;
+                    self.jump_stopped = true;
+                }
+            }
             (crate::games::cmd::CHARACTER, 15, 4) => {
                 let (t, d) = (c.int(0).max(1), c.int(1));
                 let at = |f: i32| -> i32 {

@@ -116,7 +116,6 @@ pub mod bar {
     pub const QUICK_SAVE: i32 = 2;
     pub const QUICK_LOAD: i32 = 3;
     pub const VOICE: i32 = 4;
-    pub const PREVIOUS_CHOICE: i32 = 5;
     pub const BACKLOG: i32 = 6;
     pub const AUTO: i32 = 7;
     pub const SKIP: i32 = 8;
@@ -217,8 +216,6 @@ pub struct Ui {
     /// The clock when the selection came up (バタフライシーカー's bars
     /// fade in from there).
     pub choice_since: u64,
-    /// There is a selection to go back to.
-    pub previous_choice: bool,
     /// きまぐれテンプテーション2's side menu is open.
     pub side_menu: bool,
     /// 同級生 Remake: the side buttons slide out or back; input waits.
@@ -273,9 +270,9 @@ pub struct Ui {
     /// きまぐれテンプテーション: a scene of the scene list is being
     /// replayed (variable H 69 is set).
     pub k1_replay: bool,
-    /// きまぐれテンプテーション: the quick save slot holds nothing (the
+    /// きまぐれテンプテーション and ふゆから、くるる。: the quick save slot holds nothing (the
     /// quick load buttons are grey).
-    pub k1_no_quick: bool,
+    pub no_quick: bool,
     /// きまぐれテンプテーション: variable H 70, a second lock on saving and
     /// loading.
     pub k1_locked: bool,
@@ -405,8 +402,7 @@ impl Ui {
             // replayed (variable H 69) nothing is saved or loaded.
             Button::Bar(bar::SAVE | bar::QUICK_SAVE) => !self.k1_replay,
             Button::Bar(bar::LOAD) => self.has_saves && !self.k1_replay,
-            Button::Bar(bar::QUICK_LOAD) => self.has_saves && !self.k1_replay && !self.k1_no_quick,
-            Button::Bar(bar::PREVIOUS_CHOICE) => self.previous_choice,
+            Button::Bar(bar::QUICK_LOAD) => self.has_saves && !self.k1_replay && !self.no_quick,
             Button::Bar(bar::NEXT_CHOICE) => !self.jump_off,
             Button::Bar(bar::NOTEBOOK) => self.notebook,
             Button::Bar(bar::COSTUME) => self.costume,
@@ -593,6 +589,30 @@ fn title_layout(lang: Language) -> &'static TitleLayout {
     }
 }
 
+/// Where the title buttons of ふゆから、くるる。 come from and go: behind the
+/// window frame of the picture, which covers them above [`TITLE_SILL`].
+const TITLE_HIDDEN: f32 = 540.0;
+/// First row below the frame (measured on a recording).
+const TITLE_SILL: i32 = 631;
+
+/// Height of title button `i` `ms` after its page opened (`leaving`: after
+/// the other page was opened), from the executable: it drops out from behind
+/// the frame at 16 pixels a frame and bounces on its place, or jumps back up.
+/// When the title itself opens (`first`) it starts upwards instead.
+/// Each button of a page starts 100 ms after the one before. They rest 16
+/// pixels below the places that take the pointer.
+fn title_drop_y(i: usize, ms: u64, first: bool, leaving: bool) -> i32 {
+    let (nth, place) = if i < 6 { (i, 652.0) } else { (i - 6, 644.0) };
+    let ms = ms.checked_sub(100 * nth as u64);
+    let y = match (ms, leaving) {
+        (Some(ms), false) => jump(TITLE_HIDDEN, if first { -16.0 } else { 16.0 }, place, ms),
+        (None, false) => TITLE_HIDDEN,
+        (Some(ms), true) => jump(place, -16.0, TITLE_HIDDEN, ms),
+        (None, true) => place,
+    };
+    y as i32
+}
+
 fn title_entries(extras: bool) -> std::ops::Range<usize> {
     if extras {
         6..10
@@ -612,12 +632,40 @@ const CLOSE_SHEET: (u32, u32) = (737, 440);
 const ROUND_CELL: (u32, u32) = (41, 43);
 /// `mes_o.area` gives the close button relative to the window top.
 const CLOSE_AREA_TOP: i32 = 500;
+/// Buttons of ふゆから、くるる。's bar by `mes_o.area` id; three do other
+/// things than their ids say elsewhere.
+fn bar_button(area: i32) -> i32 {
+    match area {
+        4 => bar::LOOP_VOICE,
+        5 => bar::NEXT_CHOICE,
+        9 => bar::SKIP_ALL,
+        id => id,
+    }
+}
+
+/// Whether a button of that bar shows a mode that is on.
+fn bar_active(ui: &Ui, id: i32) -> bool {
+    match id {
+        bar::AUTO => ui.auto,
+        bar::SKIP => ui.skip && !ui.skip_all && !ui.jumping,
+        bar::SKIP_ALL => ui.skip && ui.skip_all,
+        bar::LOOP_VOICE => ui.loop_voice,
+        _ => false,
+    }
+}
+
+/// Where the game shows them (measured under Wine): 13 bar buttons 44 pixels apart, the hide
+/// arrow and the close cross. The click areas lie a few pixels off.
+const BAR_POS: (i32, i32) = (576, 679);
+const BAR_PITCH: i32 = 44;
+const HIDE_POS: (i32, i32) = (1166, 677);
+const CLOSE_POS: (i32, i32) = (1229, 545);
 /// Click-wait hourglass: 10 frames of 67 x 67 down the sheet, drawn at the
-/// right edge of the window (measured on screenshots).
+/// right edge of the window.
 const WAIT_SHEET: (u32, u32) = (1347, 0);
 const WAIT_CELL: u32 = 67;
 const WAIT_FRAMES: u32 = 10;
-const WAIT_POS: (i32, i32) = (1215, 607);
+const WAIT_POS: (i32, i32) = (1212, 608);
 /// The 2021 package draws it 32 pixels left and 31 up (under Wine).
 const WAIT_POS_2021: (i32, i32) = (1183, 576);
 const WAIT_FRAME_MS: u64 = 100;
@@ -752,16 +800,20 @@ pub const TITLE_JUMP_MS: u64 = 2600;
 /// it leaves y = 720 at -16 pixels a frame, falls back by 0.98 a frame,
 /// and bounces on its place (y = 636) at half its speed until it stops.
 fn title_jump_y(ms: u64) -> f32 {
-    const PLACE: f32 = 636.0;
-    let (mut y, mut v) = (720.0f32, -16.0f32);
+    jump(720.0, -16.0, 636.0, ms)
+}
+
+/// Height `ms` after a jump from `y` at `v` pixels a frame that ends on
+/// `place`.
+fn jump(mut y: f32, mut v: f32, place: f32, ms: u64) -> f32 {
     for _ in 0..ms * 60 / 1000 {
         v += 0.98;
         y += v;
-        if v > 0.0 && y >= PLACE {
-            y = PLACE;
+        if v > 0.0 && y >= place {
+            y = place;
             v *= -0.5;
             if v as i32 == 0 {
-                return PLACE;
+                return place;
             }
         }
     }
@@ -955,6 +1007,8 @@ pub struct Layout {
     /// Message window buttons from `mes_o.area`, close button moved to
     /// screen coordinates.
     bar: Vec<Area>,
+    /// Tooltip lines of those buttons (`MesButtonHelp.map`).
+    bar_help: Option<crate::assets::HelpLines>,
     /// Set for きまぐれテンプテーション2, whose interface differs.
     kimaten2: Option<Kimaten2>,
     /// Title menu from fixed sheet cells, for games that have one.
@@ -1771,8 +1825,9 @@ impl Kimaten2 {
             .map(|l| l.chars().map(advance).sum::<i32>())
             .max()
             .unwrap_or(0);
-        let text_h = 16 * lines.len() as i32;
-        let cols = (text_w + 15) / 16;
+        let art = &HELP_KIMATEN2;
+        let text_h = art.step * lines.len() as i32;
+        let cols = (text_w + art.step - 1) / art.step;
         let (x, y, point) = if in_menu {
             // Side menu: left of the entry, pointing right.
             let k = cell.area.id - MENU_ID;
@@ -1805,7 +1860,7 @@ impl Kimaten2 {
         let img = match &*cache {
             Some((k, img)) if *k == key => img.clone(),
             _ => {
-                let img = Arc::new(balloon(sheet, cols, text_h, point));
+                let img = Arc::new(balloon(sheet, art, cols, text_h, point));
                 *cache = Some((key, img.clone()));
                 img
             }
@@ -1835,17 +1890,37 @@ impl Kimaten2 {
 /// Places of a balloon: where its point goes and the point's cell.
 type BalloonPoint = (i32, i32, (u32, u32, u32, u32));
 
+/// Pieces of a balloon on `message_p.akb`: top left corner of the block and
+/// how far the edges and the letters go on at a time.
+struct BalloonArt {
+    sheet: (u32, u32),
+    step: i32,
+}
+
+const HELP_KIMATEN2: BalloonArt = BalloonArt {
+    sheet: (50, 736),
+    step: 16,
+};
+const HELP_FUYUKURU: BalloonArt = BalloonArt {
+    sheet: (0, 744),
+    step: 18,
+};
+/// Point of the balloon of ふゆから、くるる。.
+const HELP_POINT: (u32, u32, u32, u32) = (120, 804, 30, 30);
+
 /// A tooltip balloon put together from the pieces on `message_p.akb`:
-/// 30 pixel corners, 16 pixel edges and middle, then the point. The pieces
+/// 30 pixel corners, `art.step` pixel edges and middle, then the point. The pieces
 /// replace what is under them, as the engine composes the balloon on its
 /// own sprite before showing it.
 fn balloon(
     sheet: &silky_format::akb::Image,
+    art: &BalloonArt,
     cols: i32,
     text_h: i32,
     point: BalloonPoint,
 ) -> silky_format::akb::Image {
-    let width = (16 * cols + 60) as u32;
+    let step = art.step as u32;
+    let width = (art.step * cols + 60) as u32;
     let height = (text_h + 60) as u32;
     let mut rgba = vec![0u8; (width * height * 4) as usize];
     let mut copy = |(sx, sy, w, h): (u32, u32, u32, u32), dx: i32, dy: i32| {
@@ -1865,16 +1940,17 @@ fn balloon(
             }
         }
     };
-    let rows = [(736, 30), (766, 16), (796, 30)];
+    let (left, top) = art.sheet;
+    let rows = [(top, 30), (top + 30, step), (top + 60, 30)];
     let mut dy = 0;
     for (r, &(sy, h)) in rows.iter().enumerate() {
-        let count = if r == 1 { text_h / 16 } else { 1 };
+        let count = if r == 1 { text_h / art.step } else { 1 };
         for _ in 0..count {
-            copy((50, sy, 30, h), 0, dy);
+            copy((left, sy, 30, h), 0, dy);
             for i in 0..cols {
-                copy((80, sy, 16, h), 30 + 16 * i, dy);
+                copy((left + 30, sy, step, h), 30 + art.step * i, dy);
             }
-            copy((110, sy, 30, h), 30 + 16 * cols, dy);
+            copy((left + 60, sy, 30, h), 30 + art.step * cols, dy);
             dy += h as i32;
         }
     }
@@ -1892,10 +1968,24 @@ const MENU_ID: i32 = 3840;
 /// Tooltip glyph size and baseline below the top of a line.
 const HELP_SIZE: f32 = 12.0;
 const HELP_BASELINE: f32 = 11.0;
+/// The same for ふゆから、くるる。.
+const BAR_HELP_SIZE: f32 = 16.0;
+const BAR_HELP_BASELINE: f32 = 14.0;
 
 impl Layout {
     pub fn is_kimaten2(&self) -> bool {
         self.kimaten2.is_some()
+    }
+
+    /// ふゆから、くるる。, or a game not known yet.
+    pub fn is_fuyukuru(&self) -> bool {
+        self.sheet_title.is_none() && self.kimaten2.is_none() && self.k1.is_none()
+    }
+
+    /// Whether the window has the button that jumps to the next unread text,
+    /// selection or scene.
+    pub fn jumps(&self) -> bool {
+        self.kimaten2.is_some() || self.k1.is_some() || self.is_fuyukuru()
     }
 
     pub fn is_doujin(&self) -> bool {
@@ -1941,6 +2031,7 @@ impl Layout {
             return Ok(Self {
                 language,
                 bar: Vec::new(),
+                bar_help: None,
                 kimaten2: Some(Kimaten2::load(assets)?),
                 sheet_title: None,
                 ring: None,
@@ -1955,6 +2046,7 @@ impl Layout {
             return Ok(Self {
                 language,
                 bar: Vec::new(),
+                bar_help: None,
                 kimaten2: None,
                 sheet_title: Some(SheetTitle::load_apeiria(assets)?),
                 ring: Some(Ring::load(assets)?),
@@ -1969,6 +2061,7 @@ impl Layout {
             return Ok(Self {
                 language,
                 bar: Vec::new(),
+                bar_help: None,
                 kimaten2: None,
                 sheet_title: Some(SheetTitle::load_doukyuusei(assets)?),
                 ring: None,
@@ -1983,6 +2076,7 @@ impl Layout {
             return Ok(Self {
                 language,
                 bar: Vec::new(),
+                bar_help: None,
                 kimaten2: None,
                 sheet_title: None,
                 ring: None,
@@ -2023,6 +2117,7 @@ impl Layout {
         Ok(Self {
             language,
             bar,
+            bar_help: crate::assets::HelpLines::load(assets, "MesButtonHelp"),
             kimaten2: None,
             sheet_title,
             ring: None,
@@ -2200,7 +2295,7 @@ impl Layout {
         self.bar
             .iter()
             .find(|a| a.contains(x, y))
-            .map(|a| Button::Bar(a.id))
+            .map(|a| Button::Bar(bar_button(a.id)))
     }
 
     /// 景の海のアペイリア: draws the button ring while it folds or unfolds
@@ -2230,17 +2325,18 @@ impl Layout {
         // 先輩が私の妄想にドージンする and both きまぐれテンプテーション: the
         // jump to the next unread text or selection covers the whole
         // screen with one picture (`skip.akb`); plain skipping does not.
-        // The latter two keep it up between messages too, for the whole
+        // The latter two and ふゆから、くるる。 keep it up between messages too, for the whole
         // jump.
-        let jump_picture =
-            (self.doujin.is_some() && text_shown) || self.kimaten2.is_some() || self.k1.is_some();
+        let jump_picture = (self.doujin.is_some() && text_shown) || self.jumps();
         if let (Some(n), true, None) = (&self.nanairo, ui.nanairo.scene_skip, ui.title) {
             return n.draw_skip(canvas, assets);
         }
         if let (true, true, None) = (jump_picture, ui.skip && ui.jumping, ui.title) {
-            let skip = assets.image(crate::games::doujin::window::SKIP_PICTURE)?;
-            canvas.draw(&skip, 0, 0, false);
-            return Ok(());
+            let name = crate::games::doujin::window::SKIP_PICTURE;
+            if let Ok(skip) = assets.localized_image(name, self.language) {
+                canvas.draw(&skip, 0, 0, false);
+                return Ok(());
+            }
         }
         // きまぐれテンプテーション: notices over the scene.
         if let Some(n) = &ui.k1_notices {
@@ -2454,13 +2550,23 @@ impl Layout {
         if let Some(extras) = ui.title {
             let sheet = assets.localized_image("title_p.akb", self.language)?;
             let l = title_layout(self.language);
-            for i in title_entries(extras) {
-                let b = Button::Title(i);
-                let state = ui.state(b, ui.enabled(b), false) as u32;
-                let (sx, sy) = l.src[i];
-                let (w, h) = l.size[i];
-                let (dx, dy) = l.dst[i];
-                canvas.draw_part(&sheet, (sx, sy + h * state, w, h), dx, dy, false, 255);
+            let shown = ui.clock.saturating_sub(ui.title_shown);
+            // The page that was up before jumps out under the new one.
+            let first = ui.title_shown == ui.title_opened;
+            let old = (!first).then_some((!extras, true));
+            for (page, leaving) in old.into_iter().chain([(extras, false)]) {
+                for i in title_entries(page) {
+                    let b = Button::Title(i);
+                    let state = ui.state(b, ui.enabled(b), false) as u32;
+                    let (sx, sy) = l.src[i];
+                    let (w, h) = l.size[i];
+                    let y = title_drop_y(i, shown, first, leaving);
+                    let cut = (TITLE_SILL - y).max(0) as u32;
+                    if cut < h {
+                        let part = (sx, sy + h * state + cut, w, h - cut);
+                        canvas.draw_part(&sheet, part, l.dst[i].0, y + cut as i32, false, 255);
+                    }
+                }
             }
             return Ok(());
         }
@@ -2495,14 +2601,21 @@ impl Layout {
             return b.draw(canvas, assets, ui);
         }
         let sheet = assets.image("message_p.akb")?;
+        let old = assets.game().engine.profile.name == "engine-2021";
         for a in &self.bar {
-            let b = Button::Bar(a.id);
-            let active = match a.id {
-                bar::AUTO => ui.auto,
-                bar::SKIP => ui.skip,
-                _ => false,
-            };
-            let state = ui.state(b, ui.enabled(b), active);
+            let id = bar_button(a.id);
+            let b = Button::Bar(id);
+            let active = bar_active(ui, id);
+            // A running skip greys the buttons, but for its own one.
+            let grey = ui.skip
+                && !active
+                && id != bar::CLOSE
+                && (ui.skip_all || !matches!(id, bar::TITLE | bar::QUIT));
+            // The arrow has no grey look and goes away.
+            if grey && id == bar::HIDE {
+                continue;
+            }
+            let state = ui.state(b, ui.enabled(b) && !grey, active);
             let (part, (cw, ch)) = match a.id {
                 bar::HIDE | bar::CLOSE => {
                     let (x, y) = if a.id == bar::HIDE {
@@ -2530,19 +2643,22 @@ impl Layout {
                     )
                 }
             };
-            // Centre the cell on its click area.
-            let dx = a.left + (a.width() as i32 - cw as i32) / 2;
-            let dy = a.top + (a.height() as i32 - ch as i32) / 2;
+            let (dx, dy) = match a.id {
+                // The 2021 package: centred on the click area.
+                _ if old => (
+                    a.left + (a.width() as i32 - cw as i32) / 2,
+                    a.top + (a.height() as i32 - ch as i32) / 2,
+                ),
+                bar::HIDE => HIDE_POS,
+                bar::CLOSE => CLOSE_POS,
+                id => (BAR_POS.0 + BAR_PITCH * id, BAR_POS.1),
+            };
             canvas.draw_part(&sheet, part, dx, dy, false, 255);
         }
         if ui.waiting {
             let frame = (ui.clock / WAIT_FRAME_MS) as u32 % WAIT_FRAMES;
             let (x, y) = WAIT_SHEET;
-            let (dx, dy) = if assets.game().engine.profile.name == "engine-2021" {
-                WAIT_POS_2021
-            } else {
-                WAIT_POS
-            };
+            let (dx, dy) = if old { WAIT_POS_2021 } else { WAIT_POS };
             canvas.draw_part(
                 &sheet,
                 (x, y + WAIT_CELL * frame, WAIT_CELL, WAIT_CELL),
@@ -2552,7 +2668,99 @@ impl Layout {
                 255,
             );
         }
+        if let Some(tr) = text.filter(|_| ui.tooltips && !(ui.skip && ui.skip_all)) {
+            self.draw_bar_help(canvas, &sheet, ui, tr);
+        }
         Ok(())
+    }
+
+    /// The tooltip of ふゆから、くるる。's message window button under the
+    /// pointer, from the executable: a balloon above it with the point at the
+    /// button's middle, for the close cross left of it.
+    fn draw_bar_help(
+        &self,
+        canvas: &mut Canvas,
+        sheet: &Arc<silky_format::akb::Image>,
+        ui: &Ui,
+        tr: &TextRenderer,
+    ) {
+        let Some(Button::Bar(id)) = ui.hover else {
+            return;
+        };
+        let (Some(area), Some(lines)) = (
+            self.bar.iter().find(|a| bar_button(a.id) == id),
+            &self.bar_help,
+        ) else {
+            return;
+        };
+        let line = match id {
+            bar::SKIP_ALL if bar_active(ui, id) => 15,
+            bar::SKIP_ALL => 0,
+            bar::SKIP if bar_active(ui, id) => 16,
+            bar::SKIP => 1,
+            bar::CONFIG => 2,
+            bar::NEXT_CHOICE => 3,
+            bar::AUTO if ui.auto => 17,
+            bar::AUTO => 4,
+            bar::BACKLOG => 5,
+            bar::LOOP_VOICE if ui.loop_voice => 18,
+            bar::LOOP_VOICE => 6,
+            bar::SAVE => 7,
+            bar::QUICK_SAVE => 8,
+            bar::LOAD => 9,
+            bar::QUICK_LOAD => 10,
+            bar::HIDE => 11,
+            bar::CLOSE => 12,
+            bar::TITLE => 13,
+            bar::QUIT => 14,
+            _ => return,
+        };
+        let Some(text) = lines.line(self.language, line) else {
+            return;
+        };
+        let art = &HELP_FUYUKURU;
+        let advance = |c: char| {
+            if c.is_ascii() || ('\u{ff61}'..='\u{ff9f}').contains(&c) {
+                art.step / 2
+            } else {
+                art.step
+            }
+        };
+        let rows: Vec<&str> = text.split('\\').collect();
+        let widths = rows.iter().map(|l| l.chars().map(advance).sum::<i32>());
+        let text_w = widths.max().unwrap_or(0);
+        let text_h = art.step * rows.len() as i32;
+        let cols = (text_w + art.step - 1) / art.step;
+        let y = area.top - text_h - 45;
+        let (x, point_x) = if id == bar::CLOSE {
+            (area.left - text_w, text_w)
+        } else {
+            let half = (text_w + 60) / 2;
+            let quarter = half / 2;
+            let middle = area.left + area.width() as i32 / 2;
+            (middle - quarter - half, half + quarter - 15)
+        };
+        let img = balloon(sheet, art, cols, text_h, (point_x, text_h + 30, HELP_POINT));
+        let img = Arc::new(img);
+        canvas.draw_part(&img, (0, 0, img.width, img.height), x, y, false, 255);
+        for (i, l) in rows.iter().enumerate() {
+            let mut gx = x + 30;
+            let base = (y + 30 + art.step * i as i32) as f32 + BAR_HELP_BASELINE;
+            for c in l.chars() {
+                let mut buf = [0; 4];
+                let c1 = c.encode_utf8(&mut buf);
+                tr.draw_outlined(
+                    canvas,
+                    c1,
+                    gx as f32,
+                    base,
+                    BAR_HELP_SIZE,
+                    [255; 4],
+                    [0, 0, 0, 200],
+                );
+                gx += advance(c);
+            }
+        }
     }
 }
 
@@ -2586,6 +2794,14 @@ mod tests {
         assert_eq!(title_jump_y(0), 720.0);
         assert!(title_jump_y(200) < 636.0);
         assert_eq!(title_jump_y(TITLE_JUMP_MS - 600), 636.0);
+        for (i, place) in [(0, 652), (5, 652), (6, 644), (9, 644)] {
+            assert_eq!(title_drop_y(i, 0, false, false), 540);
+            assert_eq!(title_drop_y(i, TITLE_JUMP_MS, false, false), place);
+            assert_eq!(title_drop_y(i, 0, false, true), place);
+            assert_eq!(title_drop_y(i, TITLE_JUMP_MS, false, true), 540);
+            assert_eq!(title_drop_y(i, TITLE_JUMP_MS, true, false), place);
+            assert!(title_drop_y(i, 100 * (i as u64 % 6) + 200, true, false) < 540);
+        }
     }
 
     #[test]
@@ -2614,7 +2830,7 @@ mod tests {
             ..Ui::default()
         };
         assert!(ui.enabled(Button::Bar(bar::QUICK_LOAD)));
-        ui.k1_no_quick = true;
+        ui.no_quick = true;
         assert!(!ui.enabled(Button::Bar(bar::QUICK_LOAD)));
         // Another slot is enough for the load button.
         assert!(ui.enabled(Button::Bar(bar::LOAD)));

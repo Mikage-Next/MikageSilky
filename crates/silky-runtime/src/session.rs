@@ -120,9 +120,6 @@ pub struct Session {
     /// Messages shown since the start or the last load (the backlog
     /// keeps only the last [`LOG_MAX`]).
     pub(crate) logged: usize,
-    /// Places to go back to with "previous choice": [`Session::logged`]
-    /// and the state of the message before each selection.
-    choice_points: Vec<(usize, SaveState)>,
     /// Skip and auto modes as they were when the last selection came up.
     modes_at_choice: (bool, bool),
     /// Skip runs to the next selection, through unread text too.
@@ -294,7 +291,6 @@ impl Session {
             movie: None,
             movie_behind: None,
             logged: 0,
-            choice_points: Vec::new(),
             modes_at_choice: (false, false),
             skip_to_choice: false,
             ctrl_held: false,
@@ -502,7 +498,6 @@ impl Session {
         let file = saves.read(slot)?;
         self.log.clear();
         self.logged = 0;
-        self.choice_points.clear();
         self.restore(file.state)
     }
 
@@ -549,7 +544,7 @@ impl Session {
         self.vo_steps.clear();
         self.base = None;
         self.frame = None;
-        self.update_previous_choice();
+        self.refresh_jump_button();
         if kept_at_panel {
             // Back on the walking map: the walk input waits again.
             self.ui.panel = self.rt.panel.clone();
@@ -620,7 +615,6 @@ impl Session {
         self.dialog = None;
         self.log.clear();
         self.logged = 0;
-        self.choice_points.clear();
         self.voice_queue.clear();
         self.movie = None;
         self.jolts.clear();
@@ -826,11 +820,6 @@ impl Session {
                         {
                             self.auto_save();
                         }
-                        let len = self.logged;
-                        self.choice_points.retain(|p| p.0 < len);
-                        if let Some(e) = self.log.last() {
-                            self.choice_points.push((len, e.state.clone()));
-                        }
                         // The mail forward screen has no bars: it takes
                         // clicks on its own rows.
                         let mail = self.rt.scene.mail_select.as_ref().is_some_and(|m| m.shown)
@@ -993,7 +982,7 @@ impl Session {
         );
         self.base = None;
         self.frame = None;
-        self.update_previous_choice();
+        self.refresh_jump_button();
         self.nanairo_after_run()
     }
 
@@ -1073,35 +1062,17 @@ impl Session {
         }
     }
 
-    /// きまぐれテンプテーション2's jump button is grey while the message
+    /// The jump button of きまぐれテンプテーション2 and
+    /// ふゆから、くるる。 is grey while the message
     /// is unread, while a skip or jump runs, and in a scene replay
     /// (variable H 69).
     fn refresh_jump_button(&mut self) {
-        let off = self.layout.is_kimaten2()
+        let off = (self.layout.is_kimaten2() || self.layout.is_fuyukuru())
             && (!self.rt.read_before || self.ui.skip || self.vm.var_h(69).int() != 0);
         if off != self.ui.jump_off {
             self.ui.jump_off = off;
             self.frame = None;
         }
-    }
-
-    fn update_previous_choice(&mut self) {
-        self.refresh_jump_button();
-        let len = self.logged;
-        self.ui.previous_choice = self.choice_points.iter().any(|p| p.0 < len)
-            && matches!(self.state, State::Text | State::Choice);
-    }
-
-    /// Goes back to the message before the last selection (before the one
-    /// that is up, at a selection).
-    fn previous_choice(&mut self) -> Result<()> {
-        let len = self.logged;
-        self.choice_points.retain(|p| p.0 < len);
-        let Some((n, state)) = self.choice_points.last().cloned() else {
-            return Ok(());
-        };
-        self.truncate_log(self.log.len() - (len - n).min(self.log.len()));
-        self.restore(state)
     }
 
     /// Keeps the first `keep` backlog entries.
@@ -4162,7 +4133,6 @@ impl Session {
                     self.ui.auto = false;
                     self.rt.jump_scene_skip = self.jump_running();
                 }
-                bar::PREVIOUS_CHOICE => self.previous_choice()?,
                 bar::CONFIG => self.room_system(room::Sys::Settings),
                 bar::K1_SYSTEM | bar::K1_SOUND => self.k1_open_settings(id == bar::K1_SOUND),
                 bar::COSTUME => self.open_costume(),
@@ -4257,16 +4227,14 @@ impl Session {
     /// きまぐれテンプテーション2 is on, which the original's script sees as
     /// the scene skip setting.
     fn jump_running(&self) -> bool {
-        (self.layout.is_kimaten1() || self.layout.is_kimaten2())
-            && self.ui.skip
-            && self.skip_to_choice
+        self.layout.jumps() && self.ui.skip && self.skip_to_choice
     }
 
     pub fn tick(&mut self, ms: u64) -> Result<bool> {
         let before = self.ui.clock;
         self.ui.clock += ms;
         self.rt.jump_scene_skip = self.jump_running();
-        if self.layout.is_kimaten2() {
+        if self.layout.is_kimaten2() || self.layout.is_fuyukuru() {
             self.refresh_jump_button();
         }
         let voice = self.rt.voice_playing();
@@ -4402,10 +4370,13 @@ impl Session {
                 .var_h(crate::games::kimaten1::session::LOCK_VAR)
                 .int()
                 != 0;
-            self.ui.k1_no_quick = !self.ui.has_quick;
+            self.ui.no_quick = !self.ui.has_quick;
             if self.k1_grey_bars() | self.k1_refresh_bar() {
                 self.frame = None;
             }
+        }
+        if self.layout.is_fuyukuru() {
+            self.ui.no_quick = !self.ui.has_quick;
         }
         if self.layout.is_kimaten2() {
             self.refresh_archive_flags();
@@ -4707,11 +4678,10 @@ impl Session {
         }
         let st = &self.rt.system.settings;
         // Where unread text stops skipping: always for the jump button of
-        // both きまぐれテンプテーション (to the next unread text or
-        // selection), never for skipping to the next selection of
-        // ふゆから、くるる。, else as the settings say.
+        // both きまぐれテンプテーション and ふゆから、くるる。 (to the next
+        // unread text or selection), else as the settings say.
         let stops_at_unread = if self.skip_to_choice {
-            self.layout.is_kimaten1() || self.layout.is_kimaten2()
+            self.layout.jumps()
         } else {
             !self.ui.skip_all && (st.skip_read_only || self.layout.is_kimaten1())
         };
@@ -4730,8 +4700,7 @@ impl Session {
             // The jump of both きまぐれテンプテーション shows no read
             // message: it goes on at once (the skip picture covers the
             // screen).
-            let jump =
-                (self.layout.is_kimaten1() || self.layout.is_kimaten2()) && self.skip_to_choice;
+            let jump = self.layout.jumps() && self.skip_to_choice;
             let due = if self.ui.skip && jump {
                 Some(0)
             } else if self.ui.skip || self.nanairo_forced() || self.ctrl_skips() {
@@ -4758,7 +4727,7 @@ impl Session {
             return Ok(true);
         }
         if self.ui.title.is_some()
-            && self.layout.is_kimaten2()
+            && (self.layout.is_kimaten2() || self.layout.is_fuyukuru())
             && before < self.ui.title_shown + crate::ui::TITLE_JUMP_MS
         {
             self.frame = None;
