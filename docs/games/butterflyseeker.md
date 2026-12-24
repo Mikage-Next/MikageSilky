@@ -93,7 +93,7 @@ silky-run snap <game folder> --lines 99999999 --plays 3 --path 1,0,0,0,1,0,0,0,0
 
 ## Engine
 
-The engine calls match [engine-2017](../builds/engine-2017.md) call by call, with the four differences listed there: the `Save` records, `Save.8`, `Sprite.12` and the size of layer 5. A trace probe for 1.0.1.0 is on that page. It has not been run under Wine yet.
+The engine calls match [engine-2017](../builds/engine-2017.md) call by call, with the four differences listed there: the `Save` records, `Save.8`, `Sprite.12` and the size of layer 5. A trace probe for 1.0.1.0 is on that page. Run under Wine with the agent ([trace.md](../trace.md)), from the start with Ctrl held and movies off, the original and `snap --xml /Config/Movie/Play=0` agree on 6,000 calls up to the first notebook, apart from the logo's wait loop and three things still open: the original runs the previous line's `Voice.5` and `Game.11` again itself (the spec has no `only` filter for this build yet), and three `MesWnd.3` calls carry the line's text in the runtime's trace only.
 
 ## Where things are in the executable
 

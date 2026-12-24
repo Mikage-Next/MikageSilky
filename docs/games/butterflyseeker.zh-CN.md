@@ -93,7 +93,7 @@ silky-run snap <游戏目录> --lines 99999999 --plays 3 --path 1,0,0,0,1,0,0,0,
 
 ## 引擎
 
-引擎调用与 [engine-2017](../builds/engine-2017.zh-CN.md) 逐个调用一致，只有该页列出的四处不同：`Save` 记录、`Save.8`、`Sprite.12` 和图层 5 的大小。1.0.1.0 的 trace 探针也在那一页。还没有在 Wine 下运行过。
+引擎调用与 [engine-2017](../builds/engine-2017.zh-CN.md) 逐个调用一致，只有该页列出的四处不同：`Save` 记录、`Save.8`、`Sprite.12` 和图层 5 的大小。1.0.1.0 的 trace 探针也在那一页。在 Wine 下用代理（[trace.zh-CN.md](../trace.zh-CN.md)）运行，从启动开始、按住 Ctrl 并关闭影片，原版和 `snap --xml /Config/Movie/Play=0` 在到第一个笔记本为止的 6,000 个调用上一致，例外是标志画面的等待循环和三件尚未解决的事：原版自己会再次执行上一行的 `Voice.5` 和 `Game.11`（这个版本的 spec 还没有 `only` 过滤），以及有三个 `MesWnd.3` 调用只在运行时的记录中带有该行文本。
 
 ## 可执行文件中的位置
 

@@ -65,6 +65,72 @@ divergence 1 at compared call 1 / 1:
 
 ## 原版程序
 
+两个工具用同一份 spec 记录原版的调用：在程序内部运行的代理（agent），以及在调试器下运行程序的 `probe.py`。两者写出同样的文件，`producer.kind` 都是 `original`。请用代理；`probe.py` 保留给没有交叉编译产物的 Windows，以及作为第二种参照。
+
+### 代理（agent）
+
+`tools/trace/agent` 构建出两个 32 位 Windows 文件：`silky-agent.exe` 启动游戏程序并让它停在入口点，把 `silky_agent.dll` 载入其中，再让它运行。DLL 在程序内部
+
+- 在 spec 的每个断点处放一个 `int3`，在自己的异常处理函数里读出调用，所以每次停下只花几微秒，而不是一次调试器往返，也不需要 Windows 版 Python；
+- 可以让程序的时钟走得更快（`--speed`）：`timeGetTime`、`GetTickCount`、`QueryPerformanceCounter` 和各种等待（`Sleep`、`MsgWaitForMultipleObjects` 等）都经过它；
+- 按计划按键和点击：`GetAsyncKeyState`、`GetKeyState` 和 `GetCursorPos` 看到的是计划里的按键和鼠标，点击以客户区坐标投递给窗口，因此不需要 `xdotool`，没有屏幕偏移，窗口也不必映射出来；
+- 在某个调用出现时（`--until`）或达到一定调用数后自己结束运行。
+
+在 Linux 上：
+
+```sh
+tools/trace/wine-setup.sh       # once per machine: packages, Xvfb :78, a Wine prefix, the agent
+tools/trace/original.sh --exe <游戏目录>/ButterflySeeker.exe --spec bs-1.0.1.0.json \
+    --plan bs.json --ctrl --speed 4 --seconds 600 --out original.json --game ButterflySeeker
+silky-run snap <游戏目录> --lines 1010 --xml /Config/Movie/Play=0 --trace run.json
+silky-run diff original.json run.json --ignore tick,script,pc,result \
+    --skip message,smessage,options,choose,BackLog.3 --leftovers
+```
+
+`original.sh` 接收 Linux 路径，转换成 Wine 路径交给 `silky-agent.exe`；在 Windows 上用同样的选项直接运行 `silky-agent.exe`。运行结束时它打印一行，包括调用数、结束原因，以及每条规则触发了几次；同样的内容写进记录的 `notes`。
+
+| 选项 | 含义 |
+| --- | --- |
+| `--exe`、`--cwd` | 程序，以及运行它的目录 |
+| `--spec` | 探针 spec（见下文）；没有时什么也不记录，但计划和时钟仍然有效 |
+| `--out`、`--game` | 要写出的记录；写在文件头里的游戏名 |
+| `--plan FILE`、`--rule 'PATTERN=ACTIONS'`、`--idle 'MS=ACTIONS'` | 按什么、什么时候按（见下文） |
+| `--until PATTERN`、`--max-calls N`、`--seconds N` | 在第一个匹配的调用处、N 个调用后、N 秒后结束运行（默认 600） |
+| `--ctrl` | 从一开始就按住 Ctrl，快进程序认为已读的文本 |
+| `--speed F` | 让程序的时钟以 F 倍速走 |
+| `--clock`、`--tick ADDR` | 把游戏时钟（毫秒）或在 ADDR 读到的帧计数器写作每次调用的 `tick` |
+| `--arm-after S` | 先让启动过程运行 S 秒，之后再下断点 |
+| `--shots DIR` | `shot` 动作的截图目录（BMP，窗口客户区） |
+| `--live FILE` | 运行期间调用写到哪里（默认：记录文件名加 `.live`），一行一个；以 `#` 开头的行是注记 |
+
+计划是一个 JSON 文件。每条规则按 `diff --from` 的方式匹配调用（`Class`、`Class.sub` 或 `message` 这样的种类，可在冒号后带第一个参数），并按顺序执行它的动作；`idle` 在这么多毫秒内没有调用时运行；`start` 在开头运行一次：
+
+```json
+{"rules": [
+   {"on": "Game.110", "do": "wait 1500; click 170 318", "times": 1},
+   {"on": "Game.22", "do": "wait 2000; shot notebook; click 1215 668"},
+   {"on": "Select.2", "nth": 3, "do": "wait 500; click 640 380"},
+   {"on": "Script.0:END.MES", "do": "stop"}
+ ],
+ "idle": {"after": 2000, "do": "click 640 600"}}
+```
+
+| 动作 | 含义 |
+| --- | --- |
+| `click X Y`、`rclick X Y`、`move X Y`、`wheel N` | 鼠标，用窗口客户区坐标（窗口为 1:1 时就是游戏自己的像素） |
+| `key NAME`、`down NAME`、`up NAME` | 按一下、按住或松开一个键：`ctrl`、`shift`、`enter`、`esc`、`space`、方向键、`f1`..`f12`、字母、`0x..` |
+| `wait MS` | 真实时间的毫秒 |
+| `shot NAME` | 把窗口保存为 `--shots` 中的 `NAME.bmp` |
+| `speed F`、`stop`、`log TEXT` | 改变时钟、结束运行、写一条注记 |
+
+规则在每次匹配时触发，或只在第 `nth` 次匹配时触发（此时只一次，除非 `times` 另有规定）；`times` 限制触发次数。规则开头的 `down` 和 `up` 在匹配到的调用执行之前生效，所以可以在一个不能被快进的调用之前松开 Ctrl；其余动作在单独的线程上按顺序执行。
+
+可以预期的情况：Wine 用软件绘图，所以不管时钟多快，帧率都很低。加快时钟能缩短定时等待（在《バタフライシーカー》上，标志画面用了 205 个调用，而不是约 1,400 个），文本则是 Ctrl 快进多快就走多快。按住 Ctrl，并在运行停滞时点击一下，约两分半钟就把《バタフライシーカー》从启动推进到第一个笔记本（1,006 条消息、10,230 个调用），全程无人看管。影片最好在游戏设置里关掉（运行时这边用 `--xml`），因为 Wine 的影片播放器可能卡住。
+
+原版的记录值得保存：一条路线录下来之后，连同生成它的命令，以后对运行时的改动只要用这个文件、配合 `snap` 和 `diff` 就能检查，只有新路线才需要再用 Wine。
+
+### 调试器探针
+
 `tools/trace/probe.py` 通过 Win32 调试 API 运行游戏程序（在 Windows 上，或在 Wine 中使用 32 位 Windows 版 Python），在 spec 指定的地址停下，从寄存器和内存读出调用，写出同样格式、`producer.kind` 为 `original` 的文件。对程序唯一的写入是断点字节，每次命中后立即恢复。
 
 ```sh
@@ -74,7 +140,9 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
     --skip message,smessage,options,choose
 ```
 
-探针只看得到 `native` 调用，所以比较时去掉消息和选项。
+### spec
+
+两个工具都只看得到 `native` 调用（以及 spec 标记的位置），所以比较时去掉消息和选项。
 
 一个断点就能覆盖所有引擎调用：引擎的 `native` 处理函数刚弹出类号的位置，此时语句的值仍在脚本的值栈上。spec 给出这个地址（链接地址，默认 `image_base` 为 0x400000）、类号所在的位置、各类号的名字，以及值栈的布局：
 
@@ -91,7 +159,7 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
 | `breakpoints[].hold`、`carry`、`join`、`drop` | 带 `args` 的断点上的 `hold`：把值按该名字保存，不记录调用。有 `join`（分隔符）时，值还保存着的时候再次命中会追加，字符串之间用它连接。`stack` 断点上的 `carry`，`{"hold": 名字, "calls": ["BackLog.3", ...]}`：把保存的值作为参数交给下一个这样的调用。用于引擎接收、但不放到值栈上的文本。任何断点上的 `drop`（`"drop": 名字`）在命中时丢弃该名字保存的值。 |
 | `encoding`（顶层，也可写在 `stack` 和参数里） | 程序内存里的字符串怎么解码：默认 `cp932`；引擎在压入脚本文本时会转换的版本用 `utf-8` |
 
-表达式由寄存器、数字、`+`、`-` 和表示该地址处 32 位值的 `[...]` 组成。只有 `call` 名字、没有参数的断点用来标记位置，例如一个函数的开头和结尾，以便计时。`--arm-after` 让启动过程全速运行，之后再下断点；`--tick` 指定每次调用时读取的帧计数器地址，`--clock` 则写入从启动起的毫秒数。`--live FILE` 还会把每个调用在发生时逐行写入文件，供驱动游戏的脚本（点击，或按住 Ctrl 快进直到某个调用出现）查看。探针在调用执行前停下，因此不写 `result`。各版本的地址和布局见 [builds/](builds/README.zh-CN.md) 中对应的页面。
+表达式由寄存器、数字、`+`、`-` 和表示该地址处 32 位值的 `[...]` 组成。只有 `call` 名字、没有参数的断点用来标记位置，例如一个函数的开头和结尾，以便计时。`--arm-after` 让启动过程全速运行，之后再下断点；`--tick` 指定每次调用时读取的帧计数器地址，`--clock` 则写入从启动起的毫秒数。`--live FILE` 还会把每个调用在发生时逐行写入文件，供驱动游戏的脚本（点击，或按住 Ctrl 快进直到某个调用出现）查看。两者都在调用执行前停下，因此不写 `result`。各版本的地址和布局见 [builds/](builds/README.zh-CN.md) 中对应的页面。
 
 `diff` 会把紧接着重复出现的、最多 8 个调用组成的块只算一次（`--no-squash` 保留原样）：脚本用循环等待声音和渐变，循环次数取决于等待的时间，每次运行以及在 Wine 下都不相同。脚本还会随机选择一些音效，因此即使是原版的两次运行，某些调用的字符串也可能不同。
 

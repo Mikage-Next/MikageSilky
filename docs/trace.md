@@ -65,6 +65,72 @@ A file of another `format` or `version` is refused.
 
 ## The original program
 
+Two tools record the original's calls with the same spec: the agent, which runs inside the program, and `probe.py`, which runs it under a debugger. Both write the same file with `producer.kind` `original`. Use the agent; `probe.py` is kept for Windows without a cross-compiled build and as a second opinion.
+
+### The agent
+
+`tools/trace/agent` builds two 32-bit Windows files: `silky-agent.exe` starts the game's program held at its entry point, loads `silky_agent.dll` into it, and lets it run. Inside the program the DLL
+
+- puts an `int3` at each breakpoint of the spec and reads the call in its own exception handler, so a stop costs microseconds instead of a debugger round trip, and no Windows Python is needed;
+- can run the program's clock faster (`--speed`): `timeGetTime`, `GetTickCount`, `QueryPerformanceCounter` and the waits (`Sleep`, `MsgWaitForMultipleObjects`, ...) go through it;
+- presses keys and clicks for a plan: `GetAsyncKeyState`, `GetKeyState` and `GetCursorPos` see the plan's keys and mouse, and the clicks are posted to the window in client coordinates, so there is no `xdotool`, no screen offsets and no window that has to be mapped;
+- ends the run itself when a call comes (`--until`) or after a number of calls.
+
+On Linux:
+
+```sh
+tools/trace/wine-setup.sh       # once per machine: packages, Xvfb :78, a Wine prefix, the agent
+tools/trace/original.sh --exe <game folder>/ButterflySeeker.exe --spec bs-1.0.1.0.json \
+    --plan bs.json --ctrl --speed 4 --seconds 600 --out original.json --game ButterflySeeker
+silky-run snap <game folder> --lines 1010 --xml /Config/Movie/Play=0 --trace run.json
+silky-run diff original.json run.json --ignore tick,script,pc,result \
+    --skip message,smessage,options,choose,BackLog.3 --leftovers
+```
+
+`original.sh` takes Linux paths and hands them to `silky-agent.exe` as Wine paths; on Windows run `silky-agent.exe` with the same options. It prints one line when the run ends, with the number of calls, how it ended, and how often each rule fired; the same goes into the trace's `notes`.
+
+| Option | Meaning |
+| --- | --- |
+| `--exe`, `--cwd` | The program and the folder to run it in |
+| `--spec` | The probe spec (below); without one nothing is recorded, but plans and the clock still work |
+| `--out`, `--game` | The trace to write; the game's name for its header |
+| `--plan FILE`, `--rule 'PATTERN=ACTIONS'`, `--idle 'MS=ACTIONS'` | What to press, and when (below) |
+| `--until PATTERN`, `--max-calls N`, `--seconds N` | End the run at the first matching call, after N calls, after N seconds (600 by default) |
+| `--ctrl` | Hold Ctrl from the start, which skips text the program counts as read |
+| `--speed F` | Run the program's clock F times as fast |
+| `--clock`, `--tick ADDR` | Write the game clock in milliseconds, or a frame counter read at ADDR, as each call's `tick` |
+| `--arm-after S` | Let the start-up run S seconds before the breakpoints go in |
+| `--shots DIR` | Folder for the `shot` action's screenshots (BMP, the window's client area) |
+| `--live FILE` | Where the calls go while the run lasts (default: the trace's name plus `.live`), one per line; lines starting with `#` are notes |
+
+A plan is a JSON file. Each rule matches calls the way `diff --from` does (`Class`, `Class.sub` or a kind such as `message`, with an optional first argument after a colon) and runs its actions in order; `idle` runs when no call has come for that many milliseconds; `start` runs once at the start:
+
+```json
+{"rules": [
+   {"on": "Game.110", "do": "wait 1500; click 170 318", "times": 1},
+   {"on": "Game.22", "do": "wait 2000; shot notebook; click 1215 668"},
+   {"on": "Select.2", "nth": 3, "do": "wait 500; click 640 380"},
+   {"on": "Script.0:END.MES", "do": "stop"}
+ ],
+ "idle": {"after": 2000, "do": "click 640 600"}}
+```
+
+| Action | Meaning |
+| --- | --- |
+| `click X Y`, `rclick X Y`, `move X Y`, `wheel N` | Mouse, in the window's client coordinates (the game's own pixels when the window is 1:1) |
+| `key NAME`, `down NAME`, `up NAME` | Press, hold or let go of a key: `ctrl`, `shift`, `enter`, `esc`, `space`, arrows, `f1`..`f12`, letters, `0x..` |
+| `wait MS` | Real milliseconds |
+| `shot NAME` | Save the window as `NAME.bmp` in `--shots` |
+| `speed F`, `stop`, `log TEXT` | Change the clock, end the run, write a note |
+
+A rule fires at every match, or only at its `nth` match (then once, unless `times` says more); `times` caps how often it fires. `down` and `up` at the head of a rule take effect before the matched call runs, so Ctrl can be let go just before a call that must not be skipped; everything else runs on a thread of its own, in order.
+
+What to expect: Wine draws in software, so the frame rate stays low whatever the clock does. The faster clock shortens timed waits (on バタフライシーカー the logos took 205 calls instead of about 1,400), while text goes as fast as Ctrl skips it. Held Ctrl and a click whenever the run stalls took バタフライシーカー from the start to the first notebook (1,006 messages, 10,230 calls) in about two and a half minutes, with no one watching. Movies are best turned off in the game's configuration (and with `--xml` on the runtime's side), since Wine's movie player can stall.
+
+A trace of the original is worth keeping: once a route is recorded with the command that made it, later changes to the runtime are checked against the file alone, with `snap` and `diff`, and Wine is needed again only for a new route.
+
+### The debugger probe
+
 `tools/trace/probe.py` runs the game's program under the Win32 debug API (on Windows, or under Wine with a 32-bit Windows Python), stops at the addresses a spec names, reads the call from registers and memory, and writes the same file with `producer.kind` `original`. The only write into the program is the breakpoint byte, put back after each hit.
 
 ```sh
@@ -74,7 +140,9 @@ silky-run diff original.json run.json --ignore tick,script,pc,result \
     --skip message,smessage,options,choose
 ```
 
-The probe sees only `native` calls, so messages and options are left out of the comparison.
+### The spec
+
+Both tools see only `native` calls (and the places a spec marks), so messages and options are left out of the comparison.
 
 One breakpoint is enough for every engine call: the place in the engine's `native` handler right after it pops the class number, where the statement's values are still on the script's value stack. The spec gives that address (as linked, `image_base` 0x400000 by default), where the class number is, the names of the class numbers, and the layout of the value stack:
 
@@ -91,7 +159,7 @@ One breakpoint is enough for every engine call: the place in the engine's `nativ
 | `breakpoints[].hold`, `carry`, `join`, `drop` | `hold` on a breakpoint with `args`: keep the values under that name and record no call. With `join` (a separator), a hit while they are still kept appends to them, each string joined to the new one by it. `carry` on a `stack` breakpoint, `{"hold": name, "calls": ["BackLog.3", ...]}`: give the kept values as arguments to the next such call. For text the engine takes without putting it on the value stack. `drop` on any breakpoint (`"drop": name`) throws the values kept under that name away when it is hit. |
 | `encoding` (top level, or in `stack` and in an argument) | How strings in the program's memory are decoded: `cp932` by default, `utf-8` for a build that converts the script's text when it pushes it |
 
-An expression is registers, numbers, `+` and `-`, and `[...]` for the 32-bit value at an address. A breakpoint with a plain `call` name and no arguments marks a place, such as the start and end of a routine to time. `--arm-after` lets the start-up run at full speed before the breakpoints go in; `--tick` names a frame counter to read at each call, and `--clock` writes the milliseconds since the start instead. `--live FILE` also writes each call to a file as it happens, one per line, for a script that drives the game (clicking, or skipping with Ctrl until some call comes) to watch. The probe stops before the call runs, so it writes no `result`. The addresses and layout for each build are in its page under [builds/](builds/README.md).
+An expression is registers, numbers, `+` and `-`, and `[...]` for the 32-bit value at an address. A breakpoint with a plain `call` name and no arguments marks a place, such as the start and end of a routine to time. `--arm-after` lets the start-up run at full speed before the breakpoints go in; `--tick` names a frame counter to read at each call, and `--clock` writes the milliseconds since the start instead. `--live FILE` also writes each call to a file as it happens, one per line, for a script that drives the game (clicking, or skipping with Ctrl until some call comes) to watch. Both stop before the call runs, so they write no `result`. The addresses and layout for each build are in its page under [builds/](builds/README.md).
 
 `diff` counts a block of up to 8 calls repeated right after itself once (`--no-squash` keeps them): the scripts wait for sounds and fades in loops that run as often as the wait takes, which differs between runs and under Wine. The scripts also pick some sounds at random, so a call's string can differ between two runs of the original too.
 
