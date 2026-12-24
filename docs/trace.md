@@ -189,7 +189,7 @@ A route is a `<name>.route.json` beside its trace:
 
 #### Steering a run by hand
 
-A run can stop at a screen the plan has no rule for. Instead of starting over, add a line of actions to the live file's name plus `.do`. The agent looks for new lines whenever the plan has nothing to do:
+A run can stop at a screen the plan has no rule for. Instead of starting over, add a line of actions to the live file's name plus `.do`. New lines go before whatever the plan still has to do, so they also get a run out of a screen where a rule keeps giving the wrong answer:
 
 ```sh
 echo "shot where; click 640 201" >> original.json.live.do

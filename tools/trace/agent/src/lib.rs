@@ -561,8 +561,19 @@ fn action_thread() {
         }
         if let Some(a) = q.pop_front() {
             drop(q);
-            run_action(st, &a);
-            q = st.actions.lock().unwrap();
+            // Lines steered by hand go first, or a rule that keeps firing
+            // would never let them in.
+            let acts = steered(st, &mut read);
+            if acts.is_empty() {
+                run_action(st, &a);
+                q = st.actions.lock().unwrap();
+            } else {
+                q = st.actions.lock().unwrap();
+                q.push_front(a);
+                for a in acts.into_iter().rev() {
+                    q.push_front(a);
+                }
+            }
             continue;
         }
         let (guard, _) = st.wake.wait_timeout(q, Duration::from_millis(100)).unwrap();
