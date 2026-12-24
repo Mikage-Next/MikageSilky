@@ -1028,10 +1028,10 @@ fn snap(
                     if rt.scene.mail.as_mut().is_some_and(|m| m.finish()) {
                         rt.scene.mail = None;
                     }
-                    // Second steps of effects end at once too; a choice one
-                    // puts up is kept for the choice arm to answer.
+                    // Second steps of effects end at once too; a choice or
+                    // a message one puts up is kept for its own arm.
                     while rt.follow_up(vm) {
-                        if matches!(rt.pause, Some(Pause::Choice)) {
+                        if matches!(rt.pause, Some(Pause::Choice | Pause::Text { .. })) {
                             break;
                         }
                         rt.pause = None;

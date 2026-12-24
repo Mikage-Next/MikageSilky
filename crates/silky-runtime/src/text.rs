@@ -410,10 +410,18 @@ fn is_wide(c: char) -> bool {
     )
 }
 
-/// Characters that take a full cell in CJK text, including the quotes and
-/// dashes that Latin fonts draw narrow.
+/// Characters that take a full cell in CJK text: the two-byte ones of the
+/// games' code pages, including the quotes, dashes, signs and shapes that
+/// Latin fonts draw narrow.
 fn takes_cell(c: char) -> bool {
-    is_wide(c) || matches!(c, '“' | '”' | '‘' | '’' | '…' | '—')
+    is_wide(c)
+        || matches!(
+            c,
+            '“' | '”' | '‘' | '’' | '…' | '‥' | '—' | '―' | '×' | '÷' | '±' | '°' | '§' | '¶'
+        )
+        // Greek and Cyrillic; then the per mille sign and primes up to the
+        // musical notes: arrows, signs, frames and shapes.
+        || matches!(c as u32, 0x370..=0x4ff | 0x2030..=0x2bff)
 }
 
 /// Words with their following space kept as separate items; each CJK
@@ -439,6 +447,12 @@ fn split_words(text: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::split_words;
+
+    #[test]
+    fn two_byte_signs_take_a_cell() {
+        assert!("―×★♪→─Ωあ。".chars().all(super::takes_cell));
+        assert!("a-é–ｱ".chars().all(|c| !super::takes_cell(c)));
+    }
 
     #[test]
     fn words_and_cjk() {
