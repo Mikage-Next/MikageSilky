@@ -349,10 +349,17 @@ pub struct Scene {
     /// (ふゆから、くるる。, command 993).
     #[serde(default)]
     pub quake: Option<i32>,
-    /// Screen shaking through these offsets, a step a frame, until stopped
-    /// (景の海のアペイリア, command 993).
+    /// The copy of [`Scene::quake_ghost`] going through these offsets, a
+    /// step a frame, until stopped (景の海のアペイリア, command 993).
     #[serde(default)]
     pub quake_steps: Option<Vec<(i32, i32)>>,
+    /// 景の海のアペイリア: the copy of the picture that shakes over it
+    /// while [`Scene::quake_steps`] runs (command 993, sub 2).
+    #[serde(default)]
+    pub quake_ghost: Option<crate::games::apeiria::shake::Ghost>,
+    /// Where that copy is now. Not saved.
+    #[serde(skip)]
+    pub quake_at: (i32, i32),
     /// 景の海のアペイリア: the pictures of a voice line coming in over the
     /// old ones (command 1007). Not saved.
     #[serde(skip)]

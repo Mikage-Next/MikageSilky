@@ -15,6 +15,7 @@ pub mod omake;
 pub mod panels;
 mod render;
 pub(crate) mod session;
+pub mod shake;
 pub mod slides;
 pub mod staff;
 pub mod ui;

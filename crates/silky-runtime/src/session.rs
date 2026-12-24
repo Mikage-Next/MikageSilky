@@ -1026,26 +1026,30 @@ impl Session {
             }
         }
         let step = (clock * 60 / 1000) as usize;
-        let shake = if let Some(a) = self.rt.scene.quake {
-            Some((
+        let shake = self.rt.scene.quake.map(|a| {
+            (
                 0,
                 match step % 8 {
                     0 => a,
                     1 => -a,
                     _ => 0,
                 },
-            ))
-        } else {
-            self.rt
-                .scene
-                .quake_steps
-                .as_ref()
-                .filter(|s| !s.is_empty())
-                .map(|s| s[step % s.len()])
-        };
+            )
+        });
         if let Some(o) = shake {
             if self.rt.scene.shake != o {
                 self.rt.scene.shake = o;
+                self.frame = None;
+            }
+        }
+        // 景の海のアペイリア's shake moves a copy of the picture that lies
+        // under the characters.
+        let steps = self.rt.scene.quake_steps.as_ref();
+        if let Some(s) = steps.filter(|s| !s.is_empty()) {
+            let o = s[step % s.len()];
+            if self.rt.scene.quake_at != o {
+                self.rt.scene.quake_at = o;
+                self.base = None;
                 self.frame = None;
             }
         }

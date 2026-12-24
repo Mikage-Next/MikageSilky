@@ -110,13 +110,18 @@ impl Runtime {
         }))
     }
 
-    /// `Game.993`: 0 sets the shake up, 2 (kind) picks its steps, 3
-    /// starts it, 1 stops it.
+    /// `Game.993`: 0 sets the shake up, 2 (kind) takes a copy of the
+    /// picture and picks its steps, 3 starts the copy shaking, 1 stops it.
+    /// With the scene skip setting on only 1 does anything.
     fn apeiria_quake(&mut self, c: &Call) {
+        if c.sub != 1 && self.scene_skip() {
+            return;
+        }
         match c.sub {
             0 => self.quake_mode = 0,
             2 => {
                 self.quake_mode = c.int(0).clamp(0, 1);
+                self.scene.quake_ghost = Some(super::shake::Ghost::of(&self.scene));
                 if self.scene.quake_steps.is_some() {
                     self.scene.quake_steps = Some(QUAKE_STEPS[self.quake_mode as usize].to_vec());
                 }
@@ -124,7 +129,8 @@ impl Runtime {
             3 => self.scene.quake_steps = Some(QUAKE_STEPS[self.quake_mode as usize].to_vec()),
             1 => {
                 self.scene.quake_steps = None;
-                self.scene.shake = (0, 0);
+                self.scene.quake_ghost = None;
+                self.scene.quake_at = (0, 0);
             }
             _ => {}
         }

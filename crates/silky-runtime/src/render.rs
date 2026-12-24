@@ -277,6 +277,8 @@ pub struct Renderer {
     rules: std::collections::HashMap<(u32, i32, i32), Option<Arc<Vec<u8>>>>,
     /// Pictures with their opacity scaled, by name and opacity.
     pub(crate) faded: HashMap<(String, u8), Arc<Image>>,
+    /// 景の海のアペイリア: the shaking copy of the picture, once made.
+    pub(crate) ghost: Option<(crate::games::apeiria::shake::Ghost, Arc<Image>)>,
     /// 景の海のアペイリア: pictures its effects made.
     pub(crate) effects: crate::games::apeiria::effects::Drawn,
     /// 同級生 Remake: its bitmap fonts, loaded with the first message.
@@ -314,6 +316,7 @@ impl Renderer {
             holo: None,
             rules: std::collections::HashMap::new(),
             faded: HashMap::new(),
+            ghost: None,
             effects: Default::default(),
             douk_font: None,
             bs_window: None,
@@ -856,6 +859,8 @@ impl Renderer {
                 }
             }
         }
+        // 景の海のアペイリア: the shaking copy of the picture.
+        self.draw_ghost(&mut canvas, scene, assets)?;
         // 景の海のアペイリア: what a dropped slide left in the background.
         if self.title.is_apeiria() {
             self.draw_slides(&mut canvas, &scene.panels, assets, true)?;
