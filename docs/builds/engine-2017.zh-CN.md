@@ -2,7 +2,7 @@
 
 [English](engine-2017.md) | 简体中文
 
-六个程序所用的引擎，都用 Visual Studio 2013 链接。除特别标注外，均从可执行文件读出。
+七个程序所用的引擎，都用 Visual Studio 2013 链接。除特别标注外，均从可执行文件读出。
 
 | 程序 | 版本 | 链接时间（UTC） | SHA-256 |
 | --- | --- | --- | --- |
@@ -13,8 +13,10 @@
 | `ButterflySeeker.exe`（バタフライシーカー，更新 1.0.1.0） | 1.0.1.0 | 2018-03-27 03:54:10 | `4eb6b44c84917f37e7e50bf1892ff71b5d91213d8a108bc1851e49929786790a` |
 | `ButterflySeeker.exe`（购买者特典剧本补丁） | 1.0.2.0 | 2018-04-23 10:30:16 | `455c7ae5f9e335d1e7b27ccba1f55c05f701fc7fe6cfb8919c8d0c048e080956` |
 | `ChaosNightmare.exe`（バタフライシーカー ～カオスナイトメア～） | 1.0.0.0 | 2018-08-19 22:52:54 | `89f911d627195c7d9a395adfb786cac439c4861c7fa03cdb7f7cdc08a15a600a` |
+| `kotonatsu.exe`（言の葉舞い散る夏の風鈴，盒装版光盘） | 1.0.0.0 | 2018-12-09 23:04:52 | `f573c3ad5ac4e9424b7cd993e40f67b7ad7346acaa5f7bd8b22cba352e749247` |
+| `kotonatsu.exe`（更新 1.0.1.0） | 1.0.1.0 | 2018-12-11 04:48:07 | `16ceb65bcb5e04f63d9d9f83a79234a25c4aab7c6f15b6394db7f2670c7a4cfc` |
 
-`casablanca.exe` 大小为 1,559,040 字节。它的引擎代码和 `apeiria.exe` 相同，所以下面的差异对两者都成立。trace 探针地址只给出 `apeiria.exe`、`casablanca.exe`、`nanairo.exe`、`kimaten.exe`、`ButterflySeeker.exe` 1.0.1.0 和 `ChaosNightmare.exe` 的。
+`casablanca.exe` 大小为 1,559,040 字节。它的引擎代码和 `apeiria.exe` 相同，所以下面的差异对两者都成立。trace 探针地址只给出 `apeiria.exe`、`casablanca.exe`、`nanairo.exe`、`kimaten.exe`、`ButterflySeeker.exe` 1.0.1.0、`ChaosNightmare.exe` 和 `kotonatsu.exe` 1.0.1.0 的。
 
 `kimaten.exe` 大小为 2,039,808 字节。在检查过的几处（图层 5 上的 `Sprite.1`、`BackLog`、`Movie.3`、`HEffect`），它的引擎调用与下表一致；它的 `Game` 命令见 [kimaten1.zh-CN.md](../games/kimaten1.zh-CN.md)。
 
@@ -30,6 +32,8 @@
 它的 `Game` 命令见 [butterflyseeker.zh-CN.md](../games/butterflyseeker.zh-CN.md)。
 
 它的 Fan Disc `ChaosNightmare.exe` 大小为 3,503,104 字节，引擎调用相同，也有同样的四处不同。它的 `Game` 命令新增的部分见 [chaosnightmare.zh-CN.md](../games/chaosnightmare.zh-CN.md)。
+
+`kotonatsu.exe`（言の葉舞い散る夏の風鈴）的程序几乎和 `apeiria.exe` 出自同一份代码。盒装版大小为 1,913,344 字节，1.0.1.0 为 1,912,320 字节。在整个游戏中，它的引擎调用与 silky-rs 按本引擎配置给出的一致；它的 `Game` 命令见 [kotonatsu.zh-CN.md](../games/kotonatsu.zh-CN.md)。
 
 ## 与 engine-2026 的不同
 
@@ -201,14 +205,46 @@
 }
 ```
 
+### kotonatsu.exe
+
+按链接地址（映像基址 0x400000）给出的 `kotonatsu.exe` 1.0.1.0 中的地址，在 Wine 下用一条完整路线核对过。值栈与 `ButterflySeeker.exe` 相同。
+
+| 内容 | 位置 |
+| --- | --- |
+| `native` 处理函数中的断点：类别已弹出，语句仍在栈上 | 0x485973（`eax` = 类别，`esi` = 执行对象） |
+| 脚本自身循环的返回地址，在断点处从 `[[ebp]+4]` 读取 | 0x49f2da |
+| `native` 处理函数刚返回处，用于读取返回值 | 0x49aafb（`edi` = 值栈） |
+| `message` 处理函数（在这里下断点可标记每条消息） | 0x487ad0 |
+
+本版本的 spec：
+
+```json
+{
+  "name": "kotonatsu 1.0.1.0 (2018)",
+  "sha256": "16ceb65bcb5e04f63d9d9f83a79234a25c4aab7c6f15b6394db7f2670c7a4cfc",
+  "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
+  "breakpoints": [
+    {"at": "0x485973", "stack": true, "only": {"read": "[[ebp]+4]", "is": ["0x49f2da"]},
+     "call": {"read": "eax", "names": {
+      "1": "Select", "2": "MesWnd", "3": "Shake", "10": "Font", "11": "Value", "12": "Mouse",
+      "13": "Anime", "14": "Flag", "15": "Music", "16": "Effect", "17": "HEffect", "18": "Voice",
+      "19": "Sprite", "20": "Screen", "21": "Script", "22": "BackLog", "23": "Movie", "24": "OneMes",
+      "25": "Xml", "26": "Ui", "27": "Save", "28": "Wait", "29": "Game"}}},
+    {"at": "0x49aafb", "result": true, "vector": "edi", "only": {"read": "[ebp+4]", "is": ["0x49f2da"]}},
+    {"at": "0x487ad0", "call": "message"}
+  ]
+}
+```
+
 ## 安装文件和存档
 
-`apeiria.exe` 从 `AppData\Roaming\SilkysPlus\apeiria` 读取 `apeiria_inst.xml`，其中 `InstallPath` 没有设置时立即停止；存档和设置在它旁边的 `Save` 文件夹中。`casablanca.exe` 同样从 `AppData\Roaming\SilkysPlus\casablanca` 读取 `casablanca_inst.xml`，它的设置和存档也在旁边的 `Save` 文件夹中（设置文件 `Save\casablanca.xml`）。把那里 `onemes.dat` 的每一位都设为 1 后，按住 Ctrl 就能把剧情快进到要记录的地方。
+`apeiria.exe` 从 `AppData\Roaming\SilkysPlus\apeiria` 读取 `apeiria_inst.xml`，其中 `InstallPath` 没有设置时立即停止；存档和设置在它旁边的 `Save` 文件夹中。`casablanca.exe` 同样从 `AppData\Roaming\SilkysPlus\casablanca` 读取 `casablanca_inst.xml`，它的设置和存档也在旁边的 `Save` 文件夹中（设置文件 `Save\casablanca.xml`）。`kotonatsu.exe` 从 `AppData\Roaming\SilkysPlus\kotonatsu` 读取 `kotonatsu_inst.xml`，存档和设置在旁边的 `Save` 文件夹中。把那里 `onemes.dat` 的每一位都设为 1 后，按住 Ctrl 就能把剧情快进到要记录的地方。
 
 ## 游戏
 
 - [景の海のアペイリア](../games/apeiria.zh-CN.md)
 - [景の海のアペイリア ～カサブランカの騎士～](../games/casablanca.zh-CN.md)
+- [言の葉舞い散る夏の風鈴](../games/kotonatsu.zh-CN.md)
 - [きまぐれテンプテーション](../games/kimaten1.zh-CN.md)
 - [なないろリンカネーション](../games/nanairo.zh-CN.md)
 - [バタフライシーカー](../games/butterflyseeker.zh-CN.md)

@@ -2288,6 +2288,13 @@ fn picture(
                 rgba,
             }
         }
+        Look::Painted { source, colour } => {
+            let mut img = picture(source, canvas, screen, assets)?;
+            for p in img.rgba.chunks_exact_mut(4) {
+                p[..3].copy_from_slice(colour);
+            }
+            img
+        }
         Look::Mosaic { source, block } => {
             let mut img = picture(source, canvas, screen, assets)?;
             let (w, h, b) = (

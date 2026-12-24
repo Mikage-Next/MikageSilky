@@ -181,6 +181,9 @@ enum Command {
         /// and nothing is kept.
         #[arg(long)]
         saves: Option<PathBuf>,
+        /// Preset value of the original's configuration, as for `snap`.
+        #[arg(long = "xml", value_name = "PATH=VALUE", value_parser = parse_xml)]
+        xml: Vec<(String, i32)>,
         /// Text language, as for `snap`.
         #[arg(long)]
         lang: Option<String>,
@@ -329,6 +332,7 @@ fn main() -> Result<()> {
             shots,
             height,
             saves,
+            xml,
             lang,
             font,
             trace,
@@ -358,6 +362,9 @@ fn main() -> Result<()> {
             session.set_output_height(height);
             if let Some(dir) = saves {
                 session.set_saves(silky_runtime::save::Saves::new(dir));
+            }
+            for (path, value) in &xml {
+                session.rt.set_xml(path, *value);
             }
             let mut play = play::Play::new(session, plan, client, &shots)?;
             let end = play.run(seconds);
@@ -698,6 +705,7 @@ fn snap(
     let (choose, path) = (picks.choose, &picks.path);
     let mut route = K1Route::from_env();
     let mut replayed = 0;
+    let mut title_replayed = false;
     use silky_runtime::render::Renderer;
     use silky_runtime::ui::{Layout, Ui};
     use silky_runtime::{Assets, Config, Pause, Runtime};
@@ -885,6 +893,20 @@ fn snap(
                             .title_result(silky_runtime::ui::title::NEW_GAME)
                             .unwrap_or(1),
                         c => c,
+                    };
+                    // A replay takes the entry the original's player took, and
+                    // ends at the menu the trace ends at.
+                    let theirs = picks.replay.as_ref().filter(|_| picks.title.is_none());
+                    let choice = match theirs.map(|r| r.answer(vm.trace_calls())) {
+                        Some(Ok(c)) if c > 0 => {
+                            title_replayed = true;
+                            c
+                        }
+                        Some(Err(why)) if title_replayed => {
+                            println!("replay stopped at the title: {why}");
+                            break;
+                        }
+                        _ => choice,
                     };
                     rt.answer_title(vm, choice);
                 }

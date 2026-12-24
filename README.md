@@ -5,7 +5,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A cross-platform reimplementation of the Silky's engine (the "Silky Engine" used by SILKY'S PLUS and elf titles from 2014 on), written in Rust. It reads the original game files; you need your own copy of the game. Engine behaviour is taken from the game files and, where needed, from the engine executable, which the runtime itself never loads.
+A cross-platform reimplementation of the Silky's engine (the "Silky Engine" used by SILKY'S PLUS and elf titles from 2014 on), written in Rust. It reads the original game files; you need your own copy of the game. Engine behaviour is taken from the game files and, where needed, from the engine executable, which the runtime itself never runs.
 
 ## Status
 
@@ -17,6 +17,7 @@ A cross-platform reimplementation of the Silky's engine (the "Silky Engine" used
 | 先輩が私の妄想にドージンする (Japanese build 1.0.1.0) | Story text to an ending headless; movies with the optional `ffmpeg` feature ([docs/running.md](docs/running.md#movies-in-asf-files-optional)) | Interface, own commands and the opening scene's movie not yet |
 | 景の海のアペイリア (Japanese build with the official update) | All scripts decode and the story runs to its end; title, message window, selections, ruby, the in-game screens (αMAIL, DNA PC, battle gauges), attack and spell effects, the animations of the pictures over the scene, the mail forward screen, CG, scene and music modes; the routes traced against the game match its engine calls to their endings | Only one effect compared frame by frame with the game; the others follow the executable's code |
 | 景の海のアペイリア ～カサブランカの騎士～ (Japanese build 1.0.0.0) | Both routes and the last chapter run to the ending; the Apeiria screens and effects, the new wipes and attack kind 18, CG, scene and music modes; the opening's engine calls match the game's, apart from a name and voice call it repeats | A few screens still differ from the game (deduction board wipe, CG page on return); effects not compared frame by frame |
+| 言の葉舞い散る夏の風鈴 (Japanese build, update 1.0.1.0) | Story, title, message window, selections, settings, saves, backlog, extras, its own effects and the staff roll; the whole game traced against the original agrees but for three start-up calls | Mosaic, pulses and CG viewer not compared on screen; see [its page](docs/games/kotonatsu.md) |
 | なないろリンカネーション (2014 Japanese build) | Title to ending: title menu with its unlocks, message window with its buttons, keys and window menu, standing characters, face window, event pictures and effects, calendar, movies, CG, scene and music modes, ending overlay, staff roll | Layer movie pictures and some effect layers follow the executable and are not compared with the game; no route traced to its end; window menu not tried on Windows or macOS |
 | バタフライシーカー (Japanese build with the official update 1.0.1.0) | The whole story: search selects, puzzles, notebook, staff roll and extras; the opening chapters checked against the original | Extras: mouse wheel and arrow keys |
 | バタフライシーカー ～カオスナイトメア～ (Japanese build 1.0.0.0) | The whole story of the fan disc: its own search selects and puzzles, staff roll and extras; the story checked against the original | Extras: mouse wheel and arrow keys |
@@ -70,7 +71,7 @@ Before committing, run `cargo test --workspace`.
 ## Rules for this project
 
 - Game data never goes into the repository: no images, scripts, sound, executables or dumps. Tests use small files built in code.
-- The runtime never needs or loads the executable, and copy protection is out of scope.
+- The runtime never runs the executable. A few games keep some of their text or tables only there; for those the runtime reads the file from the game folder as data. Copy protection is out of scope.
 - Unknown opcodes and engine functions are reported with their arguments. They are never treated as success just to keep a script going.
 
 ## Credits

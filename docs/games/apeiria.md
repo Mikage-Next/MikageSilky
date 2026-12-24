@@ -11,7 +11,7 @@ All 171 scripts decode; the story text is in the scripts (no MAP tables). Headle
 ### Text, window and menus
 
 - Ruby: `text 1` opens a ruby; its string is drawn at half size above the text that follows.
-- Selections are `Select.2`, which returns the option picked, from 1.
+- Selections are `Select.2`, which returns the option picked, from 1. The options are bars of `message_p.akb`, 537 x 49 and 8 pixels apart, centred above the message window, with white 24-pixel labels. They fade in over 12 frames; more than four are shown four to a page with a ▲ and a ▼ bar.
 - Title menu: six entries from `title.area`, the extras page (CG, scene, music) from `title2.area`, cells of `title_p.akb` in four 42-pixel state rows. Continue and load are grey without saves; CG, scene and music need bytes 3002, 3003, 3004.
 - Message window: a band at y = 508 (rows 212..424 of `message_p.akb`, an alpha mask filled with the window colour) under faint lines (rows 0..212). Defaults: red 0, green 25, blue 46 of 100, 30 % transparent.
 - Message text: 24-pixel letters in 28-pixel cells from x = 152, lines 42 apart, 30 cells to a line; one or two closing marks may hang past the end. The scripts keep the cell and the line distance in globals 30 and 31 (and call `Font.0` with the cell): a message of four lines uses 26 and 37. Checked under Wine letter by letter. One message in S0501 gives its text to `BackLog.2` instead of `BackLog.3`; it is shown all the same.
@@ -19,13 +19,27 @@ All 171 scripts decode; the story text is in the scripts (no MAP tables). Headle
 - `MesWnd.2(0)` (before scene changes and the clothes-change movies): the band with its text, the name plate, the portrait and the hide button fade out over 12 frames while the script waits (a click does not cut it); then they are hidden. Over the same 12 frames the ring folds into the ball: the eleven buttons slide in a straight line from their places to (1088, 596), the ball's middle less half a button, staying opaque; the backdrop shrinks to nothing about its middle while it fades out; the ball shrinks the same way without fading; at the end they are hidden. With the ring folded only the ball shrinks. With no window up or with the scene skip on it goes at once. Under Wine (S0008 message 840, S0405 message 100) the window and its text faded out after the click before the screen changed, and the ring folded as described, the buttons meeting over the ball.
 - The window comes back the other way at the next message after it (or at `MesWnd.2(1)`, which the scripts call a few times): the band, name plate, portrait and hide button fade in over 12 frames, empty, while the script waits (no click cuts it); the backdrop and the ball grow from nothing about their middle, the backdrop fading in, and the buttons slide out from the middle to their places, fading in. Then the text starts. With the scene skip on it is there at once. Under Wine (S0008, before 「装備しました」) the window and the ring came in this way and the text started after.
 - Under Wine both took 12 steps about 33 ms apart (0.4 s), as often as the program drew there while it waited; here they take 12 ticks.
-- Click wait: hourglass of `message_p.akb` (ten 76 x 80 frames down from (1280, 0)) at (1204, 642), a frame every tenth tick, 200 ms.
+- Click wait: hourglass of `message_p.akb` (ten 76 x 80 frames down from (1280, 0)) at (1204, 640), a frame every tenth tick, 200 ms.
 - Window parts are placed relative to `/Config/MesWnd/Pos` (hourglass at Pos + 132), which the program only reads; the config screen has no control for it.
 - Name plate: left cap, 14-pixel middle pieces for the name's width, right end with flourish, from row 584 of `message_p.akb`, each over the same piece of row 643 filled with the window colour. Plate at (47, 498); the name 69 in and 17 down.
 - Text: glyphs about 24 pixels tall every 28.3 pixels from x = 152, lines 41 apart, bold with a one-pixel black edge.
 - Window portrait (`Game.10` subs 6, 8, 11 to 13): the face of the body picture, cut by a window per character, drawn at 45 % at (-144, 440), cheeks over it; the name plate moves to x = 210 while it is up.
-- Standing characters: the slot gives the centre (slot 1 at -400, 2 and 3 at +400 from the middle); top edge = (1 - size) · a - size · k, with a and k by character (`chNN`). `Game.13.6` takes cheeks, 13.8 moves at once, 13.13 changes body in place.
+- Standing characters: the slot gives the centre (slot 1 at -400, 2 and 3 at +400 from the middle); top edge = (1 - size) · a - size · k, with a and k by character (`chNN`). `Game.13.6` takes cheeks, 13.8 moves at once, 13.13 changes body in place. A character put into slot 1 slides in from 48 pixels to the left while it fades in, one put into slot 2 from 48 pixels to the right, and one that leaves slides back out the same way; a new picture for a character already in the slot does not slide.
 - `Game.961`: a voice the next message does not cut. `Game.14`: auto save.
+
+### Settings, sound, save, load and backlog
+
+Drawn from the game's own layout (`games/apeiria/system/`, shared with [言の葉舞い散る夏の風鈴](kotonatsu.md)).
+
+- A column of buttons at the left switches between settings, sound, save and load, resets the settings page shown (without asking), goes to the title, opens the backlog and leaves.
+- Settings and sound are long pages that scroll. The sound page has the main volumes (H-scene sound effects have their own), a slider per character voice with samples, and the switch that lets the next line cut a voice.
+- Save and load: 100 manual, 10 quick and 10 auto slots in one list, with thumbnails, jump buttons, the latest quick and auto save at the top, and a delete mode.
+- A manual save opens a note box for up to 32 bytes of Shift-JIS.
+- Backlog: full screen with three messages, or a window over the game with one; voices can be replayed, looped and played one after another.
+- A notch of the wheel moves a page half as far as a click on the scroll arrow. The balloons of help are drawn in the engine's own bold letters.
+- The newest manual save is marked in orange. A save made from the game keeps the whole screen as its picture; one made after passing another of these pages keeps the picture without the message window.
+
+These screens were compared with the original by screenshots in [言の葉舞い散る夏の風鈴](kotonatsu.md#compared-with-the-original), which shares the code, but not in this game. The arrow keys, Escape and the decide and cancel sounds on them are not checked or not done; the screen effect speed is stored but changes no transition; the look of the disabled auto-save box and the meaning of the stored right-click value are assumed.
 
 ### Voice-timed picture changes (`Game.1007`, `.vo` files)
 
@@ -61,7 +75,7 @@ Not known: whether sub 1 waits when the scene skip is on (here it does not).
 
 ### Screen effects
 
-- Shake (`Game.993`): sub 0 sets up, 2 picks one of two tables of eight offsets (sideways only, or both ways, up to 16 pixels), 3 starts, 1 stops. One offset per step (a sixtieth of a second).
+- Shake (`Game.993`): sub 0 sets up, 2 picks one of two tables of eight offsets (sideways only, or both ways, up to 16 pixels), 3 starts, 1 stops. One offset per step (a sixtieth of a second). What moves is not the screen but a half-transparent copy (128 / 255) of the background and its difference pictures, laid over the still picture under the characters.
 - Zoom flash (`Game.1005`): zoom to 120 %, turn white, fade back over 16 frames (as in ふゆから、くるる。). With the scene-skip setting on the original does nothing here; the setting is not offered, so it reads as off.
 - Attacks and spells play as the executable's keyframe animations (16 ms steps); the script waits while an effect blocks.
   - `Game.998` attacks: kinds 0 to 17 (sub 0) build sprites from the attack sheets with moves, fades, turns, scales and wipes. Bullet streaks, fireball, sword rain, slashes and white flashes use the executable's per-frame code, ported with its random numbers. Sub 1 keeps an attack up until sub 4 takes it down. Kind 14 shows the ev1701 pictures in turn, each drawn into the background as its fade ends, so they stay.
@@ -174,6 +188,10 @@ Addresses in `apeiria.exe` of the build above. The code itself does not name the
 | Message window: close (`MesWnd.2(0)`): 12-frame fade of the band layers, hide button, name plate and portrait with the ring folding, waited with no click; ring fold | 0x4641f0; 0x460f90 |
 | Message window: show (12-frame fade-in with the ring unfolding, waited with no click; at once when asked); ring unfold; the message start that shows it; `MesWnd.2(1)` | 0x463d20, 0x463df0; 0x460a60; 0x464850; 0x4b5fc0 |
 | Name plate | 0x465e00 |
+| Standing characters sliding in and out | 0x44a430, 0x44a560 |
+| Settings pages: reset to defaults | 0x494d50, 0x494e30, 0x494c30 |
+| Save rows: date and time figures; top boxes: figures, drawn | 0x472ea0, 0x472f60; 0x472d40, 0x472df0, 0x4726f0, 0x472a10 |
+| Backlog: full screen, window | 0x43f350, 0x43b170 |
 | αMAIL (`Game.1012`) handler | 0x4912d0 |
 | αMAIL object: sheets loaded | 0x477ba0 |
 | αMAIL subs 0, 1, 2, 3, 4, 5, 6, 8/9 | 0x4783b0, 0x477db0, 0x478060, 0x4788a0, 0x478bf0, 0x478e60, 0x479200, 0x479480 |

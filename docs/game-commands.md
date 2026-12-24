@@ -255,3 +255,28 @@ The fan disc uses the commands above and adds these (`games/butterflyseeker/comm
 | `990(n)` | As above | The disc's own pictures and one strip, 149 s; n is not used | Read |
 | `1002.3` | | `bg20c.akb`, then `bg20.akb`, slide across at twice their size, 640 frames; waits | Read |
 | `1002.4(direction, name)` | | One picture slides, to the right (0) or to the left; 640 frames; waits | Read |
+
+## 言の葉舞い散る夏の風鈴
+
+This game runs 景の海のアペイリア's commands (`games/apeiria/commands.rs`, described on [its page](games/apeiria.md)). The ones below are its own or differ (`games/kotonatsu/`, and `games/apeiria/commands.rs` for `961` and `993`). See [games/kotonatsu.md](games/kotonatsu.md).
+
+| Call | Returns | Does | Source |
+| --- | --- | --- | --- |
+| `10.14` | | Takes the portrait away at once | Read |
+| `30` to `32` | As Apeiria's | CG, scene and music modes, with this game's places | Read |
+| `40.0(entry, book)`, `40.1` | | Pages of vertical text over the scene: open, drop. The texts are read from the program | Read |
+| `40.2`, `40.3` | | Fade the pages in, out, 12 frames; waits | Read |
+| `40.4(n)`, `40.5(n)` | | Move on by n lines (255: only mark the current one), turning the page when it is full; set the line | Read |
+| `110(page)` | 1 new game, 7 夏の卒業式, 257 to 259 CG, scene, music | Title menu | Read |
+| `961.3`, `961.4(channel)` | | Stop all long voices; fade one out | Read, fade time a guess |
+| `990(ending)` | 0 when the roll runs to its end, 1 when cut | Staff roll, 102 s, ending 0 to 3 | Read |
+| `993` | | Screen shake with this game's steps | Read |
+| `1001.0(kind)`, `1001.1` | | Speed lines (0) or the character in slot 0 pulsing (1, 2); stop | Read |
+| `1002.1(frames, to, from)` | | Mosaic to black, or back from black; waits | Read |
+| `2010.0`, `2010.1` | | The character in slot 0 moves up 600 pixels, or down 100, over 128 frames; waits | Read |
+| `2011.0(n)`, `2011.1`, `2011.2(n)` | | Coloured glows: set, remove, add | Read |
+| `2012.0(n)`, `2012.1`, `2012.2(n)` | | Cherry petals: start, remove, change mode | Read |
+| `2013.0`, `2013.1` | | Flash of `cg8000.akb`, short or with a longer fade; waits | Read |
+| `2014.0`, `2014.1` | | Timed sequence of pictures, lines and voices; waits. Drop it | Read |
+
+With the scene-skip setting on, `993` (but for `993.1`), `1001`, `1002`, `2010` to `2013` and `2014.0` do nothing.

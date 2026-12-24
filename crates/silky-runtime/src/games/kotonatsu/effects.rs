@@ -390,15 +390,19 @@ fn start_glows(st: &mut Stage, calls: &[i32]) {
     for g in glows(calls).into_iter().flatten() {
         let id = st.id();
         let (x, y) = (g.at.0 - GLOW_HALF, g.at.1 - GLOW_HALF);
-        let mut s = Sprite::new(id, GLOWS, Look::picture(GLOW), GLOW_Z)
+        // Only the shape of the picture counts; its own colour is orange.
+        let look = Look::Painted {
+            source: Box::new(Look::picture(GLOW)),
+            colour: [
+                (g.colour >> 16) as u8,
+                (g.colour >> 8) as u8,
+                g.colour as u8,
+            ],
+        };
+        let mut s = Sprite::new(id, GLOWS, look, GLOW_Z)
             .at(x as f32, y as f32)
             .adding()
             .shown();
-        s.tint = [
-            (g.colour >> 16) as u8,
-            (g.colour >> 8) as u8,
-            g.colour as u8,
-        ];
         s.alpha = 0;
         s.scale = (GLOW_SCALE, GLOW_SCALE);
         s.scale_at = (GLOW_HALF as f32, GLOW_HALF as f32);

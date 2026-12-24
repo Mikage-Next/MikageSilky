@@ -224,7 +224,7 @@ silky-run diff original.json run.json --ignore tick,script,pc \
     --skip message,smessage,options,choose,BackLog.3 --leftovers --max 5
 ```
 
-The replay stops where the trace has no answer (usually its end), where the two ask different things, or where no option gives the original's result. The answers taken from the trace agree by themselves, so a replay does not check which button gives which answer; compare pictures for that. It does not walk the hero either: on the walking map only the places he reached are taken over, so a scripted walk that starts from where he stands can take a different number of steps. It needs a trace with results, so the spec needs a `result` breakpoint.
+The title menu is answered the same way when the trace has its result, so one trace can hold several playthroughs. The replay stops where the trace has no answer (usually its end), where the two ask different things, or where no option gives the original's result. The answers taken from the trace agree by themselves, so a replay does not check which button gives which answer; compare pictures for that. It does not walk the hero either: on the walking map only the places he reached are taken over, so a scripted walk that starts from where he stands can take a different number of steps. It needs a trace with results, so the spec needs a `result` breakpoint.
 
 A replay skips the player's side: which button gives which answer, what lights up under the pointer, how a panel slides in. For that `silky-run play` plays the plan itself, clicks and all, and saves the same screenshots:
 
@@ -235,7 +235,7 @@ silky-run play <game folder> --plan room.json --ctrl --font ipag.ttf --shots our
 
 `tools/trace/shots.py original ours --sheet differences.png` (Pillow and NumPy) lists how far each pair is apart and puts the pairs that differ side by side. Small differences are normal: Wine and the runtime scale pictures and draw letters a little differently.
 
-There is no window and no waiting: the plan's waits pass as game time at the plan's speed, so a run of minutes under Wine takes seconds. `--client 1600x1200` says how large the window was that the plan's places are in, where that is not the game's own screen. `--saves` gives it the saves to start from; Continue and Load are gray without any, in the original too. A plan at random plays as well, but the two only stay together while both take a click at the same moment; use `--replay` for long random runs and `play` for one screen at a time.
+There is no window and no waiting: the plan's waits pass as game time at the plan's speed, so a run of minutes under Wine takes seconds. `--client 1600x1200` says how large the window was that the plan's places are in, where that is not the game's own screen. `--xml` presets a value of the configuration as for `snap`, and `--saves` gives it the saves to start from; Continue and Load are gray without any, in the original too. A plan at random plays as well, but the two only stay together while both take a click at the same moment; use `--replay` for long random runs and `play` for one screen at a time.
 
 ### The debugger probe
 
@@ -288,5 +288,6 @@ How far the original and `silky-run snap` have been compared this way:
 | ふゆから、くるる。 (2026 build), with results | The first 6,000 calls | 5,372 | A random sound, three wait loops |
 | 景の海のアペイリア (2017 build), with results | The first 1,300 messages | 8,594 | A wait loop |
 | 景の海のアペイリア (2017 build) | Start to the beginning of `s0009.mes`; movies off | 56,225 | Two wait loops |
+| 言の葉舞い散る夏の風鈴 (2017 build) | The whole game: all three routes and the last story, back to the title; movies off | 276,859 | Three calls at start-up |
 
 The wait loops wait for a sound; the runtime leaves them at once because headless runs play none. The table counts engine calls with their arguments and order, after leaving out messages, options and (except on 同級生) `BackLog.3`, whose text only the runtime's trace carries. It says nothing of pictures or timing. The specs' `only` field drops the calls the engine repeats by itself, so `Voice.5` and the name calls are compared too.

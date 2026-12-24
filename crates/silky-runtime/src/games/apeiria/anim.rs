@@ -187,6 +187,8 @@ pub enum Look {
     /// `source` scrolled up by `rows` pixel rows, the rows leaving at the
     /// top coming back in at the bottom.
     Roll { source: Box<Look>, rows: i32 },
+    /// The shape (alpha) of `source` in one colour.
+    Painted { source: Box<Look>, colour: [u8; 3] },
     /// `source` in blocks of `block` pixels, each the average of its
     /// pixels, from the top left.
     Mosaic { source: Box<Look>, block: u32 },
