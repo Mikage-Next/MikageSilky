@@ -5,10 +5,11 @@
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use crate::draw;
 use crate::win::{self, POINT};
 
 static REAL: [AtomicUsize; HOOKS] = [const { AtomicUsize::new(0) }; HOOKS];
-const HOOKS: usize = 12;
+const HOOKS: usize = 14;
 
 const TIME_GET_TIME: usize = 0;
 const GET_TICK_COUNT: usize = 1;
@@ -22,6 +23,8 @@ const KEY_STATE: usize = 8;
 const KEYBOARD_STATE: usize = 9;
 const CURSOR_POS: usize = 10;
 const SLEEP_EX: usize = 11;
+const CREATE9: usize = 12;
+const CREATE11: usize = 13;
 
 // ---- clock -------------------------------------------------------------------
 
@@ -247,7 +250,7 @@ extern "system" fn get_cursor_pos(p: *mut POINT) -> i32 {
 
 // ---- the import table ------------------------------------------------------
 
-fn hook_table(clock: bool) -> Vec<(&'static str, usize, usize)> {
+fn hook_table(clock: bool, no_draw: bool) -> Vec<(&'static str, usize, usize)> {
     let mut t = vec![
         (
             "GetAsyncKeyState",
@@ -270,6 +273,20 @@ fn hook_table(clock: bool) -> Vec<(&'static str, usize, usize)> {
             get_cursor_pos as *const () as usize,
         ),
     ];
+    if no_draw {
+        t.extend([
+            (
+                "Direct3DCreate9",
+                CREATE9,
+                draw::create9 as *const () as usize,
+            ),
+            (
+                "D3D11CreateDeviceAndSwapChain",
+                CREATE11,
+                draw::create11 as *const () as usize,
+            ),
+        ]);
+    }
     if clock {
         t.extend([
             (
@@ -310,9 +327,13 @@ fn hook_table(clock: bool) -> Vec<(&'static str, usize, usize)> {
 }
 
 /// Points the program's imports of the hooked functions at the hooks.
-/// Returns the names hooked. With `clock` false the clock is left alone.
-pub unsafe fn install(module: usize, clock: bool) -> Vec<String> {
-    let table = hook_table(clock);
+/// Returns the names hooked. With `clock` false the clock is left alone,
+/// with `no_draw` false the drawing.
+///
+/// # Safety
+/// `module` is the program's image, and none of its code runs yet.
+pub unsafe fn install(module: usize, clock: bool, no_draw: bool) -> Vec<String> {
+    let table = hook_table(clock, no_draw);
     let mut hooked = Vec::new();
     let rd = |off: usize| -> u32 { std::ptr::read_unaligned((module + off) as *const u32) };
     let nt = rd(0x3C) as usize;
@@ -343,6 +364,11 @@ pub unsafe fn install(module: usize, clock: bool) -> Vec<String> {
                         let mut old = 0;
                         win::VirtualProtect(at as _, 4, win::PAGE_EXECUTE_READWRITE, &mut old);
                         REAL[*slot].store(*at, Ordering::Relaxed);
+                        match *slot {
+                            CREATE9 => draw::REAL_CREATE9.store(*at, Ordering::Relaxed),
+                            CREATE11 => draw::REAL_CREATE11.store(*at, Ordering::Relaxed),
+                            _ => {}
+                        }
                         *at = *hook;
                         win::VirtualProtect(at as _, 4, old, &mut old);
                         hooked.push(n.to_string());

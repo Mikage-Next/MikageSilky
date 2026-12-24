@@ -25,6 +25,7 @@ const USAGE: &str = "usage: silky-agent --exe PROGRAM --out TRACE.json [options]
   --until PAT        end the run at the first call that matches
   --ctrl             hold Ctrl from the start (skip)
   --speed F          run the program's clock F times as fast
+  --no-draw          leave out the program's drawing, except for screenshots
   --seconds N        end the run after N real seconds (default 600)
   --stall N          end the run after N real seconds without a call
                      (default 240; 0: never)
@@ -50,6 +51,7 @@ struct Opts {
     idle: Option<String>,
     until: Vec<String>,
     ctrl: bool,
+    no_draw: bool,
     speed: f64,
     seconds: f64,
     max_calls: Option<u64>,
@@ -75,6 +77,7 @@ fn parse_args() -> Result<Opts, String> {
         idle: None,
         until: Vec::new(),
         ctrl: false,
+        no_draw: false,
         speed: 1.0,
         seconds: 600.0,
         max_calls: None,
@@ -99,6 +102,7 @@ fn parse_args() -> Result<Opts, String> {
             "--idle" => o.idle = Some(v()?),
             "--until" => o.until.push(v()?),
             "--ctrl" => o.ctrl = true,
+            "--no-draw" => o.no_draw = true,
             "--speed" => o.speed = v()?.parse().map_err(|_| "bad --speed")?,
             "--seconds" => o.seconds = v()?.parse().map_err(|_| "bad --seconds")?,
             "--max-calls" => o.max_calls = Some(v()?.parse().map_err(|_| "bad --max-calls")?),
@@ -291,6 +295,7 @@ fn run(o: &Opts) -> Result<bool, String> {
         "spec": spec,
         "plan": plan,
         "speed": o.speed,
+        "no_draw": o.no_draw,
         "clock": o.clock,
         "clock_hooks": o.clock,
         "tick": o.tick,
@@ -502,9 +507,10 @@ fn write_trace(
                 .unwrap_or("none")
         ),
         format!(
-            "speed {}{}",
+            "speed {}{}{}",
             o.speed,
-            if o.ctrl { ", ctrl held" } else { "" }
+            if o.ctrl { ", ctrl held" } else { "" },
+            if o.no_draw { ", no drawing" } else { "" }
         ),
         format!("program sha256 {hash}"),
         format!("ended: {end}, after {:.0} s", took.as_secs_f64()),

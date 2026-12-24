@@ -28,6 +28,8 @@ pub enum Action {
     Wait(u32),
     Shot(String),
     Speed(f64),
+    /// Drawing on or off, in a run with `--no-draw`.
+    Draw(bool),
     Stop,
     Log(String),
 }
@@ -103,6 +105,11 @@ pub fn parse_action(text: &str) -> Result<Action, String> {
                 .and_then(|s| s.parse().ok())
                 .ok_or(format!("{text:?}: factor expected"))?,
         ),
+        "draw" => match rest.first() {
+            Some(&"on") => Action::Draw(true),
+            Some(&"off") => Action::Draw(false),
+            _ => return Err(format!("{text:?}: on or off expected")),
+        },
         "stop" => Action::Stop,
         "log" => Action::Log(rest.join(" ")),
         _ => return Err(format!("unknown action {text:?}")),

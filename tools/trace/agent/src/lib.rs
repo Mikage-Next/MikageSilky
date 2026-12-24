@@ -5,6 +5,7 @@
 //!   caught by a vectored exception handler, so a stop costs a few
 //!   microseconds instead of a round trip through a debugger),
 //! - can run the program's clock faster than real time,
+//! - can leave out the program's drawing, which Wine does in software,
 //! - follows a plan: keys, clicks, screenshots and the end of the run set
 //!   off by the calls themselves or by a quiet spell.
 //!
@@ -12,6 +13,7 @@
 //! with `#` are notes (hooks, fired rules, unread stops, the end). The
 //! launcher turns that file into a silky-trace document.
 
+pub mod draw;
 pub mod hooks;
 pub mod plan;
 pub mod spec;
@@ -410,6 +412,22 @@ fn shot(dir: &str, name: &str) -> Result<(), String> {
     }
 }
 
+/// How long a run without drawing draws before a screenshot, in real time:
+/// a few frames at Wine's rate, each drawn in full.
+const REDRAW_MS: u64 = 1500;
+
+/// A screenshot, with the drawing turned on for it if it is off.
+fn drawn_shot(dir: &str, name: &str) -> Result<(), String> {
+    if draw::on() {
+        return shot(dir, name);
+    }
+    draw::set(true);
+    real_sleep(REDRAW_MS);
+    let r = shot(dir, name);
+    draw::set(false);
+    r
+}
+
 fn run_action(st: &State, a: &Action) {
     let calls = st.inner.lock().unwrap().calls;
     match a {
@@ -471,7 +489,7 @@ fn run_action(st: &State, a: &Action) {
         Action::Up(vk) => key(*vk, false),
         Action::Wait(ms) => real_sleep(*ms as u64),
         Action::Shot(name) => match &st.shots {
-            Some(dir) => match shot(dir, name) {
+            Some(dir) => match drawn_shot(dir, name) {
                 Ok(()) => note(format!("#shot {name} at call {calls}")),
                 Err(e) => note(format!("#shot {name} failed: {e}")),
             },
@@ -481,6 +499,7 @@ fn run_action(st: &State, a: &Action) {
             hooks::set_speed(*f);
             note(format!("#speed {f} at call {calls}"));
         }
+        Action::Draw(on) => draw::set(*on),
         Action::Stop => {
             note(format!("#end stop at call {calls}"));
             STOPPING.store(true, Ordering::SeqCst);
@@ -700,7 +719,9 @@ fn start() -> Result<(), String> {
                 .chain(&p.start)
                 .any(|a| matches!(a, Action::Speed(_)))
         });
-    let hooked = unsafe { hooks::install(module, wants_clock) };
+    let no_draw = cfg.get("no_draw").and_then(Value::as_bool).unwrap_or(false);
+    draw::set(!no_draw);
+    let hooked = unsafe { hooks::install(module, wants_clock, no_draw) };
     if speed != 1.0 {
         hooks::set_speed(speed);
     }
