@@ -889,7 +889,7 @@ impl Runtime {
         let file = match self.assets.read(Kind::Movie, &name) {
             Ok(file) => file,
             Err(e) if game.title == Title::Doujin => {
-                crate::games::doujin::movie_file(&game.root, &name).ok_or(e)?
+                crate::games::doujin::movie_file(game, &name).ok_or(e)?
             }
             Err(e) => return Err(e),
         };

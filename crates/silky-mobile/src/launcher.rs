@@ -88,23 +88,28 @@ impl Launcher {
         l
     }
 
-    /// Finds the game folders: each folder in the app's folder that opens
-    /// as a game.
+    /// Finds the games: each folder or disc image in the app's folder that
+    /// opens as a game.
     fn scan(&mut self) {
         let mut entries: Vec<Entry> = std::fs::read_dir(&self.place.data)
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|e| e.path().is_dir())
             .filter_map(|e| {
-                let name = e.file_name().to_string_lossy().into_owned();
+                let path = e.path();
+                let name = if path.is_dir() {
+                    path.file_name()
+                } else {
+                    path.file_stem()
+                };
+                let name = name?.to_string_lossy().into_owned();
                 if name.starts_with('.') || name == "saves" || name == "fonts" {
                     return None;
                 }
-                let game = Game::open(e.path()).ok()?;
+                let game = Game::open(&path).ok()?;
                 Some(Entry {
                     name,
-                    path: e.path(),
+                    path,
                     languages: silky_runtime::assets::languages(&game),
                 })
             })

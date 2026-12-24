@@ -34,6 +34,16 @@ silky-player <游戏目录> --font msyh.ttc --font arial.ttf
 
 存档保存在 Windows 的 `%APPDATA%\silky-rs\<游戏目录名>`（macOS 为 `~/Library/Application Support/silky-rs/...`，其他系统为 `~/.local/share/silky-rs/...`），可用 `--saves <目录>` 指定其他位置。不指定 `--font` 时，播放器会先在 Windows 字体目录中查找游戏设置里使用的字体（Arial、微软雅黑、微软正黑体），再查找 macOS 和 Linux 上的常见字体。单击、回车或空格继续；按住 Ctrl 会快进文字，未读文字也会跳过；右键隐藏对话框（可在设置中更改）；Esc 关闭画面或结束视频。なないろリンカネーション 有原版的窗口菜单（Windows 上在窗口里，macOS 上在菜单栏里，Linux 上没有）和窗口标题，关闭按钮会先询问是否退出；见[它的页面](games/nanairo.zh-CN.md#窗口菜单窗口标题和关闭按钮)。在景の海のアペイリア的鉴赏画面中，方向键在按钮间移动指针，回车点击，与原版相同。播放器通过 wgpu（Metal、Vulkan、D3D12）在 GPU 上合成画面：运行时记录每帧要绘制的内容，由 `silky_runtime::compose` 按窗口尺寸绘制，图片、字形和 E-mote 模型都保留在 GPU 上。加 `--software`（或机器没有可用的 GPU）时改为软件绘制。`--trace <文件>` 在关闭窗口时把这次会话的引擎调用写入记录文件（见 [trace.zh-CN.md](trace.zh-CN.md)）。
 
+## 光盘镜像
+
+```sh
+silky-player game.iso
+```
+
+包装版光盘里，安装程序旁边就有一个装好的游戏目录（`image`），所以光盘镜像不用安装就能玩。程序从镜像的根目录起逐层查找，第一个有 `Patch.xml`、`FileInfo.xml` 或 `Script.arc` 的目录就是游戏目录。能读 ISO 9660（含 Joliet 文件名）和 UDF 格式、2048 字节扇区的镜像；`.mdf`、`.bin` 和压缩过的镜像不行。存档目录用镜像的文件名命名，不带扩展名。
+
+后来发布的更新不在镜像里。要玩更新后的版本，先用 `silky-tool disc` 解开镜像，再把更新的文件复制到游戏目录。
+
 ## 嵌入
 
 `silky-runtime::Session` 持有一个运行中的游戏（解释器、运行时、渲染器和界面），接收指针、按键和时钟输入；桌面播放器以及以后的嵌入方式只负责转发输入并显示它的画面。

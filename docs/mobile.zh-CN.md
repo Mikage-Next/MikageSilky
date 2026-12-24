@@ -18,11 +18,11 @@
 | Android | 设备存储里的 `Android/data/moe.cheney233.silkyrs/files`（用电脑通过 USB 复制，或用能打开 `Android/data` 的文件管理器） |
 | iOS | 文件 > 我的 iPhone（或 iPad）> Silky Player，或在电脑上用访达或 iTunes 的文件共享 |
 
-列表会显示那里所有能作为游戏打开的目录，每次回到列表都会重新查找。有多种文字语言的游戏，选中后会先问用哪种。
+包装版的光盘镜像（`.iso`）也可以直接放进去。列表会显示那里所有能作为游戏打开的目录和镜像，每次回到列表都会重新查找。有多种文字语言的游戏，选中后会先问用哪种。
 
 应用目录里：
 
-- `saves/<游戏目录名>`：各游戏的存档。
+- `saves/<游戏目录名>`：各游戏的存档（镜像用去掉 `.iso` 的文件名）。
 - `fonts/`：放进去的字体文件（`.ttf`、`.ttc`、`.otf`）会优先于系统字体用于显示文字。没有的话，Android 上用 Noto Sans CJK 或 Droid Sans Fallback，iOS 上用冬青黑体或苹方。
 
 ## 触屏操作

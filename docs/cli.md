@@ -2,6 +2,8 @@
 
 English | [简体中文](cli.zh-CN.md)
 
+Wherever a command takes a game folder, a [disc image](running.md#disc-images) works too.
+
 ## silky-tool
 
 ```sh
@@ -12,6 +14,7 @@ silky-tool map   <game folder> FK001.MAP --section 1
 silky-tool akb   <game folder> TITLE_BG_01.AKB title.png
 silky-tool ls      <file.arc>
 silky-tool extract <file.arc> <out folder>
+silky-tool disc    <image.iso> -o <out folder>   # unpack a disc image
 ```
 
 ## silky-run

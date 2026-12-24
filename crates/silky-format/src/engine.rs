@@ -7,9 +7,10 @@
 //! [`Profile`] lists what its engine classes do where builds differ.
 //! `docs/builds/` has a page for each profile.
 
-use std::fs;
 use std::io::Read;
 use std::path::Path;
+
+use crate::files::GameFile;
 
 /// What the engine classes of one build do where builds differ.
 #[derive(Debug, PartialEq, Eq)]
@@ -259,8 +260,8 @@ impl Engine {
     /// From the program file: a build checked when its link time stamp
     /// and size match, otherwise the profile of a build of the same
     /// program name, otherwise [`ENGINE_2026`].
-    pub fn of(exe: Option<&Path>) -> Self {
-        let Some(path) = exe else {
+    pub fn of(exe: Option<(&Path, &mut GameFile)>) -> Self {
+        let Some((path, file)) = exe else {
             return Self::unknown();
         };
         let name = path
@@ -268,8 +269,8 @@ impl Engine {
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        let linked = link_time(path);
+        let size = file.len().unwrap_or(0);
+        let linked = link_time(file);
         if let Some(b) = BUILDS
             .iter()
             .find(|b| Some(b.linked) == linked && b.size == size)
@@ -309,13 +310,9 @@ impl Engine {
 }
 
 /// The link time stamp of a PE program, from its first 4 KiB.
-fn link_time(path: &Path) -> Option<u32> {
+fn link_time(file: &mut GameFile) -> Option<u32> {
     let mut head = Vec::with_capacity(4096);
-    fs::File::open(path)
-        .ok()?
-        .take(4096)
-        .read_to_end(&mut head)
-        .ok()?;
+    file.take(4096).read_to_end(&mut head).ok()?;
     let u32_at = |o: usize| {
         head.get(o..o + 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
@@ -330,6 +327,7 @@ fn link_time(path: &Path) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn builds_are_distinct() {
@@ -351,9 +349,10 @@ mod tests {
         exe[0x88..0x8c].copy_from_slice(&1510211209u32.to_le_bytes());
         let path = dir.join("apeiria.exe");
         fs::write(&path, &exe).unwrap();
-        assert_eq!(link_time(&path), Some(1510211209));
+        let open = || GameFile::Disk(fs::File::open(&path).unwrap());
+        assert_eq!(link_time(&mut open()), Some(1510211209));
         // Same name, other size: the profile of that program's build.
-        let e = Engine::of(Some(&path));
+        let e = Engine::of(Some((&path, &mut open())));
         assert!(e.build.is_none());
         assert_eq!(e.profile.name, "engine-2017");
         assert_eq!(e.returns_value(23, 2), Some(false));

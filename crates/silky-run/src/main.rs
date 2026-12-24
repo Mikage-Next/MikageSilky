@@ -27,7 +27,7 @@ struct Cli {
 enum Command {
     /// Run the game's scripts headless and print every engine call.
     Trace {
-        /// Game folder (with Patch.xml or the archives).
+        /// Game folder (with Patch.xml or the archives), or a disc image (.iso).
         game: PathBuf,
         /// Script to start with.
         #[arg(long, default_value = "start.mes")]
@@ -62,7 +62,7 @@ enum Command {
     /// Run the game headless with the runtime and save frames as PNG: the
     /// title screen and the chosen message lines.
     Snap {
-        /// Game folder (with Patch.xml or the archives).
+        /// Game folder (with Patch.xml or the archives), or a disc image (.iso).
         game: PathBuf,
         /// Folder for the PNG files.
         #[arg(long, default_value = "snaps")]

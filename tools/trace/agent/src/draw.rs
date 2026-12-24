@@ -100,7 +100,12 @@ extern "system" fn create_device9(
     }
 }
 
-pub extern "system" fn create9(version: u32) -> usize {
+/// Stands in for `Direct3DCreate9`.
+///
+/// # Safety
+///
+/// Called by the program in its place, with the same arguments.
+pub unsafe extern "system" fn create9(version: u32) -> usize {
     unsafe {
         let real: extern "system" fn(u32) -> usize =
             std::mem::transmute(REAL_CREATE9.load(Ordering::Relaxed));
@@ -143,8 +148,13 @@ type Create11 = extern "system" fn(
     *mut usize,
 ) -> i32;
 
+/// Stands in for `D3D11CreateDeviceAndSwapChain`.
+///
+/// # Safety
+///
+/// Called by the program in its place, with the same arguments.
 #[allow(clippy::too_many_arguments)]
-pub extern "system" fn create11(
+pub unsafe extern "system" fn create11(
     adapter: usize,
     kind: u32,
     software: usize,

@@ -2,6 +2,8 @@
 
 [English](cli.md) | 简体中文
 
+凡是写游戏目录的地方，也可以写[光盘镜像](running.zh-CN.md#光盘镜像)。
+
 ## silky-tool
 
 ```sh
@@ -12,6 +14,7 @@ silky-tool map   <游戏目录> FK001.MAP --section 1
 silky-tool akb   <游戏目录> TITLE_BG_01.AKB title.png
 silky-tool ls      <封包.arc>
 silky-tool extract <封包.arc> <输出目录>
+silky-tool disc    <镜像.iso> -o <输出目录>      # 解开光盘镜像
 ```
 
 ## silky-run

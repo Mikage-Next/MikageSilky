@@ -32,6 +32,7 @@ Builds for Windows, macOS, Linux, Android and iOS are on the [releases page](htt
 cargo build --release
 cargo run --release -p silky-player -- <game folder>
 cargo run --release -p silky-player -- <game folder> --lang zh-hans
+cargo run --release -p silky-player -- <disc image.iso>
 ```
 
 Click, Enter or Space goes on, right click hides the message window, the mouse wheel opens the backlog, Escape closes a screen. Fonts, saves and other options are in [docs/running.md](docs/running.md); the inspection tool and headless runner in [docs/cli.md](docs/cli.md).

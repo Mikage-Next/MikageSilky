@@ -32,6 +32,7 @@ Windows、macOS、Linux、Android 和 iOS 的构建在 [Releases 页面](https:/
 cargo build --release
 cargo run --release -p silky-player -- <游戏目录>
 cargo run --release -p silky-player -- <游戏目录> --lang zh-hans
+cargo run --release -p silky-player -- <光盘镜像.iso>
 ```
 
 单击、回车或空格继续，右键隐藏对话框，鼠标滚轮打开回想，Esc 关闭画面。字体、存档等选项见 [docs/running.zh-CN.md](docs/running.zh-CN.md)；查看工具和无界面运行器见 [docs/cli.zh-CN.md](docs/cli.zh-CN.md)。

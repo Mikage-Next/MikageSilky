@@ -18,11 +18,11 @@ Copy each game's folder (the one with `Patch.xml` or its `.arc` files) into the 
 | Android | `Android/data/moe.cheney233.silkyrs/files` on the device's storage (over USB from a computer, or a file manager that can open `Android/data`) |
 | iOS | Files > On My iPhone (or iPad) > Silky Player, or Finder or iTunes file sharing from a computer |
 
-The list shows every folder there that opens as a game, and looks again each time the app comes back to it. Picking a game with several text languages asks which one.
+A disc image (`.iso`) of the package works as well, as it is. The list shows every folder and image there that opens as a game, and looks again each time the app comes back to it. Picking a game with several text languages asks which one.
 
 Inside the app folder:
 
-- `saves/<game folder>`: the saves of each game.
+- `saves/<game folder>`: the saves of each game (for an image, its name without `.iso`).
 - `fonts/`: font files (`.ttf`, `.ttc`, `.otf`) used for the text before the system's. Without them the player takes Noto Sans CJK or Droid Sans Fallback on Android, and Hiragino or PingFang on iOS.
 
 ## Touch
