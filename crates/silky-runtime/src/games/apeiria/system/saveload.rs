@@ -8,6 +8,7 @@ use chrono::{Local, TimeZone};
 use silky_format::akb::Image;
 use silky_format::area::Area;
 
+use super::tables::{Figures, SaveGeometry};
 use super::{button_row, cell};
 use crate::canvas::Canvas;
 use crate::save::Saves;
@@ -271,7 +272,7 @@ const BIG_Y: u32 = 744;
 const NUMBER_X: [i32; 3] = [635, 684, 731];
 const NUMBER_Y: i32 = 53;
 const DATE_AT: (i32, i32) = (223, 17);
-const TIME_AT: (i32, i32) = (384, 14);
+const TIME_Y: i32 = 14;
 const MEMO: (i32, i32, u32, u32) = (238, 53, 240, 60);
 const MEMO_SIZE: f32 = 30.0;
 /// Baseline below the top of a memo line.
@@ -280,8 +281,8 @@ const WHITE: [u8; 4] = [255, 255, 255, 255];
 const BLACK: [u8; 4] = [0, 0, 0, 255];
 const ORANGE: [u8; 4] = [255, 132, 0, 255];
 const BOX_THUMB: [(i32, i32); 2] = [(286, 35), (691, 35)];
-const BOX_DATE: [(i32, i32); 2] = [(499, 54), (904, 54)];
-const BOX_TIME: [(i32, i32); 2] = [(576, 53), (981, 53)];
+const BOX_DATE_Y: i32 = 54;
+const BOX_TIME_Y: i32 = 53;
 /// Laid over the auto box while it takes no click.
 const DIM: [u8; 4] = [0, 0, 0, 110];
 const ARROW_SRC_X: [u32; 2] = [1612, 1668];
@@ -291,59 +292,25 @@ const BUTTON_SRC_X: [u32; 2] = [1420, 1481];
 const BUTTON_Y: u32 = 804;
 const BUTTON: (u32, u32) = (61, 56);
 
-/// One kind of small figures: cell size, where `0` is, where the separator
-/// is and its width.
-struct Figures {
-    size: (u32, u32),
-    zero: (u32, u32),
-    mark: (u32, u32),
-    mark_width: u32,
-}
-
-const DATE: Figures = Figures {
-    size: (16, 24),
-    zero: (808, 988),
-    mark: (968, 988),
-    mark_width: 16,
-};
-const TIME: Figures = Figures {
-    size: (20, 28),
-    zero: (984, 988),
-    mark: (1184, 988),
-    mark_width: 10,
-};
-const SMALL_DATE: Figures = Figures {
-    size: (9, 14),
-    zero: (808, 1028),
-    mark: (898, 1028),
-    mark_width: 9,
-};
-const SMALL_TIME: Figures = Figures {
-    size: (12, 16),
-    zero: (808, 1012),
-    mark: (928, 1012),
-    mark_width: 5,
-};
-
-/// Draws digits and separators from `x`, `advance` pixels apart; a
-/// separator is centred in its place.
+/// Draws digits and separators from `x`.
 fn figures(
     canvas: &mut Canvas,
     sheet: &Arc<Image>,
     f: &Figures,
     text: &str,
-    (x, y): (i32, i32),
-    advance: i32,
+    (mut x, y): (i32, i32),
 ) {
     let (w, h) = f.size;
-    for (k, c) in text.chars().enumerate() {
-        let x = x + advance * k as i32;
+    for c in text.chars() {
         match c.to_digit(10) {
-            Some(d) => cell(canvas, sheet, (f.zero.0 + w * d, f.zero.1, w, h), x, y),
+            Some(d) => {
+                cell(canvas, sheet, (f.zero.0 + w * d, f.zero.1, w, h), x, y);
+                x += f.advance;
+            }
             None => {
-                let dx = (advance - f.mark_width as i32) / 2;
                 let src = (f.mark.0, f.mark.1, f.mark_width, h);
-                cell(canvas, sheet, src, x + dx, y);
+                cell(canvas, sheet, src, x + f.mark_dx, y);
+                x += f.mark_advance;
             }
         }
     }
@@ -404,6 +371,7 @@ pub fn memo_lines(text: &str) -> Vec<String> {
 }
 
 pub(crate) struct Draw<'a> {
+    pub geometry: &'a SaveGeometry,
     pub areas: &'a [Area],
     pub ui: &'a Ui,
     pub view: View,
@@ -411,7 +379,7 @@ pub(crate) struct Draw<'a> {
 }
 
 pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Option<&TextRenderer>) {
-    let (v, records) = (d.view, d.records);
+    let (v, records, g) = (d.view, d.records, d.geometry);
     for a in d.areas {
         let id = a.id;
         if id >= super::menu_ids::CONFIG {
@@ -457,9 +425,9 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Opti
                 }
                 let (date, time) = stamp(record.saved_at);
                 let at = (a.left + DATE_AT.0, a.top + DATE_AT.1);
-                figures(canvas, sheet, &DATE, &date, at, 16);
-                let at = (a.left + TIME_AT.0, a.top + TIME_AT.1);
-                figures(canvas, sheet, &TIME, &time, at, 22);
+                figures(canvas, sheet, &g.date, &date, at);
+                let at = (a.left + g.row_time_x, a.top + TIME_Y);
+                figures(canvas, sheet, &g.time, &time, at);
                 // The memo's field is black, under the text.
                 let (mx, my, mw, mh) = MEMO;
                 canvas.fill(a.left + mx, a.top + my, mw, mh, BLACK);
@@ -481,7 +449,11 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Opti
             ids::QUICK_BOX | ids::AUTO_BOX => {
                 let k = (id - ids::QUICK_BOX) as usize;
                 let record = records.get(box_entry(id));
-                let x = if k == 0 { 1210 } else { 808 };
+                let x = match (k, record) {
+                    (0, Some(_)) => g.quick_filled_x,
+                    (0, None) => 1210,
+                    _ => 808,
+                };
                 let filled = if record.is_some() { 372 } else { 0 };
                 let (w, h) = BOX_SIZE;
                 cell(canvas, sheet, (x, art * h + filled, w, h), a.left, a.top);
@@ -490,8 +462,10 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Opti
                         draw_thumb(canvas, t, BOX_THUMB[k].0, BOX_THUMB[k].1);
                     }
                     let (date, time) = stamp(record.saved_at);
-                    figures(canvas, sheet, &SMALL_DATE, &date, BOX_DATE[k], 9);
-                    figures(canvas, sheet, &SMALL_TIME, &time, BOX_TIME[k], 12);
+                    let at = (g.box_date_x[k], BOX_DATE_Y);
+                    figures(canvas, sheet, &g.small_date, &date, at);
+                    let at = (g.box_time_x[k], BOX_TIME_Y);
+                    figures(canvas, sheet, &g.small_time, &time, at);
                 }
                 if k == 1 && (v.saving || v.delete_mode) {
                     canvas.fill(a.left, a.top, w, h, DIM);

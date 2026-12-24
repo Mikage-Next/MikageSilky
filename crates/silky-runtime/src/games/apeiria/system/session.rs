@@ -118,6 +118,8 @@ impl Session {
             return;
         };
         m.records = saveload::Records::read(saves);
+        // With nothing left there is nothing to delete.
+        m.delete_mode &= m.records.any();
     }
 
     /// Keeps what leaving the settings pages keeps.
@@ -406,7 +408,11 @@ impl Session {
         };
         match &mut self.screen {
             Some(Screen::FamilyLog(l)) if l.dragging => {
-                l.back = backlog::back_at(y, backlog::max_back(l.window, len));
+                let low = match l.window {
+                    true => backlog::WINDOW_THUMB_LOW,
+                    false => sys.tables.log.thumb.1,
+                };
+                l.back = backlog::back_at(y, backlog::max_back(l.window, len), low);
             }
             Some(Screen::FamilyMenu(m)) if m.dragging.is_some() => {
                 let id = m.dragging.expect("checked");
@@ -770,6 +776,7 @@ impl Session {
                 };
                 let shown_screen = LogScreen { playing, ..*l };
                 let draw = backlog::Draw {
+                    geometry: &sys.tables.log,
                     areas: match l.window {
                         true => &sys.window_log,
                         false => &sys.backlog,
@@ -899,6 +906,7 @@ impl Frame<'_> {
             }
             Page::Save | Page::Load => {
                 let draw = saveload::Draw {
+                    geometry: &self.sys.tables.save,
                     areas,
                     ui: self.ui,
                     view: view(m),

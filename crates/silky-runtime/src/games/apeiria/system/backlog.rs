@@ -6,6 +6,7 @@ use std::sync::Arc;
 use silky_format::akb::Image;
 use silky_format::area::Area;
 
+use super::tables::LogGeometry;
 use super::{button_row, cell, LogScreen};
 use crate::canvas::Canvas;
 use crate::screens::LogEntry;
@@ -64,18 +65,18 @@ pub fn scroll(screen: &mut LogScreen, d: isize, len: usize) {
     screen.back = (screen.back as isize - d).clamp(0, max) as usize;
 }
 
-// The thumb's lowest place and the track it has.
-const THUMB_LOW: i32 = 521;
+/// The window's thumb at its lowest; the full screen's is in the tables.
+pub const WINDOW_THUMB_LOW: i32 = 521;
 const TRACK_ROOM: i32 = 419;
 
-/// Top of the thumb.
-pub fn thumb_top(back: usize, max: usize) -> i32 {
-    THUMB_LOW - (back.min(max) as i32 * TRACK_ROOM) / max.max(1) as i32
+/// Top of the thumb whose lowest place is `low`.
+pub fn thumb_top(back: usize, max: usize, low: i32) -> i32 {
+    low - (back.min(max) as i32 * TRACK_ROOM) / max.max(1) as i32
 }
 
 /// How far back for a pointer at `y` on the track.
-pub fn back_at(y: i32, max: usize) -> usize {
-    let up = (THUMB_LOW + THUMB.2 as i32 / 2 - y).clamp(0, TRACK_ROOM);
+pub fn back_at(y: i32, max: usize, low: i32) -> usize {
+    let up = (low + THUMB.2 as i32 / 2 - y).clamp(0, TRACK_ROOM);
     (up as f32 * max as f32 / TRACK_ROOM as f32).round() as usize
 }
 
@@ -115,19 +116,14 @@ pub fn enabled(s: &LogScreen, log: &[LogEntry], id: i32) -> bool {
 }
 
 // Cells of `log_p`.
-const VOICE: u32 = 94;
-const VOICE_AT: (i32, i32) = (82, 79);
 const CHECK: (u32, u32) = (667, 34);
-const CHECK_AT: (i32, i32) = (112, 177);
-const TO_WINDOW: (u32, u32) = (94, 68);
-const TO_WINDOW_AT: (i32, i32) = (1019, 92);
+const CHECK_Y: i32 = 177;
 const ARROW_X: [u32; 2] = [162, 218];
 const ARROW_Y: u32 = 97;
 const ARROW: (u32, u32) = (56, 30);
 const TRACK_ART: (u32, u32, u32, u32) = (701, 0, 55, 524);
 const TRACK_AT: (i32, i32) = (1100, 98);
 const THUMB: (u32, u32, u32) = (162, 47, 97);
-const THUMB_X: i32 = 1104;
 const BUTTON: (u32, u32) = (88, 71);
 const PAGE_X: [u32; 2] = [303, 391];
 const CLOSE_X: u32 = 479;
@@ -162,6 +158,7 @@ const W_TEXT_AT: (f32, f32) = (147.0, 530.0);
 
 /// What both screens are drawn from.
 pub(crate) struct Draw<'a> {
+    pub geometry: &'a LogGeometry,
     pub areas: &'a [Area],
     pub ui: &'a Ui,
     pub screen: &'a LogScreen,
@@ -206,7 +203,7 @@ pub(crate) fn draw_full(
     sheet: &Arc<Image>,
     text: Option<&TextRenderer>,
 ) {
-    let (s, log) = (d.screen, d.log);
+    let (s, log, g) = (d.screen, d.log, d.geometry);
     cell(canvas, sheet, TRACK_ART, TRACK_AT.0, TRACK_AT.1);
     for row in 0..ROWS {
         let Some(i) = entry(false, s.back, log.len(), row) else {
@@ -216,18 +213,18 @@ pub(crate) fn draw_full(
         let r = row as i32;
         if log[i].voice.is_some() {
             let st = button_row(d.ui, ids::ROW + r, true, false).min(2);
-            let src = (0, VOICE * st, VOICE, VOICE);
-            cell(canvas, sheet, src, VOICE_AT.0, VOICE_AT.1 + top);
+            let (x, y, size) = g.voice;
+            cell(canvas, sheet, (0, size * st, size, size), x, y + top);
             let st = match log[i].marked {
                 true => 2,
                 false => button_row(d.ui, ids::CHECK + r, true, false).min(1),
             };
             let src = (CHECK.0, CHECK.1 * st, CHECK.1, CHECK.1);
-            cell(canvas, sheet, src, CHECK_AT.0, CHECK_AT.1 + top);
+            cell(canvas, sheet, src, g.check_x, CHECK_Y + top);
         }
         let st = button_row(d.ui, ids::TO_WINDOW + r, true, false).min(2);
-        let src = (TO_WINDOW.0, TO_WINDOW.1 * st, TO_WINDOW.1, TO_WINDOW.1);
-        cell(canvas, sheet, src, TO_WINDOW_AT.0, TO_WINDOW_AT.1 + top);
+        let (x, y, size, src_x) = g.to_window;
+        cell(canvas, sheet, (src_x, size * st, size, size), x, y + top);
         if let Some(tr) = text {
             d.name(canvas, tr, i, (NAME_AT.0, NAME_AT.1 + top as f32));
             d.message(canvas, tr, i, (TEXT_AT.0, TEXT_AT.1 + top as f32));
@@ -254,7 +251,11 @@ pub(crate) fn draw_full(
             _ => 0,
         };
         let st = state(id == ids::PLAY_MARKED && d.marked_playing);
-        cell(canvas, sheet, (x, y0 + h * st, w, h), a.left, a.top);
+        let (left, top) = match id {
+            ids::UP | ids::DOWN => (g.arrow_x, g.arrow_y[(id - ids::UP) as usize]),
+            _ => (a.left, a.top),
+        };
+        cell(canvas, sheet, (x, y0 + h * st, w, h), left, top);
     }
     let max = max_back(false, log.len());
     let st = button_row(d.ui, ids::TRACK, true, false).min(2);
@@ -263,8 +264,8 @@ pub(crate) fn draw_full(
         canvas,
         sheet,
         (x + w * st, 0, w, h),
-        THUMB_X,
-        thumb_top(s.back, max),
+        g.thumb.0,
+        thumb_top(s.back, max, g.thumb.1),
     );
 }
 
@@ -323,7 +324,7 @@ pub(crate) fn draw_window(
         sheet,
         (x + w * st, y, w, h),
         W_THUMB_X,
-        thumb_top(s.back, max),
+        thumb_top(s.back, max, WINDOW_THUMB_LOW),
     );
 }
 
@@ -386,9 +387,9 @@ mod tests {
         assert_eq!(s.back, 7);
         scroll(&mut s, 3, 10);
         assert_eq!(s.back, 4);
-        assert_eq!(thumb_top(0, 7), 521);
-        assert_eq!(thumb_top(7, 7), 102);
-        assert_eq!(back_at(102, 7), 7);
-        assert_eq!(back_at(700, 7), 0);
+        assert_eq!(thumb_top(0, 7, 521), 521);
+        assert_eq!(thumb_top(7, 7, 521), 102);
+        assert_eq!(back_at(102, 7, 521), 7);
+        assert_eq!(back_at(700, 7, 521), 0);
     }
 }

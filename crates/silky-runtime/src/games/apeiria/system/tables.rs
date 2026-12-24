@@ -43,6 +43,58 @@ pub struct DialogGeometry {
     pub note_question_at: (i32, i32),
 }
 
+/// A kind of small figures on the save sheet.
+pub struct Figures {
+    /// Cell width and height.
+    pub size: (u32, u32),
+    /// Where `0` is; the other digits follow to the right.
+    pub zero: (u32, u32),
+    /// Pixels from one digit to the next.
+    pub advance: i32,
+    /// The separator: where it is, its width, how far right of its place
+    /// it is drawn and how far the next character follows.
+    pub mark: (u32, u32),
+    pub mark_width: u32,
+    pub mark_dx: i32,
+    pub mark_advance: i32,
+}
+
+/// Figures of the save list and where they differ.
+pub struct SaveGeometry {
+    /// A row's date and time.
+    pub date: Figures,
+    pub time: Figures,
+    /// The same in the quick and auto boxes.
+    pub small_date: Figures,
+    pub small_time: Figures,
+    /// Left of a row's time, from the row.
+    pub row_time_x: i32,
+    /// Lefts of the date and time of the quick and auto boxes, on screen.
+    pub box_date_x: [i32; 2],
+    pub box_time_x: [i32; 2],
+    /// Left of the quick box's art on the sheet once it holds a save
+    /// (景の海のアペイリア takes the saved row's left end there).
+    pub quick_filled_x: u32,
+}
+
+/// Where the full screen backlog draws its controls. Some are not at the
+/// corners of their hit areas.
+pub struct LogGeometry {
+    /// Voice button: left, top below the row's, and size (its states are
+    /// that far apart on the sheet, from the left edge).
+    pub voice: (i32, i32, u32),
+    /// Left of the check box.
+    pub check_x: i32,
+    /// The button to the window: left, top below the row's, size and left
+    /// edge on the sheet.
+    pub to_window: (i32, i32, u32, u32),
+    /// Left of the two arrows, and their tops.
+    pub arrow_x: i32,
+    pub arrow_y: [i32; 2],
+    /// Left of the thumb and its lowest top.
+    pub thumb: (i32, i32),
+}
+
 pub struct Tables {
     pub title: Title,
     pub voices: &'static [Voice],
@@ -66,6 +118,8 @@ pub struct Tables {
     pub effect_y: i32,
     pub sound: SoundSheet,
     pub dialog: DialogGeometry,
+    pub save: SaveGeometry,
+    pub log: LogGeometry,
 }
 
 impl Tables {
@@ -191,6 +245,56 @@ pub static KOTONATSU: Tables = Tables {
         note_at: (388, 207),
         note_question_at: (461, 238),
     },
+    save: SaveGeometry {
+        date: Figures {
+            size: (16, 24),
+            zero: (808, 988),
+            advance: 16,
+            mark: (968, 988),
+            mark_width: 16,
+            mark_dx: 0,
+            mark_advance: 16,
+        },
+        time: Figures {
+            size: (20, 28),
+            zero: (984, 988),
+            advance: 22,
+            mark: (1184, 988),
+            mark_width: 10,
+            mark_dx: 6,
+            mark_advance: 22,
+        },
+        small_date: Figures {
+            size: (9, 14),
+            zero: (808, 1028),
+            advance: 9,
+            mark: (898, 1028),
+            mark_width: 9,
+            mark_dx: 0,
+            mark_advance: 9,
+        },
+        small_time: Figures {
+            size: (12, 16),
+            zero: (808, 1012),
+            advance: 12,
+            mark: (928, 1012),
+            mark_width: 5,
+            mark_dx: 1,
+            mark_advance: 7,
+        },
+        row_time_x: 384,
+        box_date_x: [499, 904],
+        box_time_x: [576, 981],
+        quick_filled_x: 1210,
+    },
+    log: LogGeometry {
+        voice: (82, 79, 94),
+        check_x: 112,
+        to_window: (1019, 92, 68, 94),
+        arrow_x: 1100,
+        arrow_y: [66, 624],
+        thumb: (1104, 521),
+    },
 };
 
 /// 景の海のアペイリア.
@@ -234,6 +338,56 @@ pub static APEIRIA: Tables = Tables {
         note_box: (565, 212, 498, 288),
         note_at: (391, 185),
         note_question_at: (460, 263),
+    },
+    save: SaveGeometry {
+        date: Figures {
+            size: (14, 22),
+            zero: (808, 988),
+            advance: 14,
+            mark: (948, 988),
+            mark_width: 14,
+            mark_dx: 0,
+            mark_advance: 14,
+        },
+        time: Figures {
+            size: (17, 26),
+            zero: (962, 988),
+            advance: 18,
+            mark: (1132, 988),
+            mark_width: 7,
+            mark_dx: 6,
+            mark_advance: 18,
+        },
+        small_date: Figures {
+            size: (9, 14),
+            zero: (808, 1026),
+            advance: 9,
+            mark: (898, 1026),
+            mark_width: 9,
+            mark_dx: 0,
+            mark_advance: 9,
+        },
+        small_time: Figures {
+            size: (11, 16),
+            zero: (808, 1010),
+            advance: 11,
+            mark: (918, 1010),
+            mark_width: 6,
+            mark_dx: 2,
+            mark_advance: 10,
+        },
+        row_time_x: 358,
+        box_date_x: [481, 886],
+        box_time_x: [555, 960],
+        quick_filled_x: 0,
+    },
+    log: LogGeometry {
+        voice: (81, 83, 86),
+        check_x: 107,
+        to_window: (1027, 88, 76, 86),
+        arrow_x: 1105,
+        arrow_y: [59, 617],
+        thumb: (1109, 515),
     },
 };
 
