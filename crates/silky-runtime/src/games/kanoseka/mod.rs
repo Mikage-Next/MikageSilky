@@ -9,5 +9,6 @@
 pub(crate) mod commands;
 pub mod omake;
 mod session;
+pub mod staff;
 pub mod tables;
 pub mod title;

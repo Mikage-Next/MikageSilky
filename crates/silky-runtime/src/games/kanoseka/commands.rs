@@ -10,10 +10,11 @@ impl Runtime {
     /// This game's own commands. `None` for the others.
     pub(crate) fn kanoseka_game(
         &mut self,
-        _vm: &mut Vm,
+        vm: &mut Vm,
         c: &Call,
     ) -> Option<silky_vm::Result<Flow>> {
         match c.command {
+            990 => self.kanoseka_staff(vm, c),
             _ => None,
         }
     }

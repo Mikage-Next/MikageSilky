@@ -1448,6 +1448,9 @@ impl Renderer {
         if let Some(roll) = &scene.ending {
             roll.draw(&mut canvas, assets)?;
         }
+        if let Some(roll) = &scene.kano_ending {
+            roll.draw(&mut canvas, assets)?;
+        }
         Ok(canvas)
     }
 }

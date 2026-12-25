@@ -809,7 +809,7 @@ impl Session {
                         if let (true, Some(intro)) = (t.live, &mut self.rt.scene.intro) {
                             intro.progress(0, t.ms);
                         }
-                        if self.rt.scene.ending.is_some() {
+                        if self.rt.scene.ending.is_some() || self.rt.scene.kano_ending.is_some() {
                             self.base = None;
                         }
                         if let (true, Some(pan)) = (t.live, &mut self.rt.scene.pan) {
@@ -4839,6 +4839,11 @@ impl Session {
                 b.elapsed += step;
                 left -= step;
                 if let Some(roll) = &mut self.rt.scene.ending {
+                    roll.ms = u64::from(b.elapsed);
+                    self.base = None;
+                    self.frame = None;
+                }
+                if let Some(roll) = &mut self.rt.scene.kano_ending {
                     roll.ms = u64::from(b.elapsed);
                     self.base = None;
                     self.frame = None;
