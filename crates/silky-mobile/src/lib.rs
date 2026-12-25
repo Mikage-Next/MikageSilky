@@ -9,6 +9,8 @@
 
 mod app;
 mod controls;
+#[cfg(target_os = "ios")]
+mod coretext;
 mod fonts;
 mod import;
 mod platform;

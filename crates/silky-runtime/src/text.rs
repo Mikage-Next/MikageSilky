@@ -15,10 +15,29 @@ use crate::canvas::Glyph;
 use crate::render::Canvas;
 use crate::{Error, Result};
 
-/// A font file read for drawing. A CJK font takes a second or more to
+pub use fontdue::{LineMetrics, Metrics, OutlineBounds};
+
+/// A font the system draws with, for fonts whose shapes fontdue cannot
+/// read. Metrics and masks mean what fontdue's do.
+pub trait SystemFace: Send + Sync {
+    /// Whether the font has a glyph for `c`.
+    fn has(&self, c: char) -> bool;
+    fn metrics(&self, c: char, size: f32) -> Metrics;
+    /// The coverage mask of `c`, top row first.
+    fn rasterize(&self, c: char, size: f32) -> (Metrics, Vec<u8>);
+    fn line_metrics(&self, size: f32) -> Option<LineMetrics>;
+    fn win_metrics(&self) -> Option<WinMetrics>;
+}
+
+enum Source {
+    File(Font),
+    System(Box<dyn SystemFace>),
+}
+
+/// A font read for drawing. A CJK font file takes a second or more to
 /// read and hundreds of megabytes, so renderers can share one.
 pub struct Face {
-    font: Font,
+    source: Source,
     /// The Windows line metrics, as a GDI font of a given cell height
     /// uses them.
     win: Option<WinMetrics>,
@@ -30,15 +49,49 @@ impl Face {
         let font = Font::from_bytes(data, FontSettings::default())
             .map_err(|e| Error::Font(e.to_string()))?;
         let win = WinMetrics::read(data);
-        Ok(Self { font, win })
+        Ok(Self {
+            source: Source::File(font),
+            win,
+        })
     }
-}
 
-impl std::ops::Deref for Face {
-    type Target = Font;
+    /// A font the system draws with.
+    pub fn system(face: Box<dyn SystemFace>) -> Self {
+        let win = face.win_metrics();
+        Self {
+            source: Source::System(face),
+            win,
+        }
+    }
 
-    fn deref(&self) -> &Font {
-        &self.font
+    /// Whether the font has a glyph for `c`.
+    pub fn has(&self, c: char) -> bool {
+        match &self.source {
+            Source::File(f) => f.lookup_glyph_index(c) != 0,
+            Source::System(f) => f.has(c),
+        }
+    }
+
+    pub fn metrics(&self, c: char, size: f32) -> Metrics {
+        match &self.source {
+            Source::File(f) => f.metrics(c, size),
+            Source::System(f) => f.metrics(c, size),
+        }
+    }
+
+    /// The coverage mask of `c` at `size` pixels, top row first.
+    pub fn rasterize(&self, c: char, size: f32) -> (Metrics, Vec<u8>) {
+        match &self.source {
+            Source::File(f) => f.rasterize(c, size),
+            Source::System(f) => f.rasterize(c, size),
+        }
+    }
+
+    pub fn horizontal_line_metrics(&self, size: f32) -> Option<LineMetrics> {
+        match &self.source {
+            Source::File(f) => f.horizontal_line_metrics(size),
+            Source::System(f) => f.line_metrics(size),
+        }
     }
 }
 
@@ -136,15 +189,12 @@ impl TextRenderer {
         r
     }
 
-    fn font_for(&self, c: char) -> &Font {
+    fn font_for(&self, c: char) -> &Face {
         &self.fonts[self.font_index(c)]
     }
 
     fn font_index(&self, c: char) -> usize {
-        self.fonts
-            .iter()
-            .position(|f| f.lookup_glyph_index(c) != 0)
-            .unwrap_or(0)
+        self.fonts.iter().position(|f| f.has(c)).unwrap_or(0)
     }
 
     /// The coverage mask of `c` at `size` pixels, kept for later frames.
@@ -470,7 +520,59 @@ fn split_words(text: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::split_words;
+    use std::sync::Arc;
+
+    use fontdue::{LineMetrics, Metrics};
+
+    use super::{split_words, Face, SystemFace, TextRenderer, WinMetrics};
+    use crate::render::Canvas;
+
+    /// Draws every character but `lacks` as a solid square.
+    struct Square {
+        lacks: Option<char>,
+        side: usize,
+    }
+
+    impl SystemFace for Square {
+        fn has(&self, c: char) -> bool {
+            Some(c) != self.lacks
+        }
+
+        fn metrics(&self, _: char, _: f32) -> Metrics {
+            Metrics {
+                width: self.side,
+                height: self.side,
+                advance_width: 10.0,
+                ..Default::default()
+            }
+        }
+
+        fn rasterize(&self, c: char, size: f32) -> (Metrics, Vec<u8>) {
+            (self.metrics(c, size), vec![255; self.side * self.side])
+        }
+
+        fn line_metrics(&self, _: f32) -> Option<LineMetrics> {
+            None
+        }
+
+        fn win_metrics(&self) -> Option<WinMetrics> {
+            None
+        }
+    }
+
+    #[test]
+    fn system_faces_draw_and_fall_back() {
+        let face = |lacks, side| Arc::new(Face::system(Box::new(Square { lacks, side })));
+        let tr = TextRenderer::with_faces(vec![face(Some('b'), 2), face(None, 4)]).unwrap();
+        let painted = |c: &str| {
+            let mut canvas = Canvas::new(20, 20);
+            tr.draw_plain(&mut canvas, c, 5.0, 10.0, 8.0, [255; 4]);
+            canvas.rgba.chunks_exact(4).filter(|p| p[0] == 255).count()
+        };
+        assert_eq!(painted("a"), 4);
+        assert_eq!(painted("b"), 16);
+        assert_eq!(tr.width("ab", 8.0), 20.0);
+    }
 
     #[test]
     fn two_byte_signs_take_a_cell() {

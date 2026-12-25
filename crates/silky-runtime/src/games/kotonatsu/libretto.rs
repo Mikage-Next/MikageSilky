@@ -329,10 +329,7 @@ fn turned(c: char) -> Turned {
 
 /// Coverage of `c` in its cell, [`NARROW`] by [`SIZE`].
 fn glyph(fonts: &[Arc<Face>], c: char) -> Vec<u8> {
-    let font = fonts
-        .iter()
-        .find(|f| f.lookup_glyph_index(c) != 0)
-        .unwrap_or(&fonts[0]);
+    let font = fonts.iter().find(|f| f.has(c)).unwrap_or(&fonts[0]);
     let (m, mask) = font.rasterize(c, SIZE as f32);
     let n = SIZE as i32;
     let mut em = [0u8; SIZE * SIZE];

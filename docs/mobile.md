@@ -70,7 +70,7 @@ tools/mobile/ios.sh        # target/mobile/silky-player.ipa (macOS with Xcode)
 tools/mobile/ios-sim.sh    # pictures from the iOS simulator in target/mobile/screens
 ```
 
-The last one starts the app on an iPhone and an iPad simulator and takes pictures while it turns on its side and back. The "iOS screens" workflow does the same after a change to the app and keeps the pictures.
+The last one starts the app on an iPhone and an iPad simulator and takes pictures while it turns on its side and back, and one in Chinese. The "iOS screens" workflow does the same after a change to the app and keeps the pictures.
 
 `android.sh` needs the Rust target `aarch64-linux-android`, `cargo-ndk`, an Android SDK with build-tools and a platform (`ANDROID_HOME`), its NDK (`ANDROID_NDK_HOME`) and a JDK, 11 or newer, for the small Java part that opens the file picker and the name dialog. It signs with the keystore in `ANDROID_KEYSTORE` (or `ANDROID_KEYSTORE_BASE64`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (default `silky`) and `ANDROID_KEY_PASSWORD`; `ANDROID_ABIS` picks the ABIs (default `arm64-v8a`, add `x86_64` for an emulator). Without a keystore it makes a throwaway key, and that APK can't be installed over one signed with another key. `ios.sh` needs the target `aarch64-apple-ios` and signs ad hoc only.
 

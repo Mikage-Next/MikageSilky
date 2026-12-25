@@ -2423,6 +2423,8 @@ dependencies = [
  "anyhow",
  "block2 0.5.1",
  "chrono",
+ "core-foundation 0.10.1",
+ "core-graphics 0.24.0",
  "core-text",
  "jni 0.21.1",
  "libc",

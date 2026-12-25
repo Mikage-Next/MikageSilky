@@ -321,7 +321,7 @@ impl Font {
         cache
             .entry(c)
             .or_insert_with(|| {
-                let face = faces.iter().find(|f| f.lookup_glyph_index(c) != 0)?;
+                let face = faces.iter().find(|f| f.has(c))?;
                 let (m, mask) = face.rasterize(c, FALLBACK_SIZE);
                 let n = GLYPH_H as i32;
                 let mut cells = [0u8, 0xff, 0x80].map(|v| Image {

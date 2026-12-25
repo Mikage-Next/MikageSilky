@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the app in the iOS simulator, an iPhone and an iPad, and takes a
-# picture of its first page every few seconds while it turns on its side and back.
+# picture of its first page every few seconds while it turns on its side and
+# back, and one more in Chinese.
 #
 #   tools/mobile/ios-sim.sh [folder]     # default: target/mobile/screens
 #
@@ -46,5 +47,10 @@ for kind in iPhone iPad; do
             "$out/$kind-$(printf %03d $SECONDS).png"
         sleep 8
     done
+    xcrun simctl terminate "$device" "$id"
+    xcrun simctl launch --stderr="$root/$out/$kind-zh.err" "$device" "$id" \
+        -AppleLanguages "(zh-Hans)"
+    sleep 25
+    xcrun simctl io "$device" screenshot "$out/$kind-zh.png"
     xcrun simctl shutdown "$device"
 done

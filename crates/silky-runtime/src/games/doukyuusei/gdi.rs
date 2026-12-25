@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::canvas::{Canvas, Glyph};
+use crate::text::Face;
 
 /// The style flags: bold weight 700.
 pub const BOLD: u32 = 1;
@@ -97,8 +98,8 @@ pub fn font_of(flags: u32, size: u32) -> (u32, u32) {
 /// One glyph of `face` in a cell `h` high: the face is scaled so that its
 /// ascent plus descent is `h`, the bitmap's top is the ascent minus the
 /// glyph's top above the baseline.
-pub fn rasterize(face: &fontdue::Font, c: char, h: u32, weight: u32) -> Option<Raster> {
-    if h == 0 || face.lookup_glyph_index(c) == 0 {
+pub fn rasterize(face: &Face, c: char, h: u32, weight: u32) -> Option<Raster> {
+    if h == 0 || !face.has(c) {
         return None;
     }
     let lm = face.horizontal_line_metrics(1.0)?;
@@ -142,7 +143,7 @@ pub fn glyph(c: char, h: u32, weight: u32) -> Option<Arc<Raster>> {
     cache
         .entry((c, h, weight))
         .or_insert_with(|| {
-            let face = faces.iter().find(|f| f.lookup_glyph_index(c) != 0)?;
+            let face = faces.iter().find(|f| f.has(c))?;
             rasterize(face, c, h, weight).map(Arc::new)
         })
         .clone()
@@ -499,9 +500,9 @@ mod tests {
 
     const FACE: &str = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc";
 
-    fn face() -> Option<fontdue::Font> {
+    fn face() -> Option<Face> {
         let data = std::fs::read(FACE).ok()?;
-        fontdue::Font::from_bytes(data.as_slice(), fontdue::FontSettings::default()).ok()
+        Face::read(&data).ok()
     }
 
     #[test]
@@ -523,7 +524,7 @@ mod tests {
         let Ok(data) = std::fs::read(FACE) else {
             return;
         };
-        let face = crate::text::Face::read(&data).unwrap();
+        let face = Face::read(&data).unwrap();
         super::super::window::set_fallback(&[face.into()]);
         let mut canvas = Canvas::new(60, 60);
         draw_char(&mut canvas, '拓', 5, 5, 40, Style::OUTLINED);
