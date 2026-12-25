@@ -18,7 +18,7 @@ use silky_runtime::display::{Display, Request};
 use silky_runtime::render::Canvas;
 use silky_runtime::{Session, State};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{
     ElementState, Ime, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
 };
@@ -627,10 +627,13 @@ impl ApplicationHandler for App {
             .session
             .nanairo_window_title()
             .unwrap_or_else(|| "Silky Player".to_string());
-        let attrs = Window::default_attributes()
-            .with_title(title)
-            .with_inner_size(LogicalSize::new(1280, 720))
-            .with_min_inner_size(LogicalSize::new(320, 180));
+        let attrs = Window::default_attributes().with_title(title);
+        // On a phone the window is the screen; iOS would take a size at its
+        // word.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let attrs = attrs
+            .with_inner_size(winit::dpi::LogicalSize::new(1280, 720))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(320, 180));
         let view = match View::open(event_loop, attrs, self.options.software) {
             Ok(v) => v,
             Err(e) => return self.fail(event_loop, e),

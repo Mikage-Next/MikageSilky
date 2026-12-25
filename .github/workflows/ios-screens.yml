@@ -1,0 +1,30 @@
+name: iOS screens
+
+# Starts the app in the iOS simulator and keeps pictures of it.
+on:
+  push:
+    paths:
+      - "crates/silky-mobile/**"
+      - "crates/silky-player/**"
+      - "tools/mobile/ios-sim.sh"
+      - ".github/workflows/ios-screens.yml"
+  workflow_dispatch:
+
+jobs:
+  screens:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - run: tools/mobile/ios-sim.sh screens
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-screens
+          path: screens

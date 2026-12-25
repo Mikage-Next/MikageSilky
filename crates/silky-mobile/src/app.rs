@@ -662,9 +662,8 @@ fn open(
 }
 
 fn window_attributes() -> winit::window::WindowAttributes {
-    let attrs = Window::default_attributes()
-        .with_title("Silky Player")
-        .with_inner_size(host::first_size());
+    let mut attrs = Window::default_attributes().with_title("Silky Player");
+    attrs.inner_size = host::first_size();
     #[cfg(target_os = "ios")]
     let attrs = {
         use winit::platform::ios::{ScreenEdge, WindowAttributesExtIOS};
@@ -860,11 +859,20 @@ impl ApplicationHandler for Launcher {
             return self.after_game(event_loop);
         }
         self.poll();
+        if let (Some(view), Some(side)) = (&self.view, host::turned()) {
+            let o = if side {
+                Orientation::Game
+            } else {
+                Orientation::Pages
+            };
+            platform::set_orientation(view.window(), o);
+            host::turn(view.window(), side);
+        }
         let soon = |ms| ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(ms));
         let picking = *self.page() == Page::Add && !platform::PICKERS.is_empty();
         event_loop.set_control_flow(if self.library.busy() || self.imports.busy() {
             soon(100)
-        } else if picking {
+        } else if picking || host::turning() {
             soon(200)
         } else {
             ControlFlow::Wait
