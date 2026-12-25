@@ -48,7 +48,7 @@ const FALL_SEGMENT: i32 = 64;
 const FALL_ALPHA: u8 = 64;
 const FALL_CENTRE: (f32, f32) = (320.0, 540.0);
 /// Type 5: the colours it goes through, 512 frames from each to the next.
-const RASTER_COLOURS: [u32; 6] = [0, 0xff0000, 0x0000ff, 0xffffff, 0x00ff00, 0];
+const RASTER_COLOURS: [u32; 6] = [0, 0xff0000, 0x0000ff, 0xffffff, 0x00ff00, 0x0000ff];
 const RASTER_SEGMENT: i32 = 512;
 const NOISE_WIDTH: f32 = NOISE_SHIFT as f32;
 /// Type 6: the red glow, in frames in, held and out.
@@ -389,7 +389,7 @@ impl Fx {
     }
 
     /// Frame `f` of `n` of the keyframe that runs it.
-    pub fn tick(&mut self, sprites: &mut [Sprite], rng: &mut u32, f: i32, _n: i32) {
+    pub fn tick(&mut self, sprites: &mut [Sprite], rng: &mut u32, f: i32, n: i32) {
         let driver = self.driver;
         match &mut self.step {
             Kind::Noise {
@@ -473,7 +473,7 @@ impl Fx {
                 }
             }
             Kind::Twist { from, to } => {
-                let degrees = *from + (*to - *from) * f / _n.max(1);
+                let degrees = *from + (*to - *from) * f / n.max(1);
                 if let Some(s) = sprite_of(sprites, driver) {
                     s.look = Look::Kano(Box::new(KanoLook::Twist { degrees }));
                 }
