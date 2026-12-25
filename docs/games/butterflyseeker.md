@@ -102,7 +102,6 @@ silky-run snap <game folder> --lines 99999999 --plays 3 --path 1,0,0,0,1,0,0,0,0
 - Moving the message window: its handle does nothing.
 - The extras: the mouse wheel and the arrow keys, which the original uses to turn pages and pictures; the click sounds, the colours of hover and the thumbnail animation of the scene mode are not checked against the original.
 - The staff roll has not been compared with the original's timing under Wine.
-- The runtime reports no engine call as undone on the long path above.
 - Build 1.0.2.0 has not been run.
 
 ## Engine

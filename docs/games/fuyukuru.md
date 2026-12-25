@@ -4,7 +4,7 @@ English | [简体中文](fuyukuru.zh-CN.md)
 
 International build 1.0.1.0 (Japanese, English, Simplified Chinese). The runtime knows the game by `fuyukuru.exe` in its folder; the build described here has SHA-256 `eeaf1f25cfcc8105c0d0720a46266815c2bb3ee28696cc1374f863f8cdfdb707`. Program version 1.0.1.0, linked 2026-03-18. Engine profile: [engine-2026](../builds/engine-2026.md). Its own `Game` commands: [game-commands.md](../game-commands.md#ふゆからくるる).
 
-The Japanese package (`fuyukuru.exe` 1.0.0.0, or 1.0.1.0 with official update 1.01, both linked in 2021) also runs. Its text is in the scripts, its art has no language suffix, and its movie calls are older ([engine-2021](../builds/engine-2021.md)). The rest of this page describes the download.
+The Japanese package (`fuyukuru.exe` 1.0.0.0, or 1.0.1.0 with official update 1.01, both linked in 2021) also runs. Its text is in the scripts, its art has no language suffix, and its movie calls are older ([engine-2021](../builds/README.md#engine-2021)). The rest of this page describes the download.
 
 ## What works
 

@@ -2,7 +2,7 @@
 
 English | [简体中文](kimaten2.zh-CN.md)
 
-Japanese build 2024 with patch 1.02. The runtime knows the game by `kimaten2.exe` in its folder; the build described here has SHA-256 `5cbd99107b94befe4935bbb7b8fdd7015d715a795945b434788657dee0a50d29`. Program version 1.0.0.0, linked 2024-10-15. Engine profile: [engine-2024](../builds/engine-2024.md). Its own `Game` commands: [game-commands.md](../game-commands.md#きまぐれテンプテーション2).
+Japanese build 2024 with patch 1.02. The runtime knows the game by `kimaten2.exe` in its folder; the build described here has SHA-256 `5cbd99107b94befe4935bbb7b8fdd7015d715a795945b434788657dee0a50d29`. Program version 1.0.0.0, linked 2024-10-15. Engine profile: [engine-2024](../builds/README.md#engine-2024). Its own `Game` commands: [game-commands.md](../game-commands.md#きまぐれテンプテーション2).
 
 All 64 scripts and 712 images decode. Headless, `silky-run trace` boots to the title menu and plays the story text with speaker names, in Japanese. The game adds its own commands to the engine (native class 29); which of them return a value comes from the executable.
 
@@ -25,7 +25,7 @@ Drawn from their sheets; they read the script's byte variables as the executable
 
 - Notebook entry `i` is open when byte `900 + i` is set; collection item `i` when byte `801 + i` is set.
 - Costume: bytes 701 (form) and 708 (outfit), written back when the screen closes. Forms C and D open with bytes 711 and 712. The outfit button shows only once byte 3007 is set.
-- The extras page's アンネの部屋 opens the same screen through `Game.51` with a 次へ button added. 次へ answers 2 and goes on to H mode. もどる answers 1 if the costume changed, 0 if not.
+- The extras page's アンネの部屋 opens the same screen through `Game.51` with a 次へ button added. 次へ answers 2 and goes on to the scene screen. もどる answers 1 if the costume changed, 0 if not.
 - From the title menu the notebook shows the copies the scripts keep at `1000 +`. Bytes from 1000 on are kept outside a game in `system.json`, so they survive loads and new games.
 - Some notebook entries grow during the story: byte `940 + i` says how many parts are open, the rest of the text is cut off, and a "New" mark stands before the newest part (cut and mark positions from the executable). From the title menu the mark goes away once the entry was opened there (byte 2020 + i).
 - The last collection item, a voice recording, is a play/pause button over its picture that plays five voice files in turn. The executable names them `kt_*.ogg`; they are missing from the tested copy and reported as missing.
@@ -51,7 +51,7 @@ Two commands show her:
 
 - `Game.10`: Anneliese walking along with the protagonist, at the bottom left, size 0.35, position (500, -930). Sub 6 loads a costume, 7 sets the face and the timeline after the faces, 13 (and 12) the pose, 16 the `a` timelines, 9 and 11 show and hide.
 - `Game.40`: standing models by slot.
-  - Sub 0 (and 12) loads a costume into a slot at a size in percent from the script (50 and 100 in the middle, 60 on the right); 1 sets the face; 15 the pose; 13 the pose that follows once the playing one ends (H mode starts this way on the waiting loop); 14 the `a` timelines; 8 moves a model; 3 removes one slot and 4 all.
+  - Sub 0 (and 12) loads a costume into a slot at a size in percent from the script (50 and 100 in the middle, 60 on the right); 1 sets the face; 15 the pose; 13 the pose that follows once the playing one ends (scene screen starts this way on the waiting loop); 14 the `a` timelines; 8 moves a model; 3 removes one slot and 4 all.
   - Sub 2 crossfades to the new picture over the frames those calls gave, as `Game.13` does for standing characters.
   - Sub 16 hands over the mouth track of the voice that just started (`k2*.csv`: UTF-16 numbers, 60 a second, the model's `face_talk` value 0 to 5); it moves the mouth of every Anneliese on screen while the voice plays.
   - The slot gives x (0 middle, 1 left, 2 right) and the size gives y, so the feet stay on the same line.
@@ -60,20 +60,20 @@ The animation runs at 60 frames a second on the GPU (15 in software). Turning of
 
 `Game.10` sub 4 marks the start of a scene (126 places in the scripts). It ends a running jump of the bar's jump button and turns the scene skip setting off again; otherwise it does nothing.
 
-## H mode
+## Scene screen (`Game.49`)
 
 `Game.49` is an interactive engine screen. The script first loads an `hg030100_*` model pair into slot 0. The player picks an action from the column on the right and clicks a region of the touch map `anne_h.carea`. Each action and region plays the timelines, expression and voice the executable gives for it.
 
 - Two gauges rise as the player acts; a full gauge plays a closing animation and waits for its voice.
 - Buttons switch costume, an alternate model and background, auto repeat, and gauge locks. The finish button picks a closing line and returns to the script.
 - Over a body region the pointer becomes a picture of the chosen tool (`cursor.akb`, two frames of 300 ms), by the executable's tool and region table.
-- In dream mode the mist (`yume.akb`) scrolls and waves along a sine, and a climax flashes white; both step every 16 ms like the engine's sprite animations.
+- In dream mode the mist (`yume.akb`) scrolls and waves along a sine, and a finish flashes white; both step every 16 ms like the engine's sprite animations.
 - The one-shot timelines of these models give a length of 3 ticks while their frames run to 50 or 55; they are played to their last frame, since the game waits for them to end.
 - The models clip the whole picture to a frame layer, `トリミング枠`, whose opacity is 0. A stencil source counts by its shape, whatever its opacity, so the frame still cuts the picture to the screen.
 - Their effect layers and shadows use the E-mote driver's blends that read the picture below (`bm` 0x100 to 0x10b: linear dodge, linear burn, overlay, hard light, soft light, color dodge, color burn, lighten, darken, difference, exclusion, luminance), from the driver's shaders. Both renderers draw them from a copy of the picture below.
-- The mosaic is the driver's `bm` 0x10c: each cell takes the picture below at its middle. The frame's blend parameter gives the number of cells across the 2000 x 2000 picture the game draws a model into (80, so cells of 25 pixels), and the cells line up with that picture. For an H scene model the picture lies 4 pixels lower than the model's origin would put it (cell edges at y 478, 503, ... on screen; x lines up as it is).
-- On loading an H scene model the game plays difference timelines 28, 0 and 13 (and 18, the outfit off, when byte 708 is 1) and then main timeline 0, which brings the model to its plain waiting picture. It places these models 26 pixels higher than a standing model at the same numbers, since it hands their position to the model rather than to the picture it draws.
-- A layer whose key is empty (type 0) is not drawn itself, but its children are. The models keep the lower body under a group whose keys are all empty.
+- The mosaic is the driver's `bm` 0x10c: each cell takes the picture below at its middle. The frame's blend parameter gives the number of cells across the 2000 x 2000 picture the game draws a model into (80, so cells of 25 pixels), and the cells line up with that picture. For a scene screen model the picture lies 4 pixels lower than the model's origin would put it (cell edges at y 478, 503, ... on screen; x lines up as it is).
+- On loading a scene screen model the game plays difference timelines 28, 0 and 13 (and 18 when byte 708 is 1) and then main timeline 0, which brings the model to its plain waiting picture. It places these models 26 pixels higher than a standing model at the same numbers, since it hands their position to the model rather than to the picture it draws.
+- A layer whose key is empty (type 0) is not drawn itself, but its children are. The models keep part of the figure under a group whose keys are all empty.
 
 ## Not done yet
 
@@ -103,17 +103,17 @@ Addresses in `kimaten2.exe` of the build above. The code itself does not name th
 | Button bar: pin setting (`MenuLock`) read and written | 0x426730, 0x426860 |
 | Jump: start (skip picture, scene skip on) | 0x497290 |
 | Click-wait icon: created, frames (heart or speaker) | 0x49c4a0, 0x4a1b70 |
-| H mode: object, init, frame | 0x542c60, 0x4844b0, 0x484a50 |
-| H mode: buttons, actions, held actions, climax | 0x4852f0, 0x486b10, 0x48a090, 0x48ab90 |
-| H mode: pick without repeat, voice queue, voice now | 0x48ba00, 0x48b6b0, 0x48b8e0 |
-| H mode: breathing, back to the waiting loop | 0x48bbc0, 0x48bb10 |
-| H mode: button animation, buttons drawn, gauges | 0x48a940, 0x486600, 0x489740, 0x489870 |
-| H mode: voice tables | 0x58bc50..0x58ea44 |
-| H mode: pointer picture by tool and region, table | 0x486600, 0x53c0dc |
+| Scene screen: object, init, frame | 0x542c60, 0x4844b0, 0x484a50 |
+| Scene screen: buttons, actions, held actions, finish | 0x4852f0, 0x486b10, 0x48a090, 0x48ab90 |
+| Scene screen: pick without repeat, voice queue, voice now | 0x48ba00, 0x48b6b0, 0x48b8e0 |
+| Scene screen: breathing, back to the waiting loop | 0x48bbc0, 0x48bb10 |
+| Scene screen: button animation, buttons drawn, gauges | 0x48a940, 0x486600, 0x489740, 0x489870 |
+| Scene screen: voice tables | 0x58bc50..0x58ea44 |
+| Scene screen: pointer picture by tool and region, table | 0x486600, 0x53c0dc |
 | Game pointer (`cursor.akb`): set, frame step, place | 0x4a27a0, 0x4a2ab0, 0x4a2b60 |
-| H mode: dream mist scroll and wave, white flash | 0x47ce30, 0x47cef0, 0x489b10 |
+| Scene screen: dream mist scroll and wave, white flash | 0x47ce30, 0x47cef0, 0x489b10 |
 | E-mote model: queue the next pose (`Game.40` sub 13), play a pose, step the models | 0x45a9a0, 0x452ac0, 0x456fc0 |
-| E-mote model: load (timelines played on an H scene model), place an H scene model | 0x45a1b0, 0x4564b0 |
+| E-mote model: load (timelines played on a scene screen model), place a scene screen model | 0x45a1b0, 0x4564b0 |
 | Costume screen: open, set up, click, draw, close | 0x4795b0, 0x479740, 0x479920, 0x479e20, 0x479700 |
 | Sprite animation task (runs once more than its 15 ms have passed) | 0x4186f0 |
 | E-mote: `Pass` on both files (driver vtable +0x110), used by the fourth tool | 0x456d20 |

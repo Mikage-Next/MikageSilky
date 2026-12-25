@@ -2,7 +2,7 @@
 
 English | [简体中文](doujin.zh-CN.md)
 
-The runtime knows the game by `doujin.exe` in its folder (`Title::Doujin`). Program version 1.0.1.0, linked 2024-08-30 07:40:15 UTC with Visual Studio 2019 (linker 14.29), image base 0x400000. Size and SHA-256 not recorded yet: the copy read was not the file as shipped. The program ships inside a disc-check wrapper (a separate small program the game's exe starts from); the addresses here are those of the program inside the wrapper, as linked. Engine profile: [engine-2024-08](../builds/engine-2024-08.md). Its own `Game` commands: [game-commands.md](../game-commands.md#先輩が私の妄想にドージンする).
+The runtime knows the game by `doujin.exe` in its folder (`Title::Doujin`). Program version 1.0.1.0, linked 2024-08-30 07:40:15 UTC with Visual Studio 2019 (linker 14.29), image base 0x400000. Its size and SHA-256 are not recorded. The program ships inside a disc-check wrapper (a separate small program the game's exe starts from); the addresses here are those of the program inside the wrapper, as linked. Engine profile: [engine-2024-08](../builds/engine-2024-08.md). Its own `Game` commands: [game-commands.md](../game-commands.md#先輩が私の妄想にドージンする).
 
 All scripts decode. Headless, `silky-run snap --path 0` plays from the start to an ending: about 6160 message lines through ten chapter scripts. The game adds its own commands to the engine (native class 29); which of them return a value comes from the executable.
 

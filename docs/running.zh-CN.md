@@ -4,9 +4,10 @@
 
 ## 构建
 
-需要 Rust 1.88 或更新版本。
+需要 Rust 1.88 或更新版本。E-mote 播放器是子模块，克隆时加 `--recursive`，或先拉取它。
 
 ```sh
+git submodule update --init
 cargo build --release
 cargo test --workspace
 ```
@@ -32,7 +33,7 @@ silky-player <游戏目录> --lang zh-hans     # 简体中文（或 1）
 silky-player <游戏目录> --font msyh.ttc --font arial.ttf
 ```
 
-存档保存在 Windows 的 `%APPDATA%\silky-rs\<游戏目录名>`（macOS 为 `~/Library/Application Support/silky-rs/...`，其他系统为 `~/.local/share/silky-rs/...`），可用 `--saves <目录>` 指定其他位置。不指定 `--font` 时，播放器会先在 Windows 字体目录中查找游戏设置里使用的字体（Arial、微软雅黑、微软正黑体），再查找 macOS 和 Linux 上的常见字体。单击、回车或空格继续；按住 Ctrl 会快进文字，未读文字也会跳过；右键隐藏对话框（可在设置中更改）；Esc 关闭画面或结束视频。なないろリンカネーション 有原版的窗口菜单（Windows 上在窗口里，macOS 上在菜单栏里，Linux 上没有）和窗口标题，关闭按钮会先询问是否退出；见[它的页面](games/nanairo.zh-CN.md#窗口菜单窗口标题和关闭按钮)。在景の海のアペイリア的鉴赏画面，言の葉舞い散る夏の風鈴的标题菜单和鉴赏画面，以及缶詰少女ノ終末世界的标题菜单、对话框和鉴赏画面中，方向键在按钮间移动指针，回车点击，与原版相同。播放器通过 wgpu（Metal、Vulkan、D3D12）在 GPU 上合成画面：运行时记录每帧要绘制的内容，由 `silky_runtime::compose` 按窗口尺寸绘制，图片、字形和 E-mote 模型都保留在 GPU 上。加 `--software`（或机器没有可用的 GPU）时改为软件绘制。`--trace <文件>` 在关闭窗口时把这次会话的引擎调用写入记录文件（见 [trace.zh-CN.md](trace.zh-CN.md)）。
+存档保存在 Windows 的 `%APPDATA%\silky-rs\<游戏目录名>`（macOS 为 `~/Library/Application Support/silky-rs/...`，其他系统为 `$XDG_DATA_HOME/silky-rs/...` 或 `~/.local/share/silky-rs/...`），可用 `--saves <目录>` 指定其他位置。不指定 `--font` 时，播放器会先在 Windows 字体目录中查找游戏设置里使用的字体（按语言用 Arial、微软雅黑、微软正黑体或 MS Gothic），再查找 macOS 和 Linux 上的常见字体。单击、回车或空格继续；按住 Ctrl 会快进文字，未读文字也会跳过；右键隐藏对话框（可在设置中更改）；滚轮向上打开回想记录；Esc 关闭画面或结束视频。なないろリンカネーション 有原版的窗口菜单（Windows 上在窗口里，macOS 上在菜单栏里，Linux 上没有）和窗口标题，关闭按钮会先询问是否退出；见[它的页面](games/nanairo.zh-CN.md#窗口菜单窗口标题和关闭按钮)。原版可以用方向键在按钮间移动指针、用回车点击的地方，播放器也可以；在《同級生》里方向键还能在地图上移动主角（按住 Shift 或 Ctrl 走得更快）。播放器通过 wgpu（Metal、Vulkan、D3D12）在 GPU 上合成画面：运行时记录每帧要绘制的内容，由 `silky_runtime::compose` 按窗口尺寸绘制，图片、字形和 E-mote 模型都保留在 GPU 上。加 `--software`（或机器没有可用的 GPU）时改为软件绘制。`--trace <文件>` 在关闭窗口时把这次会话的引擎调用写入记录文件（见 [trace.zh-CN.md](trace.zh-CN.md)）。
 
 ## 光盘镜像
 

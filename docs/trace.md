@@ -41,7 +41,7 @@ One JSON document, with one call per line:
 {
   "format": "silky-trace",
   "version": 1,
-  "producer": {"kind": "runtime", "name": "silky-run snap", "version": "0.1.0"},
+  "producer": {"kind": "runtime", "name": "silky-run snap", "version": "0.2.0"},
   "game": "Doukyuusei",
   "notes": ["<game> --path 0,1 --lines 300 --trace run.json"],
   "calls": [
@@ -153,7 +153,7 @@ tools/trace/routes.py check  <traces> <game folders...>
 tools/trace/routes.py record <traces>/bs/boot-to-notebook1.route.json <game folder> --out new.json
 ```
 
-`check` runs every route it finds below the traces folder on the runtime, several at a time, and compares each with the original's trace. No Wine is needed, and the four routes below take about two seconds together. A game folder may also be a folder that holds several; each route picks its game by the program's name and SHA-256, and is skipped when the game is not there. It prints one line per route:
+`check` runs every route it finds below the traces folder on the runtime, several at a time, and compares each with the original's trace. No Wine is needed, and a few routes take only seconds. A game folder may also be a folder that holds several; each route picks its game by the program's name and SHA-256, and is skipped when the game is not there. It prints one line per route:
 
 ```text
 ok   apeiria/boot-to-s0009: 56225 calls, 2 known differences, 0 new, 0 gone, 1 s

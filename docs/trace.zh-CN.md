@@ -41,7 +41,7 @@ divergence 1 at compared call 1 / 1:
 {
   "format": "silky-trace",
   "version": 1,
-  "producer": {"kind": "runtime", "name": "silky-run snap", "version": "0.1.0"},
+  "producer": {"kind": "runtime", "name": "silky-run snap", "version": "0.2.0"},
   "game": "Doukyuusei",
   "notes": ["<game> --path 0,1 --lines 300 --trace run.json"],
   "calls": [
@@ -153,7 +153,7 @@ tools/trace/routes.py check  <记录目录> <游戏目录...>
 tools/trace/routes.py record <记录目录>/bs/boot-to-notebook1.route.json <游戏目录> --out new.json
 ```
 
-`check` 在运行时上跑一遍记录目录下的所有路线（同时跑几条），逐条与原版的记录对照。不需要 Wine，下面四条路线一共约两秒。游戏目录也可以写成装着几个游戏的上级目录；每条路线按程序的文件名和 SHA-256 找自己的游戏，找不到就跳过。每条路线输出一行：
+`check` 在运行时上跑一遍记录目录下的所有路线（同时跑几条），逐条与原版的记录对照。不需要 Wine，几条路线几秒就能跑完。游戏目录也可以写成装着几个游戏的上级目录；每条路线按程序的文件名和 SHA-256 找自己的游戏，找不到就跳过。每条路线输出一行：
 
 ```text
 ok   apeiria/boot-to-s0009: 56225 calls, 2 known differences, 0 new, 0 gone, 1 s

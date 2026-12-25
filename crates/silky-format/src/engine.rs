@@ -5,7 +5,7 @@
 //! returns a value in one build returns nothing in another. A [`Build`] is
 //! one program file, known by its link time stamp and size; its
 //! [`Profile`] lists what its engine classes do where builds differ.
-//! `docs/builds/` has a page for each profile.
+//! `docs/builds/` describes each profile.
 
 use std::io::Read;
 use std::path::Path;
@@ -15,7 +15,7 @@ use crate::files::GameFile;
 /// What the engine classes of one build do where builds differ.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Profile {
-    /// Name of the profile, also the name of its page in `docs/builds/`.
+    /// Name of the profile, as in `docs/builds/`.
     pub name: &'static str,
     /// `Sprite.1`, the other `Sprite` calls, `Flag` and `Mouse.4` work as
     /// read on the 2026 build. Off where that was not checked: the calls

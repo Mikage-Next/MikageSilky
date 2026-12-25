@@ -2,7 +2,7 @@
 
 English | [简体中文](nanairo.zh-CN.md)
 
-Japanese build 2014. The runtime knows the game by `nanairo.exe` in its folder. Program version 1.0.0.2, linked 2014-09-09. Its size and SHA-256 are not recorded yet. Engine profile: [engine-2017](../builds/engine-2017.md). Its own `Game` commands: [game-commands.md](../game-commands.md#なないろリンカネーション).
+Japanese build 2014. The runtime knows the game by `nanairo.exe` in its folder. Program version 1.0.0.2, linked 2014-09-09. Its size and SHA-256 are not recorded. Engine profile: [engine-2017](../builds/engine-2017.md). Its own `Game` commands: [game-commands.md](../game-commands.md#なないろリンカネーション).
 
 Plays from the title to the ending: the title menu and extras, the message window with its buttons, keys and window menu, the standing characters, the event pictures and effects, the calendar, the movies, saves and loads, and the staff roll. What is left is listed under "What is left" below: mostly parts read from the executable that could not be compared with the original running.
 

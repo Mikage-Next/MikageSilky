@@ -32,7 +32,7 @@ All 171 scripts decode; the story text is in the scripts (no MAP tables). Headle
 Drawn from the game's own layout (`games/apeiria/system/`, shared with [言の葉舞い散る夏の風鈴](kotonatsu.md)).
 
 - A column of buttons at the left switches between settings, sound, save and load, resets the settings page shown (without asking), goes to the title, opens the backlog and leaves.
-- Settings and sound are long pages that scroll. The sound page has the main volumes (H-scene sound effects have their own), a slider per character voice with samples, and the switch that lets the next line cut a voice.
+- Settings and sound are long pages that scroll. The sound page has the main volumes (the `HEffect` sounds have their own), a slider per character voice with samples, and the switch that lets the next line cut a voice.
 - Save and load: 100 manual, 10 quick and 10 auto slots in one list, with thumbnails, jump buttons, the latest quick and auto save at the top, and a delete mode.
 - A manual save opens a note box for up to 32 bytes of Shift-JIS.
 - Backlog: full screen with three messages, or a window over the game with one; voices can be replayed, looped and played one after another. Its lines break where the message window's do.

@@ -6,7 +6,7 @@ The commands of native class 29 (`Game`) that silky-rs carries out. A call is wr
 
 ## Common set
 
-Commands of ふゆから、くるる。 general enough to try on a game not known yet (`games/mod.rs`). きまぐれテンプテーション2 uses 11, 12, 20, 30 to 32 and 110 from it.
+Commands of ふゆから、くるる。 general enough to try on a game not known yet (`games/mod.rs`). きまぐれテンプテーション2 uses 11, 12, 20, 30 to 32 and 110 from it, きまぐれテンプテーション 11, 12 and 13.
 
 | Call | Returns | Does | Source |
 | --- | --- | --- | --- |
@@ -125,7 +125,7 @@ Commands of ふゆから、くるる。 general enough to try on a game not know
 | `51(mode)` | 0, 1, 2 | Costume screen; mode 1 adds 次へ (answers 2) | Read |
 | `42` | button, or -1 | Action menu from bytes 0 to 6 | Compared |
 | `43(voice set, back, which map)` | place | Map | Compared |
-| `49` | | H mode screen | Read |
+| `49` | | Interactive scene screen | Read |
 
 ## なないろリンカネーション
 
@@ -255,6 +255,14 @@ The fan disc uses the commands above and adds these (`games/butterflyseeker/comm
 | `990(n)` | As above | The disc's own pictures and one strip, 149 s; n is not used | Read |
 | `1002.3` | | `bg20c.akb`, then `bg20.akb`, slide across at twice their size, 640 frames; waits | Read |
 | `1002.4(direction, name)` | | One picture slides, to the right (0) or to the left; 640 frames; waits | Read |
+
+## 景の海のアペイリア
+
+Its commands (`games/apeiria/commands.rs`) are described with the screens that use them on [its page](games/apeiria.md). The disc [～カサブランカの騎士～](games/casablanca.md) runs on the same module, and its page lists what differs.
+
+## 同級生 Remake
+
+This game numbers its commands its own way (`games/doukyuusei/commands.rs`), so it takes only `12` from the common set. They are described with the screens that use them on [its page](games/doukyuusei.md).
 
 ## 言の葉舞い散る夏の風鈴
 
