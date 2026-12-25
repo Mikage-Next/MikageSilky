@@ -57,6 +57,7 @@ pub fn page_id(page: Page) -> i32 {
         Page::Sound => menu_ids::SOUND,
         Page::Save => menu_ids::SAVE,
         Page::Load => menu_ids::LOAD,
+        Page::Log => menu_ids::LOG,
     }
 }
 
@@ -118,6 +119,7 @@ pub fn help(id: i32, page: Page) -> Option<&'static str> {
             Page::Sound => "サウンド設定画面から抜けます",
             Page::Save => "セーブ画面から抜けます",
             Page::Load => "ロード画面から抜けます",
+            Page::Log => "履歴画面から抜けます",
         },
         _ => return None,
     })

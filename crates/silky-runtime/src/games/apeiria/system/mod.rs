@@ -56,6 +56,8 @@ pub enum Page {
     Sound,
     Save,
     Load,
+    /// 缶詰少女ノ終末世界's backlog, a page like the others.
+    Log,
 }
 
 impl Page {
@@ -121,6 +123,8 @@ pub struct MenuScreen {
     pub frame_moves: bool,
     pub records: saveload::Records,
     pub anim: Option<Anim>,
+    /// What only 缶詰少女ノ終末世界's pages keep.
+    pub(crate) kn: crate::games::kanoseka::system::State,
 }
 
 impl MenuScreen {
@@ -137,6 +141,7 @@ impl MenuScreen {
             grip: 0,
             frame_moves: false,
             records: Default::default(),
+            kn: Default::default(),
             anim: Some(Anim {
                 kind: AnimKind::Open,
                 start: clock,
@@ -242,6 +247,7 @@ impl System {
             Page::Sound if hidden_voice_shown => &self.sound,
             Page::Sound => &self.sound_short,
             Page::Save | Page::Load => &self.save_load,
+            Page::Log => &self.backlog,
         }
     }
 }

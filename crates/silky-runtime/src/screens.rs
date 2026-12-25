@@ -1322,14 +1322,19 @@ impl Screens {
     ) -> Result<()> {
         use dialog_ids::*;
         if let Some(tables) = self.family {
-            use crate::games::apeiria::system::savenote;
+            use crate::games::apeiria::system::{savenote, tables::Layout};
             let sheet = assets.image(savenote::DIALOG_SHEET)?;
             let areas = self.dialog_areas(d);
-            match tables.column() {
-                Some(art) => savenote::draw(canvas, &sheet, ui, &art.dialog, d, areas, text),
-                None => crate::games::butterflyseeker::system::dialog::draw(
+            match &tables.layout {
+                Layout::Column(art) => {
+                    savenote::draw(canvas, &sheet, ui, &art.dialog, d, areas, text);
+                }
+                Layout::Strip => crate::games::butterflyseeker::system::dialog::draw(
                     canvas, &sheet, ui, d, areas, text,
                 ),
+                Layout::Bar => {
+                    crate::games::kanoseka::system::dialog::draw(canvas, &sheet, ui, d, areas, text)
+                }
             }
             return Ok(());
         }

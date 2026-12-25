@@ -108,6 +108,9 @@ pub enum Layout {
     /// all pages and both backlogs, drawn by
     /// [`crate::games::butterflyseeker::system`].
     Strip,
+    /// 缶詰少女ノ終末世界: a bar along the bottom, the backlog a page like the
+    /// others, drawn by [`crate::games::kanoseka::system`].
+    Bar,
 }
 
 /// Sheets, cells and places of the column layout.
@@ -148,15 +151,16 @@ impl Tables {
             Title::Kotonatsu => Some(&KOTONATSU),
             Title::Apeiria => Some(&APEIRIA),
             Title::ButterflySeeker => Some(&BUTTERFLYSEEKER),
+            Title::Kanoseka => Some(&crate::games::kanoseka::system::TABLES),
             _ => None,
         }
     }
 
-    /// The art of the column layout; `None` for the strip.
+    /// The art of the column layout; `None` for the others.
     pub fn column(&self) -> Option<&ColumnArt> {
         match &self.layout {
             Layout::Column(art) => Some(art),
-            Layout::Strip => None,
+            Layout::Strip | Layout::Bar => None,
         }
     }
 
@@ -213,6 +217,8 @@ impl Tables {
         s.text_speed = 0.5;
         s.skip_speed = 1.0;
         s.auto_speed = 0.5;
+        // 缶詰少女ノ終末世界 ships with the wait at punctuation on.
+        s.punctuation_pause = self.title == Title::Kanoseka;
     }
 
     /// The voice slider of a voice file, by the fourth character of its

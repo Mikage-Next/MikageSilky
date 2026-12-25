@@ -13,6 +13,7 @@ pub mod omake;
 mod render;
 mod session;
 pub mod staff;
+pub mod system;
 pub mod tables;
 pub mod title;
 pub mod window;

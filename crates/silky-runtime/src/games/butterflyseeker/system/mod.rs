@@ -103,7 +103,8 @@ pub(crate) fn page_sheets(page: Page) -> (&'static str, &'static str) {
         Page::Config => ("config_cover.akb", "config_p.akb"),
         Page::Sound => ("sound_cover.akb", "sound_p.akb"),
         Page::Save => ("save_cover.akb", "save_p.akb"),
-        Page::Load => ("load_cover.akb", "load_p.akb"),
+        // The backlog is no page here; 缶詰少女ノ終末世界 has it as one.
+        Page::Load | Page::Log => ("load_cover.akb", "load_p.akb"),
     }
 }
 

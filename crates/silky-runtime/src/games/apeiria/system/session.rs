@@ -64,6 +64,9 @@ impl Session {
 
     /// Opens a page, or goes to it from another.
     pub(crate) fn family_open(&mut self, page: Page) {
+        if self.kanoseka_screens() {
+            return self.kn_open(page);
+        }
         let clock = self.ui.clock;
         if matches!(page, Page::Save | Page::Load) {
             if page == Page::Save && !(self.can_save_here() && self.saves.is_some()) {
@@ -142,6 +145,9 @@ impl Session {
 
     /// Back from a page: the delete mode ends first, then the frame goes.
     pub(crate) fn family_close(&mut self) {
+        if self.kanoseka_screens() {
+            return self.kn_close();
+        }
         let clock = self.ui.clock;
         let Some(Screen::FamilyMenu(m)) = &mut self.screen else {
             return;
@@ -161,6 +167,9 @@ impl Session {
 
     /// Opens the backlog, as the window or the full screen as it was left.
     pub(crate) fn family_backlog(&mut self, window: bool) {
+        if self.kanoseka_screens() {
+            return self.kn_open(Page::Log);
+        }
         if self.log.is_empty() || self.state != State::Text {
             return;
         }
@@ -186,6 +195,9 @@ impl Session {
     }
 
     pub(crate) fn family_hit(&self, x: i32, y: i32) -> Option<Button> {
+        if self.kanoseka_screens() {
+            return self.kn_hit(x, y);
+        }
         let sys = self.ap_system.as_ref()?;
         let st = &self.rt.system.settings;
         let id = match &self.screen {
@@ -229,6 +241,7 @@ impl Session {
                             let v = view(m);
                             (a.contains(x, y) && saveload::enabled(v, &m.records, id)).then_some(id)
                         }
+                        Page::Log => None,
                     }
                 })
             }
@@ -256,6 +269,9 @@ impl Session {
 
     /// A click on an enabled control.
     pub(crate) fn family_press(&mut self, id: i32) -> Result<()> {
+        if self.kanoseka_screens() {
+            return self.kn_press(id);
+        }
         self.frame = None;
         self.strip_held = Some(id);
         match &self.screen {
@@ -330,6 +346,7 @@ impl Session {
                     saveload::Click::Ask(action) => self.ask(action)?,
                 }
             }
+            Page::Log => {}
         }
         Ok(())
     }
@@ -393,6 +410,9 @@ impl Session {
     /// Starts holding a slider or a scroll track.
     pub(crate) fn family_grab(&mut self, id: i32, x: i32, y: i32) {
         let strip = self.family_strip();
+        if self.kanoseka_screens() {
+            return self.kn_grab(id, x, y);
+        }
         match &mut self.screen {
             Some(Screen::FamilyMenu(m)) if m.anim.is_none() => {
                 let held = match m.page {
@@ -430,6 +450,9 @@ impl Session {
 
     /// The held control follows the pointer.
     pub(crate) fn family_drag(&mut self, x: i32, y: i32) -> bool {
+        if self.kanoseka_screens() {
+            return self.kn_drag(x, y);
+        }
         let len = self.log.len();
         let shown = self.family_hidden_voice_shown();
         let Some(sys) = &self.ap_system else {
@@ -500,6 +523,7 @@ impl Session {
                             false => saveload::top_at(m.grid, y, m.page == Page::Save),
                         };
                     }
+                    Page::Log => {}
                 }
             }
             _ => return false,
@@ -511,6 +535,9 @@ impl Session {
     /// The button went up: ends a drag, or brings a hidden window back.
     /// Returns whether that used the click.
     pub(crate) fn family_release(&mut self) -> bool {
+        if self.kanoseka_screens() {
+            self.kn_release();
+        }
         match &mut self.screen {
             Some(Screen::FamilyMenu(m)) => m.dragging.take().is_some(),
             Some(Screen::FamilyLog(l)) => {
@@ -528,6 +555,9 @@ impl Session {
     /// A notch of the wheel: half an arrow click on the settings pages, one row
     /// or message elsewhere.
     pub(crate) fn family_wheel(&mut self, up: bool) -> Result<()> {
+        if self.kanoseka_screens() {
+            return self.kn_wheel(up);
+        }
         let d: i32 = if up { -1 } else { 1 };
         let strip = self.family_strip();
         match &mut self.screen {
@@ -544,6 +574,7 @@ impl Session {
                     let max = saveload::max_top(m.grid, m.page == Page::Save) as i32;
                     m.top = (m.top as i32 + d).clamp(0, max) as usize;
                 }
+                Page::Log => {}
             },
             Some(Screen::FamilyLog(l)) => {
                 if !up && l.back == 0 {
@@ -678,6 +709,9 @@ impl Session {
     /// Advances the transitions and the sample text. `before` is the clock
     /// of the last tick.
     pub(crate) fn family_tick(&mut self, before: u64) -> Result<()> {
+        if self.kanoseka_screens() {
+            return self.kn_tick(before);
+        }
         let clock = self.ui.clock;
         let strip = self.family_strip();
         match &mut self.screen {
@@ -736,6 +770,9 @@ impl Session {
 
     /// The frame of a page or of the backlog.
     pub(crate) fn family_frame(&mut self) -> Result<Canvas> {
+        if self.kanoseka_screens() {
+            return self.kn_frame();
+        }
         if self.family_strip() {
             return self.strip_frame();
         }
@@ -803,6 +840,8 @@ impl Session {
                     Page::Config => ("system_bg.akb", "system_p.akb"),
                     Page::Sound => ("sound_bg.akb", "sound_p.akb"),
                     Page::Save | Page::Load => (art.save_bg, art.save_sheet),
+                    // Only 缶詰少女ノ終末世界 has it, which draws its own.
+                    Page::Log => return Ok(canvas),
                 };
                 let background = assets.image(bg_name)?;
                 let sheet = assets.image(sheet_name)?;
@@ -943,6 +982,7 @@ fn help_line(sys: &System, ui: &Ui, m: &MenuScreen) -> Option<String> {
         Page::Config => config::help(id).map(str::to_string),
         Page::Sound => sound::help(sys.tables, id),
         Page::Save | Page::Load => saveload::help(view(m), id).or_else(idle),
+        Page::Log => None,
     }
 }
 
@@ -1007,6 +1047,7 @@ impl Frame<'_> {
                 };
                 saveload::draw(canvas, &draw, sheet, text);
             }
+            Page::Log => {}
         }
         Ok(())
     }

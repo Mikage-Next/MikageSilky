@@ -1145,7 +1145,7 @@ impl Ring {
             row.draw(canvas, assets, ui)?;
             let hovered = row.hovered(ui);
             if let (Some(tr), Some((id, area))) = (text, hovered) {
-                if let Some(line) = Self::help(id) {
+                if let Some(line) = bar_help(id) {
                     let sheet = assets.image("message_p.akb")?;
                     let place = match id == bar::HIDE {
                         true => BalloonPlace::Aside,
@@ -2047,6 +2047,8 @@ const HELP_BUTTERFLY: BalloonArt = BalloonArt {
     point: (1310, 150, 30, 30),
     side_point: None,
     bold: true,
+    size: 14.0,
+    down: 0.0,
 };
 
 /// A tooltip balloon put together from the pieces on `message_p.akb`:

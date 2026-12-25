@@ -168,6 +168,7 @@ impl Session {
                     Page::Config => family_config::help(id).map(str::to_string),
                     Page::Sound => sound::help(sys.tables, id),
                     Page::Save | Page::Load => family_save::help(view(m), id).or_else(idle),
+                    Page::Log => None,
                 },
                 _ => idle(),
             };

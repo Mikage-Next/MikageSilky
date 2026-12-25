@@ -172,7 +172,7 @@ pub(crate) struct Draw<'a> {
 }
 
 /// A message's lines, broken as the message window breaks them.
-fn wrap(text: &str, advance: impl Fn(char) -> f32) -> Vec<String> {
+pub(crate) fn wrap(text: &str, advance: impl Fn(char) -> f32) -> Vec<String> {
     let (text, _) = silky_vm::split_ruby(text);
     text.split('\n')
         .flat_map(|para| message_lines(para, WIDTH, &advance))
