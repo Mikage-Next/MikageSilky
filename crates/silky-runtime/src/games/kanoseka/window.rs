@@ -195,6 +195,9 @@ pub struct Window {
     /// A press on the window that may drag it: the pointer's row, the
     /// shift then, and whether it moved.
     pub drag: Option<(i32, i32, bool)>,
+    /// The button just pressed: its tooltip stays away until the pointer
+    /// leaves it.
+    pub quiet: Option<i32>,
 }
 
 impl Window {
@@ -382,6 +385,8 @@ impl Buttons {
                 let b = button(id)?;
                 (ui.hover == Some(Button::Bar(b))).then_some((b, a))
             })
+            // The fold button shows none.
+            .filter(|&(b, _)| b != bar::RING && ui.window.quiet != Some(b))
             .filter(|_| ui.ring_turn.is_none())
     }
 

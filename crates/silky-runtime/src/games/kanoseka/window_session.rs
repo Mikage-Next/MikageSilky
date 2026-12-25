@@ -50,6 +50,14 @@ impl Session {
         self.ui.ring_closed = closed;
         self.ui.window.fold(folded, self.ui.clock);
         self.ui.window.shift = shift;
+        if self
+            .ui
+            .window
+            .quiet
+            .is_some_and(|id| self.ui.hover != Some(Button::Bar(id)))
+        {
+            self.ui.window.quiet = None;
+        }
         self.renderer.kanoseka_shift = shift;
         self.ui.window.folding(self.ui.clock)
     }
@@ -69,6 +77,8 @@ impl Session {
     pub(crate) fn kanoseka_press_sound(&mut self, b: Button) {
         if let (true, Button::Bar(id)) = (self.kanoseka(), b) {
             let _ = self.rt.play_sound(press_sound(id));
+            self.ui.window.quiet = Some(id);
+            self.frame = None;
         }
     }
 
