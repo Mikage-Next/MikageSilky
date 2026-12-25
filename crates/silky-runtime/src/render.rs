@@ -690,14 +690,11 @@ impl Renderer {
         }
     }
 
-    /// Whether a sprite layer lies under the standing characters:
     /// Titles whose backgrounds may be films (`Movie.0`, `Movie.1`).
     fn plays_films(&self) -> bool {
         matches!(self.title, Title::Nanairo | Title::Fuyukuru) || self.title.is_apeiria()
     }
 
-    /// なないろリンカネーション shows its backgrounds and pictures in sprite
-    /// 2, below the figures.
     /// Keeps the background as composed so far for the effects made from
     /// it (缶詰少女ノ終末世界), while one is up.
     fn keep_layer0(&mut self, canvas: &Canvas, scene: &Scene) {
@@ -734,6 +731,9 @@ impl Renderer {
         self.title == Title::Kanoseka && (2..=7).contains(&id)
     }
 
+    /// Whether a sprite layer lies under the standing characters:
+    /// なないろリンカネーション shows its backgrounds and pictures in sprite
+    /// 2, below the figures.
     fn layer_under_characters(&self, id: i32) -> bool {
         self.title == Title::Nanairo && id <= nanairo::BACKGROUND_SPRITE
     }

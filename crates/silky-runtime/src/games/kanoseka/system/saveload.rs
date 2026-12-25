@@ -95,8 +95,7 @@ pub fn enabled(v: View, records: &Records, id: i32) -> bool {
         ids::UP => v.top > 0,
         ids::DOWN => v.top < max_top(v.saving),
         ids::TRACK => true,
-        ids::DELETE_MODE => records.any(),
-        ids::DELETE_ALL => records.any() && !v.delete_mode,
+        ids::DELETE_MODE | ids::DELETE_ALL => !v.saving && records.any(),
         _ => false,
     }
 }
@@ -127,7 +126,6 @@ pub fn click(v: &mut View, records: &Records, id: i32) -> Click {
             }
         }
         ids::DELETE_MODE => v.delete_mode ^= true,
-        ids::DELETE_ALL => return Click::Ask(Action::DeleteAll),
         _ => {
             let Some(i) = entry(*v, id) else {
                 return Click::Show;
@@ -320,11 +318,11 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Opti
                 };
                 let (w, h) = ROW_SIZE;
                 cell(canvas, sheet, (sx, h * lit, w, h), x, y);
+                for (k, gx) in number(i).into_iter().enumerate() {
+                    let src = (gx, NUMBER.1, NUMBER.2, NUMBER.3);
+                    cell(canvas, sheet, src, x + NUMBER_X[k], y + NUMBER_Y);
+                }
                 if let Some(r) = record {
-                    for (k, gx) in number(i).into_iter().enumerate() {
-                        let src = (gx, NUMBER.1, NUMBER.2, NUMBER.3);
-                        cell(canvas, sheet, src, x + NUMBER_X[k], y + NUMBER_Y);
-                    }
                     let (date, time) = stamp(r.saved_at);
                     stamp_text(canvas, sheet, &date, (x + DATE_AT.0, y + DATE_AT.1));
                     stamp_text(canvas, sheet, &time, (x + TIME_AT.0, y + TIME_AT.1));
@@ -448,7 +446,6 @@ pub fn help(v: View, id: i32) -> Option<String> {
         ids::TRACK => "スクロールします".to_string(),
         ids::DELETE_MODE if v.delete_mode => "セーブデータ削除モードを終了します".to_string(),
         ids::DELETE_MODE => "セーブデータ削除モードを始めます".to_string(),
-        ids::DELETE_ALL => "全セーブデータを削除します".to_string(),
         _ => return None,
     })
 }

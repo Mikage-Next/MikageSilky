@@ -13,6 +13,7 @@
 | 景の海のアペイリア（日文版，带官方更新），剧情和鉴赏模式可用 | `apeiria.exe` | [games/apeiria.zh-CN.md](games/apeiria.zh-CN.md) |
 | 景の海のアペイリア ～カサブランカの騎士～（日文版 1.0.0.0），剧情和鉴赏模式可用 | `casablanca.exe` | [games/casablanca.zh-CN.md](games/casablanca.zh-CN.md) |
 | 言の葉舞い散る夏の風鈴（日文版，盒装版 1.0.0.0 和更新 1.0.1.0），剧情和鉴赏模式可用；整个故事已与原版对照 | `kotonatsu.exe` | [games/kotonatsu.zh-CN.md](games/kotonatsu.zh-CN.md) |
+| 缶詰少女ノ終末世界（日文版 1.0.0.0），剧情和鉴赏模式可用；全部剧情和四个结局已与原版对照 | `kanoseka.exe` | [games/kanoseka.zh-CN.md](games/kanoseka.zh-CN.md) |
 | なないろリンカネーション（2014 年日文版），从标题到结局，含自己的画面、特效、影片和鉴赏 | `nanairo.exe` | [games/nanairo.zh-CN.md](games/nanairo.zh-CN.md) |
 | バタフライシーカー（日文版，带官方更新 1.0.1.0），全部剧情，以及推理画面、手帐、系统画面、制作人员名单和附加内容 | `ButterflySeeker.exe` | [games/butterflyseeker.zh-CN.md](games/butterflyseeker.zh-CN.md) |
 | バタフライシーカー ～カオスナイトメア～（日文版 1.0.0.0），全部剧情，以及推理画面、制作人员名单和附加内容 | `ChaosNightmare.exe` | [games/chaosnightmare.zh-CN.md](games/chaosnightmare.zh-CN.md) |

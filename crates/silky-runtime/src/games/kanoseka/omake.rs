@@ -30,6 +30,9 @@ const BAR: ((u32, u32), (i32, i32), (u32, u32)) = ((0, 855), (0, 655), (1280, 65
 /// Sheet x of the back button on each mode's sheet, and the y of its (and
 /// the arrows' and page buttons') first state row.
 const BACK_X: [u32; 3] = [1268, 1346, 779];
+/// The back button's first state row on each sheet: music mode's sheet
+/// keeps its back button in the top rows.
+const BACK_ROWS: [u32; 3] = [104, 104, 0];
 const ROWS_Y: u32 = 104;
 /// The completion in the header: the per cent sign's sheet and screen place.
 const SIGN: ((u32, u32), (i32, i32)) = ((1194, 0), (1019, 98));
@@ -204,7 +207,10 @@ fn draw_modes(canvas: &mut Canvas, sheet: &Arc<Image>, ui: &Ui, d: &Draw, mode: 
         );
     }
     let (_, size, at) = LOOK.back;
-    let src = (BACK_X[mode], ROWS_Y + size.1 * st(ui, ids::BACK, true));
+    let src = (
+        BACK_X[mode],
+        BACK_ROWS[mode] + size.1 * st(ui, ids::BACK, true),
+    );
     part(canvas, sheet, src, at, size);
 }
 

@@ -13,6 +13,7 @@ How far each game runs on silky-rs. The engine shared by all games is described 
 | 景の海のアペイリア (Japanese build with the official update), story and extras | `apeiria.exe` | [games/apeiria.md](games/apeiria.md) |
 | 景の海のアペイリア ～カサブランカの騎士～ (Japanese build 1.0.0.0), story and extras | `casablanca.exe` | [games/casablanca.md](games/casablanca.md) |
 | 言の葉舞い散る夏の風鈴 (Japanese build, package 1.0.0.0 and update 1.0.1.0), story and extras; the whole story compared with the original | `kotonatsu.exe` | [games/kotonatsu.md](games/kotonatsu.md) |
+| 缶詰少女ノ終末世界 (Japanese build 1.0.0.0), story and extras; the whole story and all four endings compared with the original | `kanoseka.exe` | [games/kanoseka.md](games/kanoseka.md) |
 | なないろリンカネーション (2014 Japanese build), title to ending, with its own screens, effects, movies and extras | `nanairo.exe` | [games/nanairo.md](games/nanairo.md) |
 | バタフライシーカー (Japanese build with the official update 1.0.1.0), the whole story with its deduction screens, notebook, system screens, staff roll and extras | `ButterflySeeker.exe` | [games/butterflyseeker.md](games/butterflyseeker.md) |
 | バタフライシーカー ～カオスナイトメア～ (Japanese build 1.0.0.0), the whole story with its deduction screens, staff roll and extras | `ChaosNightmare.exe` | [games/chaosnightmare.md](games/chaosnightmare.md) |

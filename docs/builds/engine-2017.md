@@ -2,7 +2,7 @@
 
 English | [简体中文](engine-2017.zh-CN.md)
 
-The engine of seven programs, all linked with Visual Studio 2013. Read from the executable unless marked.
+The engine of eight programs, all linked with Visual Studio 2013. Read from the executable unless marked.
 
 | Program | Version | Linked (UTC) | SHA-256 |
 | --- | --- | --- | --- |
@@ -15,8 +15,9 @@ The engine of seven programs, all linked with Visual Studio 2013. Read from the 
 | `ChaosNightmare.exe` (バタフライシーカー ～カオスナイトメア～) | 1.0.0.0 | 2018-08-19 22:52:54 | `89f911d627195c7d9a395adfb786cac439c4861c7fa03cdb7f7cdc08a15a600a` |
 | `kotonatsu.exe` (言の葉舞い散る夏の風鈴, package disc) | 1.0.0.0 | 2018-12-09 23:04:52 | `f573c3ad5ac4e9424b7cd993e40f67b7ad7346acaa5f7bd8b22cba352e749247` |
 | `kotonatsu.exe` (update 1.0.1.0) | 1.0.1.0 | 2018-12-11 04:48:07 | `16ceb65bcb5e04f63d9d9f83a79234a25c4aab7c6f15b6394db7f2670c7a4cfc` |
+| `kanoseka.exe` (缶詰少女ノ終末世界) | 1.0.0.0 | 2019-04-14 20:41:37 | `326974a0ae9d52dc1ff624d0ffeb36f6dccd7ee34932b1c306fb9007bd5b41ff` |
 
-`casablanca.exe` is 1,559,040 bytes. Its engine code is the same as that of `apeiria.exe`, so the differences below hold for both. The trace probe addresses are given for `apeiria.exe`, `casablanca.exe`, `nanairo.exe`, `kimaten.exe` `ButterflySeeker.exe` 1.0.1.0, `ChaosNightmare.exe` and `kotonatsu.exe` 1.0.1.0.
+`casablanca.exe` is 1,559,040 bytes. Its engine code is the same as that of `apeiria.exe`, so the differences below hold for both. The trace probe addresses are given for `apeiria.exe`, `casablanca.exe`, `nanairo.exe`, `kimaten.exe` `ButterflySeeker.exe` 1.0.1.0, `ChaosNightmare.exe`, `kotonatsu.exe` 1.0.1.0 and `kanoseka.exe`.
 
 `kimaten.exe` is 2,039,808 bytes. Its engine calls match the table below at the points checked (`Sprite.1` on layer 5, `BackLog`, `Movie.3`, `HEffect`); its `Game` commands are described in [kimaten1.md](../games/kimaten1.md).
 
@@ -34,6 +35,8 @@ Its `Game` commands are described in [butterflyseeker.md](../games/butterflyseek
 `ChaosNightmare.exe`, its fan disc, is 3,503,104 bytes and has the same engine calls with the same four differences. What its `Game` commands add is in [chaosnightmare.md](../games/chaosnightmare.md).
 
 `kotonatsu.exe` (言の葉舞い散る夏の風鈴) is built from nearly the same code as `apeiria.exe`. It is 1,913,344 bytes on the disc and 1,912,320 in 1.0.1.0. Over the whole game its engine calls agree with those of silky-rs under this profile; its `Game` commands are described in [kotonatsu.md](../games/kotonatsu.md).
+
+`kanoseka.exe` (缶詰少女ノ終末世界) is 1,885,184 bytes, and about 83 % of its functions match those of `kotonatsu.exe`. Over the whole story its engine calls agree with those of silky-rs under this profile, but for the few listed in [kanoseka.md](../games/kanoseka.md#compared-with-the-original); its `Game` commands are described there too.
 
 ## Differences from engine-2026
 
@@ -271,15 +274,47 @@ The spec for this build:
 }
 ```
 
+### kanoseka.exe
+
+Addresses in `kanoseka.exe` 1.0.0.0 as linked (image base 0x400000), checked under Wine over the whole story. The value stack is that of `ButterflySeeker.exe`.
+
+| What | Where |
+| --- | --- |
+| Breakpoint in the `native` handler: class popped, statement still on the stack | 0x482e13 (`eax` = class, `esi` = the exec object) |
+| Return address of the script's own loop, read at `[[ebp]+4]` at the breakpoint | 0x49c90a |
+| Right after the `native` handler returns, for results | 0x4980fb (`edi` = the value stack) |
+| `message` handler (a breakpoint here marks each message) | 0x484f50 |
+
+The spec for this build:
+
+```json
+{
+  "name": "kanoseka 1.0.0.0 (2019)",
+  "sha256": "326974a0ae9d52dc1ff624d0ffeb36f6dccd7ee34932b1c306fb9007bd5b41ff",
+  "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
+  "breakpoints": [
+    {"at": "0x482e13", "stack": true, "only": {"read": "[[ebp]+4]", "is": ["0x49c90a"]},
+     "call": {"read": "eax", "names": {
+      "1": "Select", "2": "MesWnd", "3": "Shake", "10": "Font", "11": "Value", "12": "Mouse",
+      "13": "Anime", "14": "Flag", "15": "Music", "16": "Effect", "17": "HEffect", "18": "Voice",
+      "19": "Sprite", "20": "Screen", "21": "Script", "22": "BackLog", "23": "Movie", "24": "OneMes",
+      "25": "Xml", "26": "Ui", "27": "Save", "28": "Wait", "29": "Game"}}},
+    {"at": "0x4980fb", "result": true, "vector": "edi", "only": {"read": "[ebp+4]", "is": ["0x49c90a"]}},
+    {"at": "0x484f50", "call": "message"}
+  ]
+}
+```
+
 ## Install file and saves
 
-`apeiria.exe` reads `apeiria_inst.xml` from `AppData\Roaming\SilkysPlus\apeiria` and stops at once if `InstallPath` there is not set; its saves and settings go to the `Save` folder next to it. `casablanca.exe` reads `casablanca_inst.xml` from `AppData\Roaming\SilkysPlus\casablanca` in the same way, and its settings and saves are in the `Save` folder next to it too (settings file `Save\casablanca.xml`). `kotonatsu.exe` reads `kotonatsu_inst.xml` from `AppData\Roaming\SilkysPlus\kotonatsu`, with its settings and saves in the `Save` folder next to it. With every bit of `onemes.dat` there set, holding Ctrl skips the story to the place to trace.
+`apeiria.exe` reads `apeiria_inst.xml` from `AppData\Roaming\SilkysPlus\apeiria` and stops at once if `InstallPath` there is not set; its saves and settings go to the `Save` folder next to it. `casablanca.exe` reads `casablanca_inst.xml` from `AppData\Roaming\SilkysPlus\casablanca` in the same way, and its settings and saves are in the `Save` folder next to it too (settings file `Save\casablanca.xml`). `kotonatsu.exe` reads `kotonatsu_inst.xml` from `AppData\Roaming\SilkysPlus\kotonatsu`, with its settings and saves in the `Save` folder next to it, and `kanoseka.exe` does the same with `kanoseka_inst.xml` in `AppData\Roaming\SilkysPlus\kanoseka`. With every bit of `onemes.dat` there set, holding Ctrl skips the story to the place to trace.
 
 ## Games
 
 - [景の海のアペイリア](../games/apeiria.md)
 - [景の海のアペイリア ～カサブランカの騎士～](../games/casablanca.md)
 - [言の葉舞い散る夏の風鈴](../games/kotonatsu.md)
+- [缶詰少女ノ終末世界](../games/kanoseka.md)
 - [きまぐれテンプテーション](../games/kimaten1.md)
 - [なないろリンカネーション](../games/nanairo.md)
 - [バタフライシーカー](../games/butterflyseeker.md)

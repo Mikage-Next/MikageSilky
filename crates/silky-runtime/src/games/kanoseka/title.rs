@@ -174,6 +174,9 @@ pub struct Title {
     extras: bool,
     /// 戻る was clicked: it falls looking pressed.
     back_pressed: bool,
+    /// The entry last clicked: it looks pressed until the pointer leaves it,
+    /// and under the question it brings up.
+    pub clicked: Option<usize>,
     falls: [Fall; 10],
     /// When the rows were last sent, and the last tick.
     sent: u64,
@@ -188,6 +191,7 @@ impl Title {
         let mut t = Self {
             extras,
             back_pressed: false,
+            clicked: None,
             falls: [STILL; 10],
             sent: clock,
             ticked: clock,
@@ -280,7 +284,7 @@ impl Title {
         if !ui.enabled(b) {
             GREY
         } else if row(self.extras).contains(&i) {
-            ui.state(b, true, false) as u32
+            ui.state(b, true, self.clicked == Some(entry)) as u32
         } else if entry == title::BACK && self.back_pressed {
             PRESSED
         } else {

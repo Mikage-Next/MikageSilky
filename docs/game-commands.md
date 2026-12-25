@@ -280,3 +280,27 @@ This game runs 景の海のアペイリア's commands (`games/apeiria/commands.r
 | `2014.0`, `2014.1` | | Timed sequence of pictures, lines and voices; waits. Drop it | Read |
 
 With the scene-skip setting on, `993` (but for `993.1`), `1001`, `1002`, `2010` to `2013` and `2014.0` do nothing.
+
+## 缶詰少女ノ終末世界
+
+This game runs 景の海のアペイリア's commands (`games/apeiria/commands.rs`, described on [its page](games/apeiria.md)). The ones below are its own or differ (`games/kanoseka/`, and `games/apeiria/commands.rs` for `961` and `993`). See [games/kanoseka.md](games/kanoseka.md).
+
+| Call | Returns | Does | Source |
+| --- | --- | --- | --- |
+| `10.10` | | Clears the window's text. No script uses it | Read |
+| `12.12` | | A layer of the picture, as `12.1` | Read |
+| `30` to `32` | As Apeiria's | CG, scene and music modes, with this game's screens | Read |
+| `33.0`, `33.1(...)`, `33.2`, `33.3` | | Handwriting: an empty sheet, write a line through a rule (waits), fade it away, wipe it away | Read |
+| `110(page)` | 1 new game, 257 to 259 CG, scene, music | Title menu | Read |
+| `961.3`, `961.4(channel)` | | Stop all long voices; fade one out | Read, fade time a guess |
+| `989.0` to `989.2` | | Spiral twist of the background; waits | Read |
+| `990(ending)` | 0 when the roll runs to its end, 1 when cut | Staff roll, 90 s, ending 0 to 3 | Read |
+| `993` | | Screen shake with the steps of 言の葉舞い散る夏の風鈴 | Read |
+| `1001.0(kind)`, `1001.1`, `1001.2` | | Effect over the background, kind 0 to 16; stop; let the cycle finish, then stop | Read |
+| `1002.0(kind)` | | Text written out, kind 0 to 2; waits | Read |
+| `1002.1`, `1002.2` | | The screen goes off like a television; the turning picture of `1001.0(0)` settles; waits | Read |
+| `1002.3(from, to, frames)` | | Mosaic; waits | Read |
+| `1002.4` to `1002.8` | | Loading picture, glitch, random backgrounds, ripples, titles over four pictures; waits | Read |
+| `1005.0`, `1005.1` | | Zoom and white flash, as Apeiria's; with 1 the white stays | Read |
+
+With the scene-skip setting on, `33`, `989`, `1001` and `1002` do nothing.

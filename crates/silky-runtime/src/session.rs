@@ -4767,6 +4767,7 @@ impl Session {
         }
         self.koto_title_tick(before);
         self.kano_title_tick();
+        let heard = self.kano_track_heard();
         if let Some(Screen::Extras(e)) = &mut self.screen {
             if let Some((scene, _)) = e.ap.preview {
                 if crate::games::apeiria::omake::animates(e.ap.t, scene)
@@ -4776,7 +4777,7 @@ impl Session {
                 }
             }
             if e.playing.is_some() && before / 250 != self.ui.clock / 250 {
-                if !self.rt.audio.is_playing(Bus::Music, 0) {
+                if !heard {
                     e.playing = None;
                 }
                 self.frame = None;

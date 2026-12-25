@@ -19,6 +19,7 @@ mod sound;
 use crate::games::apeiria::system::tables::{Layout, Voice};
 use crate::games::apeiria::system::{LogScreen, Page, Tables};
 use crate::screens::Action;
+use crate::ui::Button;
 
 /// What only these pages keep, beside the family's page state.
 pub(crate) struct State {
@@ -33,6 +34,9 @@ pub(crate) struct State {
     pub from: Page,
     /// What is asked once the pages are gone (title, quit).
     pub after: Option<Action>,
+    /// The control last clicked. It looks pressed until the pointer leaves
+    /// it, and under a dialog, whose own buttons then have the pointer.
+    pub clicked: Option<Button>,
 }
 
 impl Default for State {
@@ -43,6 +47,7 @@ impl Default for State {
             anchor: 0,
             from: Page::Config,
             after: None,
+            clicked: None,
         }
     }
 }

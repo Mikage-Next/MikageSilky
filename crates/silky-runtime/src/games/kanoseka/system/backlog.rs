@@ -78,8 +78,8 @@ pub fn enabled(back: usize, log: &[LogEntry], id: i32) -> bool {
 
 /// The text's left, the top of a row's first line, from line to line, and
 /// the baseline in a line.
-const TEXT_X: f32 = 136.0;
-const TEXT_TOP: f32 = 34.0;
+const TEXT_X: f32 = 137.0;
+const TEXT_TOP: f32 = 41.0;
 const LINE: f32 = 36.0;
 const BASELINE: f32 = 22.0;
 const SIZE: f32 = 24.0;
@@ -142,7 +142,9 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Opti
         let on = enabled(s.back, log, id);
         let chosen = id == ids::PLAY_MARKED && d.marked_playing;
         let state = button_row(d.ui, id, on, chosen);
-        let (x, y) = (a.left, a.top);
+        // The hit areas of the rows are 208 apart, a pixel more than the rows.
+        let row = if id < ids::UP { id & 0xff } else { 0 };
+        let (x, y) = (a.left, a.top - row);
         match id {
             // Each row's text has its area too: the voice button is the
             // smaller one.

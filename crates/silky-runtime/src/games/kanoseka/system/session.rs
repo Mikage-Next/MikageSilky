@@ -100,6 +100,15 @@ fn shown(anim: Option<(AnimKind, f32)>, page: Page, from: Page) -> Shown {
     }
 }
 
+/// Whether a control is an arrow of a list.
+fn arrow(page: Page, id: i32) -> bool {
+    match page {
+        Page::Save | Page::Load => matches!(id, saveload::ids::UP | saveload::ids::DOWN),
+        Page::Log => matches!(id, backlog::ids::UP | backlog::ids::DOWN),
+        _ => false,
+    }
+}
+
 impl Session {
     pub(crate) fn kanoseka_screens(&self) -> bool {
         self.ap_system
@@ -283,6 +292,7 @@ impl Session {
         if m.anim.is_some() {
             return Ok(());
         }
+        m.kn.clicked = Some(Button::Screen(id));
         let page = m.page;
         if id >= menu::ids::CONFIG {
             if id == menu::ids::BACK {
@@ -600,14 +610,18 @@ impl Session {
             false => None,
         };
         let len = self.log.len();
-        let hover = self.ui.hover.is_some();
+        let hovered = self.ui.hover;
+        let asking = self.dialog.is_some();
         let st = &self.rt.system.settings;
         let (typewriter, speed) = (st.typewriter, st.text_speed);
         let Some(Screen::FamilyMenu(m)) = &mut self.screen else {
             return Ok(());
         };
-        if hover {
+        if hovered.is_some() {
             m.kn.title_help = false;
+        }
+        if !asking && hovered != m.kn.clicked {
+            m.kn.clicked = None;
         }
         let Some(anim) = m.anim else {
             if m.page == Page::Config {
@@ -643,6 +657,9 @@ impl Session {
         if anim.kind == AnimKind::Close {
             let after = self.kn_menu().and_then(|m| m.kn.after.take());
             self.finish_close();
+            // What lies under the pointer lights up without its moving.
+            let (x, y) = self.ui.pointer;
+            self.ui.hover = self.hit(x, y);
             if let Some(action) = after {
                 self.ask(action)?;
             }
@@ -656,14 +673,19 @@ impl Session {
     pub(crate) fn kn_frame(&mut self) -> Result<Canvas> {
         let under = self.game_frame()?;
         let mut ui = self.ui.clone();
-        // The dialog is up: the screen under it shows no hover.
-        if self.dialog.is_some() {
-            ui.hover = None;
-            ui.pressed = None;
-        }
         let Some(Screen::FamilyMenu(m)) = &self.screen else {
             return Ok(under);
         };
+        if self.dialog.is_some() {
+            ui.hover = m.kn.clicked;
+        }
+        if m.kn.clicked.is_some() && ui.hover == m.kn.clicked {
+            // The arrows of the lists are the exception: they go dark.
+            match m.kn.clicked {
+                Some(Button::Screen(id)) if arrow(m.page, id) => ui.unlit = ui.hover,
+                clicked => ui.pressed = clicked,
+            }
+        }
         let gate = self.family_gate(m.from_title);
         let marked = match self.playing_marked {
             true => self.kn_marked_playing(),

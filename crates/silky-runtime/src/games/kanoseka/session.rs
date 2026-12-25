@@ -3,9 +3,11 @@
 use silky_format::game::Title as Game;
 
 use super::title::{self, Title};
+use crate::audio::Bus;
 use crate::games::apeiria::keys::Arrow;
 use crate::session::Session;
 use crate::ui::title::{BACK, EXTRAS};
+use crate::ui::Button;
 
 impl Session {
     /// The script put the title menu up.
@@ -29,6 +31,13 @@ impl Session {
     pub(crate) fn kano_title_tick(&mut self) {
         if self.ui.title.is_none() {
             return;
+        }
+        let (hover, asking) = (self.ui.hover, self.dialog.is_some());
+        if let Some(k) = &mut self.ui.kano {
+            if !asking && k.clicked.is_some_and(|e| hover != Some(Button::Title(e))) {
+                k.clicked = None;
+                self.frame = None;
+            }
         }
         let clock = self.ui.clock;
         if self.ui.kano.as_mut().is_some_and(|k| k.advance(clock)) {
@@ -57,6 +66,9 @@ impl Session {
         }
         // A missing sound only leaves the click silent.
         let _ = self.rt.play_sound(title::OK_SOUND);
+        if let Some(k) = &mut self.ui.kano {
+            k.clicked = Some(entry);
+        }
         if entry != EXTRAS && entry != BACK {
             return false;
         }
@@ -73,6 +85,14 @@ impl Session {
         let _ = self.rt.play_sound(title::CANCEL_SOUND);
         self.kano_toggle(false);
         true
+    }
+
+    /// Whether the music mode's picked track still counts as heard. Without a
+    /// sound device nothing is heard: this game's pick then stays until a
+    /// click stops it, as if the track ran on.
+    pub(crate) fn kano_track_heard(&self) -> bool {
+        self.rt.audio.is_playing(Bus::Music, 0)
+            || (!self.rt.audio.enabled() && self.rt.assets.game().title == Game::Kanoseka)
     }
 
     /// The page the scene mode comes back to.
