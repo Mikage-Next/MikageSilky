@@ -174,7 +174,7 @@ impl Panels {
     }
 
     /// Ends the fades that the script waits for.
-    pub fn finish(&mut self) {
+    pub fn finish_waited(&mut self) {
         if let Some(s) = &mut self.swarm {
             s.end_change();
         }
@@ -196,13 +196,18 @@ impl Panels {
         if let Some(a) = &mut self.board_anim {
             a.ms = a.length_ms();
         }
-        if let Some(b) = &mut self.battle {
-            b.finish();
-        }
         if let Some(d) = &mut self.dna {
             d.alpha.ms = d.alpha.length_ms();
         }
         self.settle();
+    }
+
+    /// Ends every change under way, the gauges' too.
+    pub fn finish(&mut self) {
+        if let Some(b) = &mut self.battle {
+            b.finish();
+        }
+        self.finish_waited();
     }
 
     /// A picture that came takes the screen's place; a screen that went
@@ -937,8 +942,9 @@ pub struct Battle {
     pub hp: [i32; 5],
     /// Which gauges have slid in.
     pub shown: [bool; 5],
-    /// Steps queued with sub 4 for sub 9: (kind, gauge, value); kind 0
-    /// slides a gauge in, 1 out, 2 moves its HP to the value, 3 waits.
+    /// Steps queued with sub 4: (kind, gauge, value); kind 0 slides a gauge
+    /// in, 1 out, 2 moves its HP to the value, 3 waits that long. The first
+    /// starts once its gauge has nothing else to do; sub 9 ends them all.
     pub queue: Vec<(i32, i32, i32)>,
     /// HP changing over time (sub 6), until done or stopped (sub 7).
     pub drains: Vec<Drain>,
@@ -949,6 +955,8 @@ pub struct Battle {
     /// Gauges shaking as their HP drops: how hard (0 to 2) and the
     /// frame.
     pub shakes: [Option<(usize, i32)>; 5],
+    /// Until when a queued step has a gauge wait.
+    pub waits: [Option<u64>; 5],
     /// Frame of the clock last stepped.
     pub frame: Option<u64>,
 }
@@ -989,6 +997,8 @@ pub const GAUGE_IN: i32 = 8;
 pub const GAUGE_OUT: i32 = -424;
 /// Frames of a slide (subs 1 and 2) and of an HP move (sub 3).
 pub const SLIDE_FRAMES: i32 = 16;
+/// Frames of a queued slide.
+const QUEUED_SLIDE_FRAMES: i32 = 12;
 pub const HP_FRAMES: i32 = 128;
 /// A gauge whose HP drops shakes for 16 frames, going round these four
 /// offsets: by 2 pixels for a drop up to 20, 8 up to 40, 16 above.
@@ -1026,6 +1036,7 @@ impl Default for Battle {
             slides: [None; 5],
             hp_moves: [None; 5],
             shakes: [None; 5],
+            waits: [None; 5],
             frame: None,
         }
     }
@@ -1143,10 +1154,49 @@ impl Battle {
         self.shown[i] = true;
     }
 
+    /// Whether gauge `i` slides, shakes, waits or changes its HP now.
+    fn busy(&self, i: usize) -> bool {
+        self.slides[i].is_some()
+            || self.hp_moves[i].is_some()
+            || self.shakes[i].is_some()
+            || self.waits[i].is_some()
+    }
+
+    /// Starts the first queued step at clock time `now` if its gauge is
+    /// free.
+    fn start_queued(&mut self, now: u64) {
+        let Some(&(kind, gauge, value)) = self.queue.first() else {
+            return;
+        };
+        let Some(i) = usize::try_from(gauge).ok().filter(|i| *i < 5) else {
+            self.queue.remove(0);
+            return;
+        };
+        if self.busy(i) {
+            return;
+        }
+        self.queue.remove(0);
+        match kind {
+            0 | 1 => {
+                let from = self.x(i).unwrap_or(GAUGE_OUT);
+                let to = if kind == 0 { GAUGE_IN } else { GAUGE_OUT };
+                self.slides[i] = Some(Slide::new(from, to, QUEUED_SLIDE_FRAMES));
+                self.shown[i] = true;
+            }
+            2 => self.start_hp_move(i, value),
+            3 => self.waits[i] = Some(now + value.max(0) as u64),
+            _ => {}
+        }
+    }
+
     /// Moves gauge `i`'s HP to `hp` over [`HP_FRAMES`] frames, dropping
     /// the queued HP moves of it; a drop shakes the gauge.
     pub fn move_hp(&mut self, i: usize, hp: i32) {
         self.queue.retain(|&(k, g, _)| !(k == 2 && g == i as i32));
+        self.start_hp_move(i, hp);
+    }
+
+    fn start_hp_move(&mut self, i: usize, hp: i32) {
         let drop = self.hp[i] - hp;
         if drop > 0 {
             let kind = if drop > 40 {
@@ -1173,16 +1223,16 @@ impl Battle {
         let last = *self.frame.get_or_insert(frame);
         self.frame = Some(frame);
         let mut moved = false;
-        for _ in last..frame {
-            let idle = self
-                .slides
-                .iter()
-                .chain(&self.hp_moves)
-                .all(Option::is_none);
-            if idle && self.shakes.iter().all(Option::is_none) {
+        for frame in last + 1..=frame {
+            let now = frame * TICK_MS;
+            self.start_queued(now);
+            if self.queue.is_empty() && !(0..5).any(|i| self.busy(i)) {
                 break;
             }
             for i in 0..5 {
+                if self.waits[i].is_some_and(|until| now >= until) {
+                    self.waits[i] = None;
+                }
                 if let Some((_, f)) = &mut self.shakes[i] {
                     *f += 1;
                     moved = true;
@@ -1221,10 +1271,11 @@ impl Battle {
                 self.hp[i] = m.to;
             }
             self.shakes[i] = None;
+            self.waits[i] = None;
         }
     }
 
-    /// Carries out the queued steps (sub 9).
+    /// Ends the queued steps at once (sub 9).
     pub fn run(&mut self) {
         if !self.queue.is_empty() {
             self.finish();
@@ -1246,6 +1297,22 @@ impl Battle {
 #[cfg(test)]
 mod drain_tests {
     use super::*;
+
+    #[test]
+    fn queued_steps_run_one_after_the_other() {
+        let mut b = Battle::default();
+        b.queue = vec![(0, 0, 0), (2, 0, 60), (3, 0, 1000), (1, 0, 0)];
+        b.step(0);
+        let mut at = |frames: u64| {
+            b.step(frames * TICK_MS);
+            (b.x(0), b.hp[0], b.queue.len())
+        };
+        assert_eq!(at(1).2, 3);
+        assert_eq!(at(14), (Some(GAUGE_IN), 100, 2));
+        assert_eq!(at(143), (Some(GAUGE_IN), 60, 1));
+        assert_eq!(at(200), (Some(GAUGE_IN), 60, 1));
+        assert_eq!(at(230).0, None);
+    }
 
     #[test]
     fn drains_until_one() {

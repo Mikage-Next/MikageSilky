@@ -500,7 +500,8 @@ impl Runtime {
                     b.hp[i] = c.int(0);
                 }
             }
-            // (value, gauge, kind): queues a step for sub 9.
+            // (value, gauge, kind): queues a step (see
+            // [`super::panels::Battle::queue`]).
             (4, 3) => {
                 if let Some(b) = battle {
                     b.queue.push((c.int(2), c.int(1), c.int(0)));
@@ -536,10 +537,10 @@ impl Runtime {
                 }
             }
             (10, 0) => *battle = None,
-            // Queues the top gauge flickering, ending full.
+            // Queues the top gauge going empty and full 50 times.
             (11, 0) => {
                 if let Some(b) = battle {
-                    b.queue.push((2, 0, 100));
+                    b.queue.extend((0..100).map(|n| (2, 0, 100 * (n & 1))));
                 }
             }
             _ => return None,

@@ -145,7 +145,7 @@ Its screen goes into the background, the monitor over it; the system window at (
 
 ### HP gauges (`Game.1015`)
 
-- Five gauges cut from `hp.akb`: green from half, orange from a tenth, red below, a skull at 0. Steps queued with sub 4 run with sub 9.
+- Five gauges cut from `hp.akb`: green from half, orange from a tenth, red below, a skull at 0. Sub 4 queues steps (slide in or out over 12 frames, move HP, wait), each starting once the gauge is free; sub 9 ends them all at once. Sub 11 queues the top gauge going empty and full 50 times.
 - Slide in to x = 8 (sub 1) or out to x = -424 (sub 2) over 16 frames; sub 3 moves HP over 128 frames; the script goes on meanwhile.
 - A gauge whose HP drops shakes for 16 frames, going right, down, left, up by 2 pixels (drop up to 20), 8 (up to 40) or 16.
 - Sub 6 (id, interval, count, delta, gauge) moves a gauge's HP by delta every interval ms, count times, kept between 1 and 100, ending at 1; sub 7 (id, gauge) stops it.

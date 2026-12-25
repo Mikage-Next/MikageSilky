@@ -190,6 +190,8 @@ pub(crate) struct Busy {
     /// A blocking animation wait: skip mode does not end it, and a click
     /// ends it only when it is a key wait.
     hold: bool,
+    /// A click, a key or the skip mode ended the wait early.
+    cut: bool,
 }
 
 impl Busy {
@@ -827,6 +829,7 @@ impl Session {
                             ui_fade,
                             key_wait: std::mem::take(&mut self.rt.k1_keywait),
                             hold: std::mem::take(&mut self.rt.k1_hold),
+                            cut: false,
                         });
                         self.state = State::Busy;
                         break;
@@ -842,6 +845,7 @@ impl Session {
                             ui_fade: None,
                             key_wait: false,
                             hold: false,
+                            cut: false,
                         });
                         self.state = State::Busy;
                         break;
@@ -1215,10 +1219,28 @@ impl Session {
         if busy.is_some() && self.state == State::Busy {
             // Effects the script waited for end with the wait.
             self.rt.scene.effects.settle();
+            if busy.is_some_and(|b| b.cut) {
+                self.finish_panels();
+            }
             self.take_painted();
             self.run()?;
         }
         Ok(())
+    }
+
+    /// The hologram's, the panels' and the mail panel's changes, cut short
+    /// with the wait for them, stand at their ends.
+    fn finish_panels(&mut self) {
+        let scene = &mut self.rt.scene;
+        if let Some(holo) = &mut scene.holo {
+            holo.finish();
+        }
+        scene.panels.finish_waited();
+        if scene.mail.as_mut().is_some_and(|m| m.finish()) {
+            scene.mail = None;
+        }
+        self.base = None;
+        self.frame = None;
     }
 
     /// Moves what the effects drew into the background to the scene.
@@ -1926,6 +1948,7 @@ impl Session {
                     && !self.rt.roll_locked
                     && !self.rt.rolling()
                 {
+                    b.cut |= b.elapsed < b.ms;
                     b.elapsed = b.ms;
                 }
             }
@@ -1986,6 +2009,7 @@ impl Session {
         if !self.rt.roll_locked && !late {
             if let Some(b) = &mut self.busy {
                 self.rt.cut_roll(b.elapsed);
+                b.cut |= b.elapsed < b.ms;
                 b.elapsed = b.ms;
             }
         }
@@ -3992,6 +4016,7 @@ impl Session {
         // Enter, Ctrl and the left button alike).
         if self.state == State::Busy {
             if let Some(b) = self.busy.as_mut().filter(|b| b.key_wait) {
+                b.cut |= b.elapsed < b.ms;
                 b.elapsed = b.ms;
                 return Ok(());
             }
@@ -4767,6 +4792,7 @@ impl Session {
                     && !self.rt.roll_locked
                     && !self.rt.rolling()
                 {
+                    b.cut |= b.elapsed < b.ms;
                     b.elapsed = b.ms;
                 }
                 let step = left.min(b.ms - b.elapsed.min(b.ms));
@@ -5369,6 +5395,7 @@ mod k1_wait_tests {
             ui_fade: None,
             key_wait,
             hold,
+            cut: false,
         }
     }
 
