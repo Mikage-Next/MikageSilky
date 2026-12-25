@@ -639,7 +639,7 @@ const CLOSE_AREA_TOP: i32 = 500;
 /// Buttons of the bar of ふゆから、くるる。 and the ring of
 /// 景の海のアペイリア by place; three do other
 /// things than their ids say elsewhere.
-fn bar_button(area: i32) -> i32 {
+pub(crate) fn bar_button(area: i32) -> i32 {
     match area {
         4 => bar::LOOP_VOICE,
         5 => bar::NEXT_CHOICE,
@@ -649,7 +649,7 @@ fn bar_button(area: i32) -> i32 {
 }
 
 /// Whether a button of that bar shows a mode that is on.
-fn bar_active(ui: &Ui, id: i32) -> bool {
+pub(crate) fn bar_active(ui: &Ui, id: i32) -> bool {
     match id {
         bar::AUTO => ui.auto,
         bar::SKIP => ui.skip && !ui.skip_all && !ui.jumping,
@@ -1150,7 +1150,7 @@ impl Ring {
             .shown(ui)
             .find(|(id, _, _)| ui.hover == Some(Button::Bar(*id)));
         if let (Some(tr), Some(&(id, area, _)), false) = (text, hover, turning) {
-            if let Some(line) = Self::help(id) {
+            if let Some(line) = bar_help(id) {
                 let place = match id == bar::HIDE {
                     true => BalloonPlace::Aside,
                     false => BalloonPlace::Over,
@@ -1160,26 +1160,27 @@ impl Ring {
         }
         Ok(())
     }
+}
 
-    /// The tooltip of a button.
-    fn help(id: i32) -> Option<&'static str> {
-        Some(match id {
-            bar::RING => "メニューの開閉をします",
-            bar::SAVE => "セーブ画面を開きます",
-            bar::LOAD => "ロード画面を開きます",
-            bar::QUICK_SAVE => "クイックセーブします",
-            bar::QUICK_LOAD => "クイックロードします",
-            bar::LOOP_VOICE => "音声をループ再生します",
-            bar::NEXT_CHOICE => "未読文章、選択肢又はシーンの\\始まりまでジャンプします",
-            bar::BACKLOG => "履歴を表示します",
-            bar::AUTO => "文章の自動再生を開始します",
-            bar::SKIP => "既読文章をスキップします",
-            bar::SKIP_ALL => "既読・未読両方スキップします",
-            bar::CONFIG => "環境設定を開きます",
-            bar::HIDE => "メッセージウィンドウを\\非表示にします",
-            _ => return None,
-        })
-    }
+/// The tooltip of a button of the family's games.
+pub(crate) fn bar_help(id: i32) -> Option<&'static str> {
+    Some(match id {
+        bar::RING => "メニューの開閉をします",
+        bar::SAVE => "セーブ画面を開きます",
+        bar::LOAD => "ロード画面を開きます",
+        bar::QUICK_SAVE => "クイックセーブします",
+        bar::QUICK_LOAD => "クイックロードします",
+        bar::LOOP_VOICE => "音声をループ再生します",
+        bar::NEXT_CHOICE => "未読文章、選択肢又はシーンの\\始まりまでジャンプします",
+        bar::BACKLOG => "履歴を表示します",
+        bar::AUTO => "文章の自動再生を開始します",
+        bar::SKIP => "既読文章をスキップします",
+        bar::SKIP_ALL => "既読・未読両方スキップします",
+        bar::CONFIG => "環境設定を開きます",
+        bar::NOTEBOOK => "捜査手帳を開きます",
+        bar::HIDE => "メッセージウィンドウを\\非表示にします",
+        _ => return None,
+    })
 }
 
 /// How 同級生 Remake's status plate and menu button show (see
@@ -1979,6 +1980,14 @@ const HELP_KOTONATSU: BalloonArt = BalloonArt {
     bold: true,
 };
 
+const HELP_BUTTERFLY: BalloonArt = BalloonArt {
+    sheet: (1280, 0),
+    step: 18,
+    point: (1310, 150, 30, 30),
+    side_point: None,
+    bold: true,
+};
+
 /// A tooltip balloon put together from the pieces on `message_p.akb`:
 /// 30 pixel corners, `art.step` pixel edges and middle, then the point. The pieces
 /// replace what is under them, as the engine composes the balloon on its
@@ -2067,6 +2076,22 @@ pub(crate) fn draw_family_help(
         _ => &HELP_APEIRIA,
     };
     draw_help_balloon(canvas, sheet, art, text, area, place, tr);
+}
+
+/// The tooltip of a button of バタフライシーカー's message window.
+pub(crate) fn draw_bar_balloon(
+    canvas: &mut Canvas,
+    sheet: &Arc<silky_format::akb::Image>,
+    text: &str,
+    area: Area,
+    aside: bool,
+    tr: &TextRenderer,
+) {
+    let place = match aside {
+        true => BalloonPlace::Aside,
+        false => BalloonPlace::Over,
+    };
+    draw_help_balloon(canvas, sheet, &HELP_BUTTERFLY, text, area, place, tr);
 }
 
 /// A tooltip balloon with its text, its point on the button.
@@ -2791,7 +2816,7 @@ impl Layout {
             return d.draw(canvas, assets, ui, help);
         }
         if let Some(b) = &self.bs {
-            return b.draw(canvas, assets, ui);
+            return b.draw(canvas, assets, ui, text.filter(|_| ui.tooltips));
         }
         let sheet = assets.image("message_p.akb")?;
         let old = assets.game().engine.profile.name == "engine-2021";

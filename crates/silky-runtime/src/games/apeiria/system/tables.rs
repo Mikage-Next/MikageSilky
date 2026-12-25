@@ -100,19 +100,18 @@ pub struct LogGeometry {
     pub line: f32,
 }
 
-pub struct Tables {
-    pub title: Title,
-    pub voices: &'static [Voice],
-    /// The sound page's samples of BGM, all voices, SE and H-scene SE.
-    pub samples: [&'static str; 4],
-    /// Message window colour (red, green, blue) and transparency, per cent.
-    pub window: [u8; 3],
-    pub alpha: u8,
-    /// BGM volume in per cent (the others are 100, SE and H-scene SE 90).
-    pub music: u8,
-    /// Byte flag that, when set, shows the last-but-four voice row; the
-    /// other layout (cover and areas) leaves that character out.
-    pub hidden_voice: Option<(usize, usize)>,
+/// How a game lays the screens out.
+pub enum Layout {
+    /// A column of buttons at the left of pages that scroll.
+    Column(ColumnArt),
+    /// バタフライシーカー: a row of buttons in a strip along the bottom, on
+    /// all pages and both backlogs, drawn by
+    /// [`crate::games::butterflyseeker::system`].
+    Strip,
+}
+
+/// Sheets, cells and places of the column layout.
+pub struct ColumnArt {
     /// Save screen sheet and background.
     pub save_sheet: &'static str,
     pub save_bg: &'static str,
@@ -127,12 +126,72 @@ pub struct Tables {
     pub log: LogGeometry,
 }
 
+pub struct Tables {
+    pub title: Title,
+    pub voices: &'static [Voice],
+    /// The sound page's samples of BGM, all voices, SE and H-scene SE.
+    pub samples: [&'static str; 4],
+    /// Message window colour (red, green, blue) and transparency, per cent.
+    pub window: [u8; 3],
+    pub alpha: u8,
+    /// BGM volume in per cent (the others are 100, SE and H-scene SE 90).
+    pub music: u8,
+    /// Byte flag that, when set, shows the last-but-four voice row; the
+    /// other layout (cover and areas) leaves that character out.
+    pub hidden_voice: Option<(usize, usize)>,
+    pub layout: Layout,
+}
+
 impl Tables {
     pub fn of(title: Title) -> Option<&'static Tables> {
         match title {
             Title::Kotonatsu => Some(&KOTONATSU),
             Title::Apeiria => Some(&APEIRIA),
+            Title::ButterflySeeker => Some(&BUTTERFLYSEEKER),
             _ => None,
+        }
+    }
+
+    /// The art of the column layout; `None` for the strip.
+    pub fn column(&self) -> Option<&ColumnArt> {
+        match &self.layout {
+            Layout::Column(art) => Some(art),
+            Layout::Strip => None,
+        }
+    }
+
+    pub fn strip(&self) -> bool {
+        matches!(self.layout, Layout::Strip)
+    }
+
+    /// Size of a save's thumbnail.
+    pub fn thumb(&self) -> (u32, u32) {
+        match self.strip() {
+            true => crate::games::butterflyseeker::system::saveload::THUMB,
+            false => super::saveload::THUMB,
+        }
+    }
+
+    /// The longest memo of a save, in bytes of Shift-JIS.
+    pub fn memo_bytes(&self) -> usize {
+        if self.strip() {
+            24
+        } else {
+            32
+        }
+    }
+
+    /// Rows and columns of the save list on screen.
+    pub fn grid(&self) -> super::saveload::Grid {
+        match self.strip() {
+            true => super::saveload::Grid {
+                rows: 4,
+                columns: 2,
+            },
+            false => super::saveload::Grid {
+                rows: 4,
+                columns: 1,
+            },
         }
     }
 
@@ -230,79 +289,81 @@ pub static KOTONATSU: Tables = Tables {
     alpha: 25,
     music: 75,
     hidden_voice: Some((1001, 7)),
-    save_sheet: "save_load_p.akb",
-    save_bg: "save_load_bg.akb",
-    sample_text_y: 456,
-    sample_box_y: 435,
-    effect_y: 784,
-    sound: SoundSheet {
-        knob_h: 40,
-        digit: (14, 20),
-        main_digits: [1015, 1029, 1043, 1060],
-        char_digits: [171, 185, 199, 216],
-        char_digits_up: 30,
-    },
-    dialog: DialogGeometry {
-        confirm_box: (565, 0, 505, 184),
-        confirm_at: (388, 207),
-        question_at: (461, 238),
-        note_box: (565, 184, 505, 264),
-        note_at: (388, 207),
-        note_question_at: (461, 238),
-    },
-    save: SaveGeometry {
-        date: Figures {
-            size: (16, 24),
-            zero: (808, 988),
-            advance: 16,
-            mark: (968, 988),
-            mark_width: 16,
-            mark_dx: 0,
-            mark_advance: 16,
+    layout: Layout::Column(ColumnArt {
+        save_sheet: "save_load_p.akb",
+        save_bg: "save_load_bg.akb",
+        sample_text_y: 456,
+        sample_box_y: 435,
+        effect_y: 784,
+        sound: SoundSheet {
+            knob_h: 40,
+            digit: (14, 20),
+            main_digits: [1015, 1029, 1043, 1060],
+            char_digits: [171, 185, 199, 216],
+            char_digits_up: 30,
         },
-        time: Figures {
-            size: (20, 28),
-            zero: (984, 988),
-            advance: 22,
-            mark: (1184, 988),
-            mark_width: 10,
-            mark_dx: 6,
-            mark_advance: 22,
+        dialog: DialogGeometry {
+            confirm_box: (565, 0, 505, 184),
+            confirm_at: (388, 207),
+            question_at: (461, 238),
+            note_box: (565, 184, 505, 264),
+            note_at: (388, 207),
+            note_question_at: (461, 238),
         },
-        small_date: Figures {
-            size: (9, 14),
-            zero: (808, 1028),
-            advance: 9,
-            mark: (898, 1028),
-            mark_width: 9,
-            mark_dx: 0,
-            mark_advance: 9,
+        save: SaveGeometry {
+            date: Figures {
+                size: (16, 24),
+                zero: (808, 988),
+                advance: 16,
+                mark: (968, 988),
+                mark_width: 16,
+                mark_dx: 0,
+                mark_advance: 16,
+            },
+            time: Figures {
+                size: (20, 28),
+                zero: (984, 988),
+                advance: 22,
+                mark: (1184, 988),
+                mark_width: 10,
+                mark_dx: 6,
+                mark_advance: 22,
+            },
+            small_date: Figures {
+                size: (9, 14),
+                zero: (808, 1028),
+                advance: 9,
+                mark: (898, 1028),
+                mark_width: 9,
+                mark_dx: 0,
+                mark_advance: 9,
+            },
+            small_time: Figures {
+                size: (12, 16),
+                zero: (808, 1012),
+                advance: 12,
+                mark: (928, 1012),
+                mark_width: 5,
+                mark_dx: 1,
+                mark_advance: 7,
+            },
+            row_time_x: 384,
+            box_date_x: [499, 904],
+            box_time_x: [576, 981],
+            quick_filled_x: 1210,
         },
-        small_time: Figures {
-            size: (12, 16),
-            zero: (808, 1012),
-            advance: 12,
-            mark: (928, 1012),
-            mark_width: 5,
-            mark_dx: 1,
-            mark_advance: 7,
+        log: LogGeometry {
+            voice: (82, 79, 94),
+            check_x: 112,
+            to_window: (1019, 92, 68, 94),
+            arrow_x: 1100,
+            arrow_y: [66, 624],
+            thumb: (1104, 521),
+            track: true,
+            text_top: 71.0,
+            line: 40.0,
         },
-        row_time_x: 384,
-        box_date_x: [499, 904],
-        box_time_x: [576, 981],
-        quick_filled_x: 1210,
-    },
-    log: LogGeometry {
-        voice: (82, 79, 94),
-        check_x: 112,
-        to_window: (1019, 92, 68, 94),
-        arrow_x: 1100,
-        arrow_y: [66, 624],
-        thumb: (1104, 521),
-        track: true,
-        text_top: 71.0,
-        line: 40.0,
-    },
+    }),
 };
 
 /// 景の海のアペイリア.
@@ -327,79 +388,102 @@ pub static APEIRIA: Tables = Tables {
     alpha: 30,
     music: 70,
     hidden_voice: None,
-    save_sheet: "save_p.akb",
-    save_bg: "save_load_bg.akb",
-    sample_text_y: 461,
-    sample_box_y: 441,
-    effect_y: 790,
-    sound: SoundSheet {
-        knob_h: 39,
-        digit: (13, 18),
-        main_digits: [1020, 1033, 1046, 1059],
-        char_digits: [174, 187, 200, 213],
-        char_digits_up: 32,
-    },
-    dialog: DialogGeometry {
-        confirm_box: (565, 0, 498, 212),
-        confirm_at: (391, 254),
-        question_at: (460, 301),
-        note_box: (565, 212, 498, 288),
-        note_at: (391, 185),
-        note_question_at: (460, 263),
-    },
-    save: SaveGeometry {
-        date: Figures {
-            size: (14, 22),
-            zero: (808, 988),
-            advance: 14,
-            mark: (948, 988),
-            mark_width: 14,
-            mark_dx: 0,
-            mark_advance: 14,
+    layout: Layout::Column(ColumnArt {
+        save_sheet: "save_p.akb",
+        save_bg: "save_load_bg.akb",
+        sample_text_y: 461,
+        sample_box_y: 441,
+        effect_y: 790,
+        sound: SoundSheet {
+            knob_h: 39,
+            digit: (13, 18),
+            main_digits: [1020, 1033, 1046, 1059],
+            char_digits: [174, 187, 200, 213],
+            char_digits_up: 32,
         },
-        time: Figures {
-            size: (17, 26),
-            zero: (962, 988),
-            advance: 18,
-            mark: (1132, 988),
-            mark_width: 7,
-            mark_dx: 6,
-            mark_advance: 18,
+        dialog: DialogGeometry {
+            confirm_box: (565, 0, 498, 212),
+            confirm_at: (391, 254),
+            question_at: (460, 301),
+            note_box: (565, 212, 498, 288),
+            note_at: (391, 185),
+            note_question_at: (460, 263),
         },
-        small_date: Figures {
-            size: (9, 14),
-            zero: (808, 1026),
-            advance: 9,
-            mark: (898, 1026),
-            mark_width: 9,
-            mark_dx: 0,
-            mark_advance: 9,
+        save: SaveGeometry {
+            date: Figures {
+                size: (14, 22),
+                zero: (808, 988),
+                advance: 14,
+                mark: (948, 988),
+                mark_width: 14,
+                mark_dx: 0,
+                mark_advance: 14,
+            },
+            time: Figures {
+                size: (17, 26),
+                zero: (962, 988),
+                advance: 18,
+                mark: (1132, 988),
+                mark_width: 7,
+                mark_dx: 6,
+                mark_advance: 18,
+            },
+            small_date: Figures {
+                size: (9, 14),
+                zero: (808, 1026),
+                advance: 9,
+                mark: (898, 1026),
+                mark_width: 9,
+                mark_dx: 0,
+                mark_advance: 9,
+            },
+            small_time: Figures {
+                size: (11, 16),
+                zero: (808, 1010),
+                advance: 11,
+                mark: (918, 1010),
+                mark_width: 6,
+                mark_dx: 2,
+                mark_advance: 10,
+            },
+            row_time_x: 358,
+            box_date_x: [481, 886],
+            box_time_x: [555, 960],
+            quick_filled_x: 0,
         },
-        small_time: Figures {
-            size: (11, 16),
-            zero: (808, 1010),
-            advance: 11,
-            mark: (918, 1010),
-            mark_width: 6,
-            mark_dx: 2,
-            mark_advance: 10,
+        log: LogGeometry {
+            voice: (81, 83, 86),
+            check_x: 107,
+            to_window: (1027, 88, 76, 86),
+            arrow_x: 1105,
+            arrow_y: [59, 617],
+            thumb: (1109, 515),
+            track: false,
+            text_top: 73.0,
+            line: 42.0,
         },
-        row_time_x: 358,
-        box_date_x: [481, 886],
-        box_time_x: [555, 960],
-        quick_filled_x: 0,
-    },
-    log: LogGeometry {
-        voice: (81, 83, 86),
-        check_x: 107,
-        to_window: (1027, 88, 76, 86),
-        arrow_x: 1105,
-        arrow_y: [59, 617],
-        thumb: (1109, 515),
-        track: false,
-        text_top: 73.0,
-        line: 42.0,
-    },
+    }),
+};
+
+/// バタフライシーカー.
+pub static BUTTERFLYSEEKER: Tables = Tables {
+    title: Title::ButterflySeeker,
+    voices: &[
+        voice!(b"a", "天童　優衣", "bs_a9999.ogg", 95, false),
+        voice!(b"d", "桐生　梓", "bs_d9999.ogg", 95, false),
+        voice!(b"b", "氷室　千歳", "bs_b9999.ogg", 95, false),
+        voice!(b"e", "九重　透子", "bs_e9999.ogg", 95, false),
+        voice!(b"c", "早乙女　羽矢", "bs_c9999.ogg", 95, false),
+        voice!(b"rfg", "その他男性", "bs_r9999.ogg", 95, true),
+        voice!(b"shi", "その他女性", "bs_s9999.ogg", 95, false),
+    ],
+    // The sound page has no row for the last one.
+    samples: ["bata_01.wav", "bs_a9998.ogg", "seg_001.wav", ""],
+    window: [0, 0, 0],
+    alpha: 50,
+    music: 75,
+    hidden_voice: None,
+    layout: Layout::Strip,
 };
 
 #[cfg(test)]
@@ -416,6 +500,9 @@ mod tests {
         assert_eq!(APEIRIA.voice_of("ap_m0001.ogg"), Some(10));
         assert_eq!(APEIRIA.voice_of("ap_s0001.ogg"), Some(11));
         assert_eq!(APEIRIA.voice_of("ap_q0001.ogg"), None);
+        assert_eq!(BUTTERFLYSEEKER.voice_of("bs_d0001.ogg"), Some(1));
+        assert_eq!(BUTTERFLYSEEKER.voice_of("bs_g0001.ogg"), Some(5));
+        assert_eq!(BUTTERFLYSEEKER.voice_of("bs_t0001.ogg"), None);
     }
 
     #[test]

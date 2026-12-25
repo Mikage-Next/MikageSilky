@@ -33,6 +33,8 @@ pub struct Gate {
     pub has_saves: bool,
     pub has_log: bool,
     pub from_title: bool,
+    /// バタフライシーカー: the player has the notebook.
+    pub notebook: bool,
 }
 
 impl Gate {
@@ -42,6 +44,7 @@ impl Gate {
             menu_ids::LOAD => self.has_saves,
             menu_ids::LOG => self.has_log,
             menu_ids::TITLE => !self.from_title,
+            menu_ids::NOTEBOOK => self.notebook,
             _ => true,
         }
     }
@@ -131,6 +134,7 @@ mod tests {
             has_saves: false,
             has_log: true,
             from_title: true,
+            notebook: false,
         };
         for id in [menu_ids::SAVE, menu_ids::LOAD, menu_ids::TITLE] {
             assert!(!g.enabled(id), "{id}");

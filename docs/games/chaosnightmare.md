@@ -45,6 +45,7 @@ Compared with the original under Wine over the whole story, from the title to th
 
 ## Not done yet
 
+- Its own save, load, settings and backlog screens: the buttons do nothing yet. The quick save and the auto save points work.
 - The mouse wheel and the arrow keys in the extras, as in the first game.
 - The slides are not shortened when `/Config/DisplayEffect/Speed` is 1.
 

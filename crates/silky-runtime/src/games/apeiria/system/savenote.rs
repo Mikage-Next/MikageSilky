@@ -1,20 +1,18 @@
-//! The save note: the dialog of a manual save has a field for a memo of up
-//! to [`MAX_BYTES`] Shift-JIS bytes. Also the confirmation box of the
-//! family, which the note's box replaces.
+//! The save note: the dialog of a manual save has a field for a memo.
+//! Also the confirmation box of the family, which the note's box replaces.
 
 use std::sync::Arc;
 
 use silky_format::akb::Image;
 use silky_format::area::Area;
 
-use super::{cell, Tables};
+use super::cell;
+use super::tables::DialogGeometry;
 use crate::canvas::Canvas;
 use crate::screens::{dialog_ids, question, Dialog};
 use crate::text::TextRenderer;
 use crate::ui::{Button, Ui};
 
-/// The longest memo, in bytes of Shift-JIS.
-pub const MAX_BYTES: usize = 32;
 /// The caret is on and off this long.
 pub const BLINK_MS: u64 = 300;
 
@@ -31,15 +29,15 @@ pub fn width(text: &str) -> usize {
     text.chars().map(units).sum()
 }
 
-/// Adds typed or committed text at the end while it fits; Backspace
+/// Adds typed or committed text at the end while it fits in `max` bytes; Backspace
 /// (`\u{8}`) takes off the last character, other control characters are
 /// ignored. Returns whether `text` changed.
-pub fn type_text(text: &mut String, input: &str) -> bool {
+pub fn type_text(text: &mut String, input: &str, max: usize) -> bool {
     let mut changed = false;
     for c in input.chars() {
         if c == '\u{8}' {
             changed |= text.pop().is_some();
-        } else if !c.is_control() && width(text) + units(c) <= MAX_BYTES {
+        } else if !c.is_control() && width(text) + units(c) <= max {
             text.push(c);
             changed = true;
         }
@@ -91,12 +89,11 @@ pub(crate) fn draw(
     canvas: &mut Canvas,
     sheet: &Arc<Image>,
     ui: &Ui,
-    tables: &Tables,
+    g: &DialogGeometry,
     d: &Dialog,
     areas: &[Area],
     text: Option<&TextRenderer>,
 ) {
-    let g = &tables.dialog;
     canvas.fill(0, 0, canvas.width, canvas.height, SHADE);
     let (bx, at, qat) = match d.commenting {
         true => (g.note_box, g.note_at, g.note_question_at),
@@ -150,10 +147,10 @@ mod tests {
     #[test]
     fn a_memo_takes_32_bytes() {
         let mut t = String::new();
-        assert!(type_text(&mut t, &"あ".repeat(20)));
+        assert!(type_text(&mut t, &"あ".repeat(20), 32));
         assert_eq!(width(&t), 32);
-        assert!(!type_text(&mut t, "a"));
-        assert!(type_text(&mut t, "\u{8}a\tbc"));
+        assert!(!type_text(&mut t, "a", 32));
+        assert!(type_text(&mut t, "\u{8}a\tbc", 32));
         assert_eq!(width(&t), 32);
         assert!(t.ends_with("あab"));
     }

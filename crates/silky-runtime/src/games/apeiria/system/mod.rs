@@ -37,6 +37,9 @@ pub mod menu_ids {
     pub const RESET: i32 = 3845;
     pub const TITLE: i32 = 3846;
     pub const BACK: i32 = 3847;
+    /// The strip of バタフライシーカー has two more.
+    pub const QUIT: i32 = 3848;
+    pub const NOTEBOOK: i32 = 3849;
 }
 
 /// Ids of the scroll bar of the settings and sound pages.
@@ -101,6 +104,7 @@ impl Anim {
 /// The settings, sound, save or load page that is up.
 pub struct MenuScreen {
     pub page: Page,
+    pub grid: saveload::Grid,
     pub opened: u64,
     /// Scroll of the settings or sound page in pixels.
     pub scroll: i32,
@@ -111,20 +115,27 @@ pub struct MenuScreen {
     pub from_title: bool,
     /// Control held down with the pointer: a slider or a scroll track.
     pub dragging: Option<i32>,
+    /// How far the pointer is from the middle of the held thumb.
+    pub grip: i32,
+    /// The change of page under way takes the frame out and in too.
+    pub frame_moves: bool,
     pub records: saveload::Records,
     pub anim: Option<Anim>,
 }
 
 impl MenuScreen {
-    pub fn new(page: Page, clock: u64, from_title: bool) -> Self {
+    pub fn new(page: Page, grid: saveload::Grid, clock: u64, from_title: bool) -> Self {
         Self {
             page,
+            grid,
             opened: clock,
             scroll: 0,
             top: 0,
             delete_mode: false,
             from_title,
             dragging: None,
+            grip: 0,
+            frame_moves: false,
             records: Default::default(),
             anim: Some(Anim {
                 kind: AnimKind::Open,
@@ -134,8 +145,15 @@ impl MenuScreen {
     }
 }
 
+/// How far back the strip layout's backlog goes.
+pub const STRIP_LOG: usize = 68;
+
 /// The backlog that is up.
 pub struct LogScreen {
+    /// Drawn on the strip layout.
+    pub strip: bool,
+    /// Messages on screen.
+    pub rows: usize,
     /// The window over the game picture, else the full screen.
     pub window: bool,
     /// How far back from the newest message.
@@ -151,8 +169,15 @@ pub struct LogScreen {
 }
 
 impl LogScreen {
-    pub fn new(window: bool, clock: u64) -> Self {
+    pub fn new(window: bool, strip: bool, clock: u64) -> Self {
+        let rows = match (window, strip) {
+            (true, _) => 1,
+            (false, true) => 4,
+            (false, false) => backlog::ROWS,
+        };
         Self {
+            strip,
+            rows,
             window,
             back: 0,
             hidden: false,
@@ -161,15 +186,24 @@ impl LogScreen {
             playing: None,
         }
     }
+
+    /// The furthest back a log of `len` messages goes. The strip layout
+    /// scrolls past a short one, to empty rows.
+    pub fn max_back(&self, len: usize) -> usize {
+        match self.strip {
+            true => STRIP_LOG,
+            false => backlog::max_back(self.rows, len),
+        }
+    }
 }
 
 /// The layouts of the screens.
 pub struct System {
     pub tables: &'static Tables,
-    config: Vec<Area>,
-    sound: Vec<Area>,
+    pub(crate) config: Vec<Area>,
+    pub(crate) sound: Vec<Area>,
     /// The sound page without the hidden character.
-    sound_short: Vec<Area>,
+    pub(crate) sound_short: Vec<Area>,
     pub(crate) save_load: Vec<Area>,
     pub(crate) backlog: Vec<Area>,
     pub(crate) window_log: Vec<Area>,
@@ -179,6 +213,9 @@ impl System {
     /// `None` for a game whose screens this module does not draw.
     pub fn load(assets: &Assets) -> Option<Self> {
         let tables = Tables::of(assets.game().title)?;
+        if tables.strip() {
+            return Some(crate::games::butterflyseeker::system::load(assets, tables));
+        }
         let config = area_file(assets, "config00.area");
         let sound = area_file(assets, "config01.area");
         let short = area_file(assets, "config01_02.area");

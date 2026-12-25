@@ -22,14 +22,20 @@ pub const MANUAL: usize = 100;
 pub const QUICK: usize = 10;
 pub const AUTO: usize = 10;
 pub const TOTAL: usize = MANUAL + QUICK + AUTO;
-/// Rows on screen.
-pub const ROWS: usize = 4;
+/// The rows on screen and the entries in each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grid {
+    pub rows: usize,
+    pub columns: usize,
+}
+
 /// Size of a thumbnail in the list.
 pub const THUMB: (u32, u32) = (190, 106);
 
 pub mod ids {
-    /// Rows `0..4`.
+    /// The entries on screen, from 0.
     pub const ROW: i32 = 0;
+    pub const LAST_ROW: i32 = 255;
     pub const QUICK_BOX: i32 = 256;
     pub const AUTO_BOX: i32 = 257;
     /// Twelve jumps: to each ten of the manual saves, the quick and the
@@ -54,7 +60,7 @@ pub fn slot_name(i: usize) -> String {
 }
 
 /// The list entry's number within its kind, from 1.
-fn number(i: usize) -> usize {
+pub(crate) fn number(i: usize) -> usize {
     match i {
         _ if i < MANUAL => i + 1,
         _ if i < MANUAL + QUICK => i + 1 - MANUAL,
@@ -123,19 +129,24 @@ impl Records {
 }
 
 /// The last first-row of a list: the save page lists the manual saves only.
-pub fn max_top(saving: bool) -> usize {
-    match saving {
-        true => MANUAL - ROWS,
-        false => TOTAL - ROWS,
-    }
+pub fn max_top(g: Grid, saving: bool) -> usize {
+    (if saving { MANUAL } else { TOTAL }) / g.columns - g.rows
+}
+
+/// The first row the list opens with, the newest manual save in view.
+pub fn open_top(g: Grid, saving: bool, newest: Option<usize>) -> usize {
+    let row = newest.unwrap_or(0) / g.columns;
+    // The list of two columns has a row or two before it.
+    let before = if g.columns > 1 { 2 } else { 0 };
+    row.saturating_sub(before).min(max_top(g, saving))
 }
 
 /// The first row a jump goes to; the quick and auto jumps are off while
 /// saving.
-pub fn jump_top(k: usize, saving: bool) -> Option<usize> {
+pub fn jump_top(g: Grid, k: usize, saving: bool) -> Option<usize> {
     match k {
-        0..=9 => Some((10 * k).min(max_top(saving))),
-        10 | 11 if !saving => Some(MANUAL + 10 * (k - 10)),
+        0..=9 => Some((10 * k / g.columns).min(max_top(g, saving))),
+        10 | 11 if !saving => Some((MANUAL + 10 * (k - 10)) / g.columns),
         _ => None,
     }
 }
@@ -143,13 +154,14 @@ pub fn jump_top(k: usize, saving: bool) -> Option<usize> {
 /// What the page is showing.
 #[derive(Debug, Clone, Copy)]
 pub struct View {
+    pub grid: Grid,
     pub saving: bool,
     pub delete_mode: bool,
     pub top: usize,
 }
 
 /// The entry of the quick or auto box.
-fn box_entry(id: i32) -> usize {
+pub(crate) fn box_entry(id: i32) -> usize {
     match id {
         ids::QUICK_BOX => MANUAL,
         _ => MANUAL + QUICK,
@@ -162,7 +174,7 @@ pub fn entry(v: View, id: i32) -> Option<usize> {
         ids::QUICK_BOX | ids::AUTO_BOX => Some(box_entry(id)),
         _ => {
             let row = usize::try_from(id - ids::ROW).ok()?;
-            (row < ROWS).then_some(v.top + row)
+            (row < v.grid.rows * v.grid.columns).then_some(v.top * v.grid.columns + row)
         }
     }
 }
@@ -171,18 +183,18 @@ pub fn entry(v: View, id: i32) -> Option<usize> {
 pub fn enabled(v: View, records: &Records, id: i32) -> bool {
     let filled = |i: usize| records.get(i).is_some();
     match id {
-        0..=3 => match v.delete_mode || !v.saving {
+        0..=ids::LAST_ROW => match v.delete_mode || !v.saving {
             true => entry(v, id).is_some_and(filled),
-            false => true,
+            false => entry(v, id).is_some(),
         },
         ids::QUICK_BOX => match v.delete_mode || !v.saving {
             true => filled(MANUAL),
             false => true,
         },
         ids::AUTO_BOX => !v.delete_mode && !v.saving && filled(MANUAL + QUICK),
-        512..=523 => jump_top((id - ids::JUMP) as usize, v.saving).is_some(),
+        512..=523 => jump_top(v.grid, (id - ids::JUMP) as usize, v.saving).is_some(),
         ids::UP => v.top > 0,
-        ids::DOWN => v.top < max_top(v.saving),
+        ids::DOWN => v.top < max_top(v.grid, v.saving),
         ids::TRACK => true,
         ids::DELETE_MODE => records.any(),
         ids::DELETE_ALL => records.any() && !v.delete_mode,
@@ -209,7 +221,7 @@ pub fn click(v: &mut View, records: &Records, id: i32) -> Click {
         ids::UP => v.top -= 1,
         ids::DOWN => v.top += 1,
         512..=523 => {
-            if let Some(t) = jump_top((id - ids::JUMP) as usize, v.saving) {
+            if let Some(t) = jump_top(v.grid, (id - ids::JUMP) as usize, v.saving) {
                 v.top = t;
             }
         }
@@ -244,16 +256,16 @@ const TRACK_TOP: i32 = 131;
 const TRACK_ROOM: usize = 419;
 
 /// The thumb's length and its pixels per row.
-fn thumb_size(saving: bool) -> (i32, i32) {
-    let max = max_top(saving);
+fn thumb_size(g: Grid, saving: bool) -> (i32, i32) {
+    let max = max_top(g, saving);
     (97 + (TRACK_ROOM % max) as i32, (TRACK_ROOM / max) as i32)
 }
 
 /// The first row for a pointer at `y` on the track.
-pub fn top_at(y: i32, saving: bool) -> usize {
-    let (len, step) = thumb_size(saving);
+pub fn top_at(g: Grid, y: i32, saving: bool) -> usize {
+    let (len, step) = thumb_size(g, saving);
     let at = (y - TRACK_TOP - len / 2).max(0);
-    (((at + step / 2) / step.max(1)) as usize).min(max_top(saving))
+    (((at + step / 2) / step.max(1)) as usize).min(max_top(g, saving))
 }
 
 // Cells of the sheet and places on screen.
@@ -315,7 +327,7 @@ fn figures(
 }
 
 /// `yy/mm/dd` and `hh:mm:ss` of a time, local.
-fn stamp(secs: u64) -> (String, String) {
+pub(crate) fn stamp(secs: u64) -> (String, String) {
     match Local.timestamp_opt(secs as i64, 0).single() {
         Some(t) => (
             t.format("%y/%m/%d").to_string(),
@@ -499,8 +511,8 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Opti
     // The thumb: a cap, a repeated middle line and a foot.
     let s = button_row(d.ui, ids::TRACK, true, false).min(2);
     let x = 1612 + 47 * s;
-    let (len, step) = thumb_size(v.saving);
-    let top = TRACK_TOP + step * v.top.min(max_top(v.saving)) as i32;
+    let (len, step) = thumb_size(v.grid, v.saving);
+    let top = TRACK_TOP + step * v.top.min(max_top(v.grid, v.saving)) as i32;
     cell(canvas, sheet, (x, 0, 47, 48), THUMB_X, top);
     for y in 48..len - 48 {
         cell(canvas, sheet, (x, 48, 47, 1), THUMB_X, top + y);
@@ -511,7 +523,7 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, sheet: &Arc<Image>, text: Opti
 /// The help line of a control.
 pub fn help(v: View, id: i32) -> Option<String> {
     let line = match id {
-        0..=3 => {
+        0..=ids::LAST_ROW => {
             let i = entry(v, id)?;
             let kind = match i {
                 _ if i < MANUAL => "",
@@ -571,8 +583,18 @@ mod tests {
         r
     }
 
+    const LIST: Grid = Grid {
+        rows: 4,
+        columns: 1,
+    };
+    const PAIRS: Grid = Grid {
+        rows: 4,
+        columns: 2,
+    };
+
     fn view(saving: bool, top: usize) -> View {
         View {
+            grid: LIST,
             saving,
             delete_mode: false,
             top,
@@ -620,17 +642,34 @@ mod tests {
 
     #[test]
     fn jumps_and_scrolling_stay_in_the_list() {
-        assert_eq!(jump_top(9, true), Some(90));
-        assert_eq!(jump_top(10, true), None);
-        assert_eq!(jump_top(10, false), Some(100));
-        assert_eq!(jump_top(11, false), Some(110));
-        assert_eq!(max_top(true), 96);
-        assert_eq!(max_top(false), 116);
-        assert_eq!(thumb_size(true), (132, 4));
-        assert_eq!(thumb_size(false), (168, 3));
-        assert_eq!(top_at(0, false), 0);
-        assert_eq!(top_at(800, false), 116);
-        assert_eq!(top_at(131 + 66 + 4 * 30, true), 30);
+        assert_eq!(jump_top(LIST, 9, true), Some(90));
+        assert_eq!(jump_top(LIST, 10, true), None);
+        assert_eq!(jump_top(LIST, 10, false), Some(100));
+        assert_eq!(jump_top(LIST, 11, false), Some(110));
+        assert_eq!(max_top(LIST, true), 96);
+        assert_eq!(max_top(LIST, false), 116);
+        assert_eq!(thumb_size(LIST, true), (132, 4));
+        assert_eq!(thumb_size(LIST, false), (168, 3));
+        assert_eq!(top_at(LIST, 0, false), 0);
+        assert_eq!(top_at(LIST, 800, false), 116);
+        assert_eq!(top_at(LIST, 131 + 66 + 4 * 30, true), 30);
+    }
+
+    #[test]
+    fn two_columns_scroll_by_pairs() {
+        assert_eq!(max_top(PAIRS, true), 46);
+        assert_eq!(max_top(PAIRS, false), 56);
+        assert_eq!(jump_top(PAIRS, 9, true), Some(45));
+        assert_eq!(jump_top(PAIRS, 10, false), Some(50));
+        assert_eq!(jump_top(PAIRS, 11, false), Some(55));
+        assert_eq!(open_top(PAIRS, true, Some(3)), 0);
+        assert_eq!(open_top(PAIRS, true, Some(11)), 3);
+        assert_eq!(open_top(PAIRS, true, Some(99)), 46);
+        assert_eq!(open_top(LIST, true, Some(99)), 96);
+        let mut v = view(true, 3);
+        v.grid = PAIRS;
+        assert_eq!(entry(v, 7), Some(13));
+        assert_eq!(entry(v, 8), None);
     }
 
     #[test]

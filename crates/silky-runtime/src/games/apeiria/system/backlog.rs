@@ -49,20 +49,19 @@ pub mod window_ids {
 }
 
 /// The furthest back a log of `len` messages goes.
-pub fn max_back(window: bool, len: usize) -> usize {
-    len.saturating_sub(if window { 1 } else { ROWS })
+pub fn max_back(rows: usize, len: usize) -> usize {
+    len.saturating_sub(rows)
 }
 
 /// The message shown in row `row` (0 at the top) with the newest of the
 /// screen `back` from the newest. A short log leaves the upper rows empty.
-pub fn entry(window: bool, back: usize, len: usize, row: usize) -> Option<usize> {
-    let rows = if window { 1 } else { ROWS };
+pub fn entry(rows: usize, back: usize, len: usize, row: usize) -> Option<usize> {
     (len + row).checked_sub(back + rows).filter(|&i| i < len)
 }
 
 /// Moves `d` messages towards the newest (negative: older).
 pub fn scroll(screen: &mut LogScreen, d: isize, len: usize) {
-    let max = max_back(screen.window, len) as isize;
+    let max = screen.max_back(len) as isize;
     screen.back = (screen.back as isize - d).clamp(0, max) as usize;
 }
 
@@ -81,7 +80,7 @@ pub fn back_at(y: i32, max: usize, low: i32) -> usize {
     (up as f32 * max as f32 / TRACK_ROOM as f32).round() as usize
 }
 
-fn voiced(log: &[LogEntry], i: Option<usize>) -> bool {
+pub(crate) fn voiced(log: &[LogEntry], i: Option<usize>) -> bool {
     i.and_then(|i| log.get(i))
         .is_some_and(|e| e.voice.is_some())
 }
@@ -89,8 +88,8 @@ fn voiced(log: &[LogEntry], i: Option<usize>) -> bool {
 /// Whether a control does anything.
 pub fn enabled(s: &LogScreen, log: &[LogEntry], id: i32) -> bool {
     let len = log.len();
-    let max = max_back(s.window, len);
-    let at = |row: i32| entry(s.window, s.back, len, row.max(0) as usize);
+    let max = s.max_back(len);
+    let at = |row: i32| entry(s.rows, s.back, len, row.max(0) as usize);
     if s.window {
         use window_ids::*;
         return match id {
@@ -104,9 +103,9 @@ pub fn enabled(s: &LogScreen, log: &[LogEntry], id: i32) -> bool {
     }
     use ids::*;
     match id {
-        0..=2 => at(id - ROW).is_some(),
-        512..=514 => voiced(log, at(id - CHECK)),
-        768..=770 => at(id - TO_WINDOW).is_some(),
+        0..=255 => at(id - ROW).is_some(),
+        512..=767 => voiced(log, at(id - CHECK)),
+        768..=1023 => at(id - TO_WINDOW).is_some(),
         UP | PAGE_UP => s.back < max,
         DOWN | PAGE_DOWN => s.back > 0,
         TRACK => max > 0,
@@ -220,7 +219,7 @@ pub(crate) fn draw_full(
         cell(canvas, sheet, TRACK_ART, TRACK_AT.0, TRACK_AT.1);
     }
     for row in 0..ROWS {
-        let Some(i) = entry(false, s.back, log.len(), row) else {
+        let Some(i) = entry(ROWS, s.back, log.len(), row) else {
             continue;
         };
         let top = PITCH * row as i32;
@@ -271,7 +270,7 @@ pub(crate) fn draw_full(
         };
         cell(canvas, sheet, (x, y0 + h * st, w, h), left, top);
     }
-    let max = max_back(false, log.len());
+    let max = max_back(ROWS, log.len());
     let st = button_row(d.ui, ids::TRACK, true, false).min(2);
     let (x, w, h) = THUMB;
     cell(
@@ -322,7 +321,7 @@ pub(crate) fn draw_window(
     let band = Arc::new(band(sheet, colour, opacity));
     let whole = (0, 0, band.width, band.height);
     canvas.draw_part(&band, whole, BAND.0, BAND.1, false, 255);
-    let shown = entry(true, s.back, log.len(), 0);
+    let shown = entry(1, s.back, log.len(), 0);
     if let (Some(i), Some(tr)) = (shown, text) {
         let (x, mut y) = W_TEXT_AT;
         if log[i].speaker_name.is_some() {
@@ -355,7 +354,7 @@ pub(crate) fn draw_window(
         };
         cell(canvas, sheet, src, a.left, a.top);
     }
-    let max = max_back(true, log.len());
+    let max = max_back(1, log.len());
     let st = button_row(d.ui, window_ids::TRACK, true, false).min(2);
     let (x, y, w, h) = W_THUMB;
     cell(
@@ -369,7 +368,7 @@ pub(crate) fn draw_window(
 
 /// The thumb of the window's track, where its tooltip points.
 pub fn window_thumb(s: &LogScreen, entries: usize) -> Area {
-    let top = thumb_top(s.back, max_back(true, entries), WINDOW_THUMB_LOW);
+    let top = thumb_top(s.back, max_back(1, entries), WINDOW_THUMB_LOW);
     Area {
         left: W_THUMB_X,
         top,
@@ -419,19 +418,28 @@ mod tests {
 
     #[test]
     fn the_newest_message_is_at_the_bottom() {
-        assert_eq!(entry(false, 0, 10, 2), Some(9));
-        assert_eq!(entry(false, 0, 10, 0), Some(7));
-        assert_eq!(entry(false, 7, 10, 0), Some(0));
-        assert_eq!(entry(false, 0, 1, 0), None);
-        assert_eq!(entry(false, 0, 1, 2), Some(0));
-        assert_eq!(entry(true, 3, 10, 0), Some(6));
-        assert_eq!(max_back(false, 2), 0);
-        assert_eq!(max_back(true, 2), 1);
+        assert_eq!(entry(ROWS, 0, 10, 2), Some(9));
+        assert_eq!(entry(ROWS, 0, 10, 0), Some(7));
+        assert_eq!(entry(ROWS, 7, 10, 0), Some(0));
+        assert_eq!(entry(ROWS, 0, 1, 0), None);
+        assert_eq!(entry(ROWS, 0, 1, 2), Some(0));
+        assert_eq!(entry(1, 3, 10, 0), Some(6));
+        assert_eq!(max_back(ROWS, 2), 0);
+        assert_eq!(max_back(1, 2), 1);
+    }
+
+    #[test]
+    fn the_strip_goes_back_a_fixed_way() {
+        let mut s = LogScreen::new(false, true, 0);
+        scroll(&mut s, -100, 10);
+        assert_eq!(s.back, 68);
+        assert_eq!(entry(s.rows, 0, 10, 0), Some(6));
+        assert_eq!(entry(s.rows, 7, 10, 0), None);
     }
 
     #[test]
     fn scrolling_up_goes_back() {
-        let mut s = LogScreen::new(false, 0);
+        let mut s = LogScreen::new(false, false, 0);
         scroll(&mut s, -1, 10);
         assert_eq!(s.back, 1);
         scroll(&mut s, -20, 10);

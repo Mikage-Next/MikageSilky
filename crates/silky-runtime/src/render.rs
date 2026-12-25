@@ -1255,12 +1255,13 @@ impl Renderer {
             kimaten1::window::draw_band(&mut canvas, &parts, rgb, alpha);
             if text {
                 self.draw_text_at(&mut canvas, scene, None, (0, 0));
-                // The speaker's name is a line of its own above the text.
-                if let (Some(name), Some(tr)) = (&scene.speaker_name, &self.text) {
-                    let l = self.text_layout;
-                    let y = l.baseline - l.line;
-                    self.draw_edged(tr, &mut canvas, name, l.left, y, l.size);
-                }
+            }
+            // The speaker's name is a line of its own above the text; it is
+            // there before the text runs.
+            if let (Some(name), Some(tr)) = (&scene.speaker_name, &self.text) {
+                let l = self.text_layout;
+                let y = l.baseline - l.line;
+                self.draw_edged(tr, &mut canvas, name, l.left, y, l.size);
             }
         } else if scene.text.is_some() && window && self.title.is_butterfly() {
             use butterflyseeker::window;
@@ -1293,13 +1294,12 @@ impl Renderer {
             }
             if text {
                 self.draw_text_at(&mut canvas, scene, None, (0, 0));
-                // The speaker's name is a row of its own above the speech.
-                let name = scene.speaker_name.as_deref();
-                if let (Some((name, x, y)), Some(tr)) = (window::name_row(name), &self.text) {
-                    let (dx, dy) = scene.shake;
-                    let size = self.text_layout.size;
-                    self.draw_edged(tr, &mut canvas, name, x + dx as f32, y + dy as f32, size);
-                }
+            }
+            // The speaker's name is a row of its own above the speech; it
+            // is there before the speech runs.
+            let name = scene.speaker_name.as_deref();
+            if let (Some((name, x, y)), Some(tr)) = (window::name_row(name), &self.text) {
+                self.draw_edged(tr, &mut canvas, name, x, y, self.text_layout.size);
             }
         } else if scene.text.is_some() && window {
             let parts = assets.image("message_p.akb")?;
@@ -1383,19 +1383,17 @@ impl Renderer {
             if text {
                 // Shaken with the rest below.
                 self.draw_text_at(&mut canvas, scene, None, (0, 0));
-                if let (Title::Doujin, Some(name), Some(tr)) =
-                    (self.title, &scene.speaker_name, &self.text)
-                {
-                    use crate::games::doujin::window::{NAME_BASELINE, NAME_LEFT, NAME_SIZE};
-                    let white = [255, 255, 255, 255];
-                    let (x, y, z) = (NAME_LEFT, NAME_BASELINE, NAME_SIZE);
-                    match self.text_layout.edge {
-                        TextEdge::Soft => tr.draw_line(&mut canvas, name, x, y, z, white),
-                        TextEdge::Drop => tr.draw_dropped(&mut canvas, name, x, y, z, white),
-                        TextEdge::Outline => {
-                            tr.draw_bold_outlined(&mut canvas, name, x, y, z, white)
-                        }
-                    }
+            }
+            if let (Title::Doujin, Some(name), Some(tr)) =
+                (self.title, &scene.speaker_name, &self.text)
+            {
+                use crate::games::doujin::window::{NAME_BASELINE, NAME_LEFT, NAME_SIZE};
+                let white = [255, 255, 255, 255];
+                let (x, y, z) = (NAME_LEFT, NAME_BASELINE, NAME_SIZE);
+                match self.text_layout.edge {
+                    TextEdge::Soft => tr.draw_line(&mut canvas, name, x, y, z, white),
+                    TextEdge::Drop => tr.draw_dropped(&mut canvas, name, x, y, z, white),
+                    TextEdge::Outline => tr.draw_bold_outlined(&mut canvas, name, x, y, z, white),
                 }
             }
         }

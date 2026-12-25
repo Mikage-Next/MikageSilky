@@ -571,6 +571,16 @@ impl Runtime {
         mode: i32,
         page: i32,
     ) -> Option<silky_vm::Result<Flow>> {
+        self.show_notebook(vm, chapter, mode, page);
+        self.wait_for(crate::host::Pause::Choice)
+    }
+
+    /// Shows the notebook at the chapter the story is in, for its button.
+    pub fn notebook_by_hand(&mut self, vm: &Vm) {
+        self.show_notebook(vm, -1, 0, 0);
+    }
+
+    fn show_notebook(&mut self, vm: &Vm, chapter: i32, mode: i32, page: i32) {
         use super::notebook::{self, Notebook};
         self.scene.notebook = Some(Notebook::open(chapter, mode, page, |i| vm.var_b(i)));
         let _ = self.play(
@@ -581,7 +591,6 @@ impl Runtime {
         );
         self.choices.clear();
         self.choice_status.clear();
-        self.wait_for(crate::host::Pause::Choice)
     }
 
     /// The notebook is up. A tutorial screen is a modal screen that is

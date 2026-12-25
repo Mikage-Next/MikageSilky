@@ -143,6 +143,11 @@ pub struct Session {
     cover: Option<Image>,
     /// The backlog plays the marked voices one after another.
     pub(crate) playing_marked: bool,
+    /// バタフライシーカー: the notebook is up by its button, not the script.
+    pub(crate) notebook_by_hand: bool,
+    /// The control of its system screens pressed last; it stays pressed under
+    /// the question it opened.
+    pub(crate) strip_held: Option<i32>,
     /// きまぐれテンプテーション2's H mode, over the game.
     pub(crate) hmode: Option<crate::games::kimaten2::hmode::HMode>,
     /// 同級生 Remake's walking map: the input held and the time towards
@@ -308,6 +313,8 @@ impl Session {
             jolts: Vec::new(),
             vo_steps: Vec::new(),
             hmode: None,
+            notebook_by_hand: false,
+            strip_held: None,
             town_input: Default::default(),
             town_pointer_down: false,
             press_done: false,
@@ -478,7 +485,7 @@ impl Session {
         let canvas = canvas.rasterize();
         let size = match (&self.douk_system, &self.ap_system) {
             (Some(_), _) => crate::games::doukyuusei::system::THUMB,
-            (_, Some(_)) => crate::games::apeiria::system::saveload::THUMB,
+            (_, Some(s)) => s.tables.thumb(),
             _ => save::THUMB_SIZE,
         };
         let sized = |size| save::thumbnail_sized(&canvas.rgba, canvas.width, canvas.height, size);
@@ -1360,11 +1367,11 @@ impl Session {
     pub fn text_input(&mut self, text: &str) {
         use crate::games::doukyuusei::savenote;
         let english = self.rt.config.language == Language::English;
-        let family = self.ap_system.is_some();
+        let family = self.ap_system.as_ref().map(|s| s.tables.memo_bytes());
         if let Some(d) = self.dialog.as_mut().filter(|d| d.commenting) {
             d.preedit.clear();
-            if family {
-                crate::games::apeiria::system::savenote::type_text(&mut d.comment, text);
+            if let Some(max) = family {
+                crate::games::apeiria::system::savenote::type_text(&mut d.comment, text, max);
             } else if english {
                 savenote::type_ascii(&mut d.comment, text);
             } else {
@@ -1410,11 +1417,11 @@ impl Session {
     /// goes in as the program does.
     pub fn paste(&mut self, text: &str) {
         use crate::games::doukyuusei::savenote;
-        let family = self.ap_system.is_some();
+        let family = self.ap_system.as_ref().map(|s| s.tables.memo_bytes());
         if let Some(d) = self.dialog.as_mut().filter(|d| d.commenting) {
-            if family {
+            if let Some(max) = family {
                 // Pasted text goes to the end, like typed text.
-                crate::games::apeiria::system::savenote::type_text(&mut d.comment, text);
+                crate::games::apeiria::system::savenote::type_text(&mut d.comment, text, max);
             } else {
                 savenote::paste(&mut d.comment, text);
             }
@@ -2465,6 +2472,11 @@ impl Session {
         self.ui.choice_status.clear();
         self.frame = None;
         self.base = None;
+        // The player had opened it over a message, which is still there.
+        if std::mem::take(&mut self.notebook_by_hand) {
+            self.state = State::Text;
+            return Ok(());
+        }
         self.run()
     }
 
@@ -4300,6 +4312,9 @@ impl Session {
                     self.ui.menu_lock = st.menu_lock;
                     self.flush_system();
                 }
+                bar::NOTEBOOK if self.rt.assets.game().title.is_butterfly() => {
+                    self.family_notebook()
+                }
                 bar::NOTEBOOK => self.open_archive(Book::Notebook),
                 bar::K1_NOTEBOOK => self.open_k1_notebook(),
                 bar::COLLECTION => self.open_archive(Book::Items),
@@ -4511,6 +4526,13 @@ impl Session {
             if let Some(file) = self.rt.voice.clone() {
                 self.rt.replay_voice(&file)?;
                 self.rt.restart_lip();
+            }
+        }
+        if self.rt.assets.game().title.is_butterfly() {
+            let on = self.family_gate(false).notebook;
+            if on != self.ui.notebook {
+                self.ui.notebook = on;
+                self.frame = None;
             }
         }
         if self.layout.is_kimaten1() {
@@ -5186,7 +5208,7 @@ impl Session {
                 && !(!self.ui.choices.is_empty()
                     && self.rt.assets.game().title == silky_format::game::Title::Doukyuusei);
             // A system screen opened from a message has taken the window away.
-            let window = window && !self.ui.win_off;
+            let window = window && !self.ui.win_off && !self.notebook_by_hand;
             let moved = std::mem::take(&mut self.emote_moved) || self.base_window != window;
             self.base_window = window;
             if self.base.is_none() || (moved && self.under.is_none()) {
@@ -5260,7 +5282,8 @@ impl Session {
             }
             let text_shown = matches!(self.state, State::Text | State::Choice)
                 && self.rt.scene.text.is_some()
-                && !self.ui.win_off;
+                && !self.ui.win_off
+                && !self.notebook_by_hand;
             // 同級生 Remake: the status plate is part of the covered screen,
             // so it goes dark and comes back with the fade.
             let ui_alpha = match (&self.busy, self.ui.plate.is_some()) {

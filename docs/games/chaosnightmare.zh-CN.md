@@ -45,6 +45,7 @@ silky-run snap <游戏目录> --xml /Config/Movie/Play=0 --lines 9999 --path 0,1
 
 ## 尚未完成
 
+- 自己的存档、读档、设置和回想画面：按钮暂时没有作用。快速存档和自动存档点可用。
 - 附加内容中的鼠标滚轮和方向键，与本篇相同。
 - `/Config/DisplayEffect/Speed` 为 1 时，滑动画面不会缩短。
 

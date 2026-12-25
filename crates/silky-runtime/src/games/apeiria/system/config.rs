@@ -6,7 +6,8 @@ use std::sync::Arc;
 use silky_format::akb::Image;
 use silky_format::area::Area;
 
-use super::{button_row, cell, letters, scroll_ids, Tables};
+use super::tables::ColumnArt;
+use super::{button_row, cell, letters, scroll_ids};
 use crate::render::Canvas;
 use crate::system::{RightClick, Settings};
 use crate::text::TextRenderer;
@@ -246,7 +247,7 @@ pub fn on_screen(a: &Area, scroll: i32) -> Option<Area> {
 }
 
 pub(crate) struct Draw<'a> {
-    pub tables: &'static Tables,
+    pub art: &'a ColumnArt,
     pub areas: &'a [Area],
     pub ui: &'a Ui,
     pub st: &'a Settings,
@@ -269,8 +270,8 @@ pub(crate) fn draw(
     // away from it.
     let (bx, bw, bh) = SAMPLE_BOX;
     let (hole_top, hole_bottom) = (
-        (d.tables.sample_box_y - s).clamp(0, height),
-        (d.tables.sample_box_y - s + bh as i32).clamp(0, height),
+        (d.art.sample_box_y - s).clamp(0, height),
+        (d.art.sample_box_y - s + bh as i32).clamp(0, height),
     );
     let right = bx + bw as i32;
     let end = COVER_X + cover.width as i32;
@@ -294,7 +295,7 @@ pub(crate) fn draw(
     let alpha = (st.window_opacity.clamp(0.0, 1.0) * 255.0) as u8;
     canvas.fill(
         bx,
-        d.tables.sample_box_y - s,
+        d.art.sample_box_y - s,
         bw,
         bh,
         [c[0], c[1], c[2], alpha],
@@ -305,10 +306,10 @@ pub(crate) fn draw(
             false => SAMPLE.chars().count(),
         };
         let line: String = SAMPLE.chars().take(n).collect();
-        let y = (d.tables.sample_text_y - s + SAMPLE_BASELINE) as f32;
+        let y = (d.art.sample_text_y - s + SAMPLE_BASELINE) as f32;
         letters(tr, canvas, &line, (SAMPLE_X, y), SAMPLE_SIZE, [255; 4]);
     }
-    let effect_y = d.tables.effect_y - s;
+    let effect_y = d.art.effect_y - s;
     for a in d.areas {
         let Some(a) = on_screen(a, s) else { continue };
         let id = a.id;

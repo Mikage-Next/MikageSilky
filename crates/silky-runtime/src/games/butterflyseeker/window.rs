@@ -19,7 +19,8 @@ use silky_format::area::{self, Area};
 
 use crate::assets::Assets;
 use crate::render::Canvas;
-use crate::ui::{bar, Button, Ui};
+use crate::text::TextRenderer;
+use crate::ui::{bar, bar_active, bar_button, bar_help, draw_bar_balloon, Button, Ui};
 use crate::Result;
 
 /// Sheet of the window and its buttons.
@@ -143,7 +144,7 @@ const WAIT_ORIGIN: [(u32, u32); 2] = [(1300, 207), (1370, 207)];
 
 /// Button cells: 55 x 48, four state rows from y = 551 (normal, hover,
 /// pressed, disabled). Buttons 0 to 10 sit in a row from x = 720; the
-/// title button (11) and the window move handle (12) are the last two
+/// notebook button (11) and the window move handle (12) are the last two
 /// columns, in that order. The hide cross (13) is a 31 x 32 cell from
 /// (1435, 551), rows 32 apart.
 const CELL: (u32, u32) = (55, 48);
@@ -161,11 +162,11 @@ fn column(id: i32) -> u32 {
     }
 }
 
-/// Length of the title icon's blink (5 steps of 400 ms) in milliseconds.
+/// Length of the notebook icon's blink (5 steps of 400 ms) in milliseconds.
 pub const BLINK_MS: u64 = 2000;
 const BLINK_STEP_MS: u64 = 400;
 
-/// The look of the title icon `elapsed` milliseconds into the blink of
+/// The look of the notebook icon `elapsed` milliseconds into the blink of
 /// `Game.10.15`: pressed (2) for the first step, then normal (0) and
 /// pressed again, five steps in all; `None` after that.
 pub fn blink_state(elapsed: u64) -> Option<u32> {
@@ -182,6 +183,14 @@ pub fn blink_state(elapsed: u64) -> Option<u32> {
 pub struct Bar {
     /// (bar id, click area on screen).
     buttons: Vec<(i32, Area)>,
+}
+
+/// The button with area id `id`: some do other things than elsewhere.
+fn button(id: i32) -> i32 {
+    match id {
+        11 => bar::NOTEBOOK,
+        id => bar_button(id),
+    }
 }
 
 impl Bar {
@@ -206,19 +215,21 @@ impl Bar {
         self.buttons
             .iter()
             .find(|(id, a)| *id != 12 && a.contains(x, y))
-            .map(|&(id, _)| Button::Bar(id))
+            .map(|&(id, _)| Button::Bar(button(id)))
     }
 
-    pub fn draw(&self, canvas: &mut Canvas, assets: &mut Assets, ui: &Ui) -> Result<()> {
+    /// `help` draws the tooltips, where they are on.
+    pub fn draw(
+        &self,
+        canvas: &mut Canvas,
+        assets: &mut Assets,
+        ui: &Ui,
+        help: Option<&TextRenderer>,
+    ) -> Result<()> {
         let sheet = assets.image(SHEET)?;
         for &(id, a) in &self.buttons {
-            let b = Button::Bar(id);
-            let active = match id {
-                bar::AUTO => ui.auto,
-                bar::SKIP => ui.skip,
-                bar::VOICE => ui.loop_voice,
-                _ => false,
-            };
+            let b = Button::Bar(button(id));
+            let active = bar_active(ui, button(id));
             let mut state = ui.state(b, ui.enabled(b), active) as u32;
             if let (11, Some(t)) = (id, ui.bs_blink) {
                 if let Some(blink) = blink_state(ui.clock.saturating_sub(t)) {
@@ -235,6 +246,15 @@ impl Bar {
         }
         if ui.waiting {
             draw_wait(canvas, &sheet, ui);
+        }
+        let hover = self
+            .buttons
+            .iter()
+            .find(|(id, _)| *id != 12 && ui.hover == Some(Button::Bar(button(*id))));
+        if let (Some(tr), Some(&(id, area))) = (help, hover) {
+            if let Some(line) = bar_help(button(id)) {
+                draw_bar_balloon(canvas, &sheet, line, area, id == 13, tr);
+            }
         }
         Ok(())
     }

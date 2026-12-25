@@ -7,12 +7,14 @@ use silky_format::akb::Image;
 use silky_format::area::Area;
 
 use super::config::{self, Modes};
+use super::tables::ColumnArt;
 use super::{
     backlog, menu, menu_ids, saveload, scroll_ids, sound, Anim, AnimKind, LogScreen, MenuScreen,
     Page, System, PASSES,
 };
 use crate::assets::Assets;
 use crate::canvas::Canvas;
+use crate::games::butterflyseeker::system as bs;
 use crate::screens::{Action, Mode, Screen};
 use crate::session::{Session, State};
 use crate::system::Settings;
@@ -27,13 +29,20 @@ impl Session {
         matches!(&self.screen, Some(Screen::FamilyMenu(m)) if m.anim.is_some())
     }
 
-    fn family_gate(&self, from_title: bool) -> menu::Gate {
+    pub(crate) fn family_gate(&self, from_title: bool) -> menu::Gate {
         menu::Gate {
             can_save: self.can_save_here() && self.saves.is_some(),
             has_saves: self.ui.has_saves,
             has_log: !self.log.is_empty() && self.state == State::Text,
             from_title,
+            notebook: self.vm.var_b(NOTEBOOK_FLAG) != 0,
         }
+    }
+
+    /// Whether the game has the screens of バタフライシーカー, with their
+    /// buttons in a strip along the bottom.
+    pub(crate) fn family_strip(&self) -> bool {
+        self.ap_system.as_ref().is_some_and(|s| s.tables.strip())
     }
 
     fn family_hidden_voice_shown(&self) -> bool {
@@ -70,6 +79,7 @@ impl Session {
         match &mut self.screen {
             Some(Screen::FamilyMenu(m)) => {
                 if m.page != page {
+                    m.frame_moves = m.page.settings() || page.settings();
                     m.dragging = None;
                     m.anim = Some(Anim {
                         kind: AnimKind::Switch { to: page },
@@ -79,7 +89,11 @@ impl Session {
             }
             _ => {
                 let from_title = self.state == State::Title;
-                let screen = MenuScreen::new(page, clock, from_title);
+                let grid = match &self.ap_system {
+                    Some(s) => s.tables.grid(),
+                    None => return,
+                };
+                let screen = MenuScreen::new(page, grid, clock, from_title);
                 self.screen = Some(Screen::FamilyMenu(screen));
                 self.family_enter(page);
             }
@@ -101,8 +115,7 @@ impl Session {
         m.scroll = 0;
         m.delete_mode = false;
         m.records = records;
-        let max = saveload::max_top(page == Page::Save);
-        m.top = m.records.newest_manual().map_or(0, |i| i.min(max));
+        m.top = saveload::open_top(m.grid, page == Page::Save, m.records.newest_manual());
     }
 
     /// Reads the saves again after one was written or deleted.
@@ -116,7 +129,7 @@ impl Session {
     }
 
     /// Keeps what leaving the settings pages keeps.
-    fn family_leave_page(&mut self) {
+    pub(crate) fn family_leave_page(&mut self) {
         let Some(Screen::FamilyMenu(m)) = &self.screen else {
             return;
         };
@@ -160,7 +173,12 @@ impl Session {
         self.thumb = None;
         self.rt.system.settings.window_log = window;
         self.rt.system_changed = true;
-        self.screen = Some(Screen::FamilyLog(LogScreen::new(window, self.ui.clock)));
+        let strip = self.family_strip();
+        self.screen = Some(Screen::FamilyLog(LogScreen::new(
+            window,
+            strip,
+            self.ui.clock,
+        )));
         self.ui.auto = false;
         self.ui.skip = false;
         self.ui.hover = None;
@@ -219,9 +237,16 @@ impl Session {
                     true => &sys.window_log,
                     false => &sys.backlog,
                 };
+                let gate = self.family_gate(false);
                 areas
                     .iter()
-                    .find(|a| a.contains(x, y) && backlog::enabled(l, &self.log, a.id))
+                    .find(|a| {
+                        a.contains(x, y)
+                            && match l.strip && a.id >= menu_ids::CONFIG {
+                                true => gate.enabled(a.id),
+                                false => backlog::enabled(l, &self.log, a.id),
+                            }
+                    })
                     .map(|a| a.id)
             }
             _ => None,
@@ -232,7 +257,10 @@ impl Session {
     /// A click on an enabled control.
     pub(crate) fn family_press(&mut self, id: i32) -> Result<()> {
         self.frame = None;
+        self.strip_held = Some(id);
         match &self.screen {
+            // The strip's buttons are on the backlog too.
+            Some(Screen::FamilyLog(l)) if l.strip && id >= menu_ids::CONFIG => {}
             Some(Screen::FamilyLog(_)) => return self.family_log_press(id),
             Some(Screen::FamilyMenu(m)) if m.anim.is_none() => {}
             _ => return Ok(()),
@@ -242,6 +270,7 @@ impl Session {
             return Ok(());
         }
         match id {
+            menu_ids::LOG if matches!(self.screen, Some(Screen::FamilyLog(_))) => return Ok(()),
             menu_ids::LOG => {
                 let window = self.rt.system.settings.window_log;
                 self.family_backlog(window);
@@ -250,6 +279,8 @@ impl Session {
             menu_ids::RESET => return Ok(self.family_reset()),
             menu_ids::TITLE => return self.ask(Action::Title),
             menu_ids::BACK => return Ok(self.close_screen()),
+            menu_ids::QUIT => return self.ask(Action::Quit),
+            menu_ids::NOTEBOOK => return Ok(self.family_notebook()),
             _ => {}
         }
         let Some(Screen::FamilyMenu(m)) = &mut self.screen else {
@@ -361,6 +392,7 @@ impl Session {
 
     /// Starts holding a slider or a scroll track.
     pub(crate) fn family_grab(&mut self, id: i32, x: i32, y: i32) {
+        let strip = self.family_strip();
         match &mut self.screen {
             Some(Screen::FamilyMenu(m)) if m.anim.is_none() => {
                 let held = match m.page {
@@ -376,6 +408,10 @@ impl Session {
                     return;
                 }
                 m.dragging = Some(id);
+                m.grip = match strip && id == saveload::ids::TRACK {
+                    true => bs::saveload::grip(view(m), y),
+                    false => 0,
+                };
             }
             Some(Screen::FamilyLog(l)) => {
                 let track = match l.window {
@@ -399,13 +435,19 @@ impl Session {
         let Some(sys) = &self.ap_system else {
             return false;
         };
+        let strip = sys.tables.strip();
         match &mut self.screen {
             Some(Screen::FamilyLog(l)) if l.dragging => {
-                let low = match l.window {
-                    true => backlog::WINDOW_THUMB_LOW,
-                    false => sys.tables.log.thumb.1,
+                l.back = match sys.tables.column() {
+                    None => bs::backlog::back_at(y),
+                    Some(art) => {
+                        let low = match l.window {
+                            true => backlog::WINDOW_THUMB_LOW,
+                            false => art.log.thumb.1,
+                        };
+                        backlog::back_at(y, l.max_back(len), low)
+                    }
                 };
-                l.back = backlog::back_at(y, backlog::max_back(l.window, len), low);
             }
             Some(Screen::FamilyMenu(m)) if m.dragging.is_some() => {
                 let id = m.dragging.expect("checked");
@@ -428,7 +470,10 @@ impl Session {
                             skip: self.ui.skip,
                             auto: self.ui.auto,
                         };
-                        let v = config::slider_value(&a, x);
+                        let v = match strip {
+                            true => bs::config::slider_value(&a, x),
+                            false => config::slider_value(&a, x),
+                        };
                         if config::set_slider(&mut self.rt.system.settings, modes, id, v) {
                             self.settings_changed(old);
                         }
@@ -437,7 +482,10 @@ impl Session {
                         if let Some((c, true)) = sound::channel(id) {
                             let old = self.rt.system.settings.clone();
                             if sound::enabled(&old, c) {
-                                let v = sound::bar_value(&a, x);
+                                let v = match strip {
+                                    true => bs::sound::bar_value(&a, c, x),
+                                    false => sound::bar_value(&a, x),
+                                };
                                 sound::set_volume(&mut self.rt.system.settings, c, v);
                                 self.settings_changed(old);
                                 if let Err(e) = self.family_sample(id) {
@@ -447,7 +495,10 @@ impl Session {
                         }
                     }
                     Page::Save | Page::Load => {
-                        m.top = saveload::top_at(y, m.page == Page::Save);
+                        m.top = match strip {
+                            true => bs::saveload::top_at(view(m), y - m.grip),
+                            false => saveload::top_at(m.grid, y, m.page == Page::Save),
+                        };
                     }
                 }
             }
@@ -478,7 +529,10 @@ impl Session {
     /// or message elsewhere.
     pub(crate) fn family_wheel(&mut self, up: bool) -> Result<()> {
         let d: i32 = if up { -1 } else { 1 };
+        let strip = self.family_strip();
         match &mut self.screen {
+            // Its settings pages do not scroll.
+            Some(Screen::FamilyMenu(m)) if strip && m.page.settings() => {}
             Some(Screen::FamilyMenu(m)) if m.anim.is_none() => match m.page {
                 Page::Config => {
                     m.scroll = (m.scroll + d * config::STEP / 2).clamp(0, config::MAX_SCROLL);
@@ -487,7 +541,7 @@ impl Session {
                     m.scroll = (m.scroll + d * sound::STEP / 2).clamp(0, sound::MAX_SCROLL);
                 }
                 Page::Save | Page::Load => {
-                    let max = saveload::max_top(m.page == Page::Save) as i32;
+                    let max = saveload::max_top(m.grid, m.page == Page::Save) as i32;
                     m.top = (m.top as i32 + d).clamp(0, max) as usize;
                 }
             },
@@ -496,7 +550,7 @@ impl Session {
                     self.close_screen();
                 } else if !l.hidden {
                     backlog::scroll(l, d as isize, self.log.len());
-                    let shown = backlog::entry(l.window, l.back, self.log.len(), 0);
+                    let shown = backlog::entry(l.rows, l.back, self.log.len(), 0);
                     if l.window {
                         self.family_log_scrolled(shown)?;
                     }
@@ -510,7 +564,8 @@ impl Session {
 
     /// The window backlog moved to another message.
     fn family_log_scrolled(&mut self, shown: Option<usize>) -> Result<()> {
-        if !self.rt.system.settings.cut_voice {
+        // バタフライシーカー cuts the voice where a click does.
+        if self.rt.system.settings.cut_voice == self.family_strip() {
             self.rt.stop_sound_voice();
         }
         if self.rt.system.settings.log_voice_auto {
@@ -541,8 +596,8 @@ impl Session {
         if !backlog::enabled(l, &self.log, id) {
             return Ok(());
         }
-        let (window, back) = (l.window, l.back);
-        let at = |row: i32| backlog::entry(window, back, len, row as usize);
+        let (window, rows, back) = (l.window, l.rows, l.back);
+        let at = |row: i32| backlog::entry(rows, back, len, row as usize);
         let mut d = 0;
         if window {
             use backlog::window_ids::*;
@@ -565,17 +620,17 @@ impl Session {
         } else {
             use backlog::ids::*;
             match id {
-                0..=2 => {
+                0..=255 => {
                     if let Some(i) = at(id - ROW) {
                         self.family_voice(i)?;
                     }
                 }
-                512..=514 => {
+                512..=767 => {
                     if let Some(e) = at(id - CHECK).and_then(|i| self.log.get_mut(i)) {
                         e.marked = !e.marked;
                     }
                 }
-                768..=770 => {
+                768..=1023 => {
                     let Some(i) = at(id - TO_WINDOW) else {
                         return Ok(());
                     };
@@ -586,8 +641,8 @@ impl Session {
                 }
                 UP => d = -1,
                 DOWN => d = 1,
-                PAGE_UP => d = -(backlog::ROWS as isize),
-                PAGE_DOWN => d = backlog::ROWS as isize,
+                PAGE_UP => d = -(rows as isize),
+                PAGE_DOWN => d = rows as isize,
                 PLAY_MARKED => {
                     if self.playing_marked {
                         self.playing_marked = false;
@@ -611,7 +666,7 @@ impl Session {
         if d != 0 {
             if let Some(Screen::FamilyLog(l)) = &mut self.screen {
                 backlog::scroll(l, d, len);
-                let shown = backlog::entry(l.window, l.back, len, 0);
+                let shown = backlog::entry(l.rows, l.back, len, 0);
                 if l.window {
                     self.family_log_scrolled(shown)?;
                 }
@@ -624,6 +679,7 @@ impl Session {
     /// of the last tick.
     pub(crate) fn family_tick(&mut self, before: u64) -> Result<()> {
         let clock = self.ui.clock;
+        let strip = self.family_strip();
         match &mut self.screen {
             Some(Screen::FamilyMenu(m)) => {
                 if let Some(anim) = m.anim {
@@ -648,7 +704,13 @@ impl Session {
                     }
                 } else if m.page == Page::Config {
                     let st = &self.rt.system.settings;
-                    let at = |t: u64| config::sample_chars(st.text_speed, t - m.opened.min(t));
+                    let at = |t: u64| {
+                        let ms = t - m.opened.min(t);
+                        match strip {
+                            true => bs::config::sample_width(st.text_speed, ms) as usize,
+                            false => config::sample_chars(st.text_speed, ms),
+                        }
+                    };
                     if st.typewriter && at(before) != at(clock) {
                         self.frame = None;
                     }
@@ -674,6 +736,9 @@ impl Session {
 
     /// The frame of a page or of the backlog.
     pub(crate) fn family_frame(&mut self) -> Result<Canvas> {
+        if self.family_strip() {
+            return self.strip_frame();
+        }
         // The backlog lies over the game picture without its message
         // window (the full screen's own background lets it through).
         let mut canvas = match &self.screen {
@@ -689,6 +754,9 @@ impl Session {
         };
         let shown = self.family_hidden_voice_shown();
         let Some(sys) = &self.ap_system else {
+            return Ok(canvas);
+        };
+        let Some(art) = sys.tables.column() else {
             return Ok(canvas);
         };
         let clock = self.ui.clock;
@@ -714,6 +782,7 @@ impl Session {
                 };
                 let page = Frame {
                     sys,
+                    art,
                     ui: &ui,
                     st,
                     modes,
@@ -733,7 +802,7 @@ impl Session {
                 let (bg_name, sheet_name) = match m.page {
                     Page::Config => ("system_bg.akb", "system_p.akb"),
                     Page::Sound => ("sound_bg.akb", "sound_p.akb"),
-                    Page::Save | Page::Load => (sys.tables.save_bg, sys.tables.save_sheet),
+                    Page::Save | Page::Load => (art.save_bg, art.save_sheet),
                 };
                 let background = assets.image(bg_name)?;
                 let sheet = assets.image(sheet_name)?;
@@ -771,7 +840,7 @@ impl Session {
                 };
                 let shown_screen = LogScreen { playing, ..*l };
                 let draw = backlog::Draw {
-                    geometry: &sys.tables.log,
+                    geometry: &art.log,
                     areas: match l.window {
                         true => &sys.window_log,
                         false => &sys.backlog,
@@ -847,11 +916,15 @@ impl Session {
     }
 }
 
+/// バタフライシーカー: this byte is set once the player has the notebook.
+const NOTEBOOK_FLAG: usize = 800;
+
 /// The help line of the backlog: left and baseline.
 const LOG_HELP: (f32, f32) = (275.0, 689.0);
 
-fn view(m: &MenuScreen) -> saveload::View {
+pub(crate) fn view(m: &MenuScreen) -> saveload::View {
     saveload::View {
+        grid: m.grid,
         saving: m.page == Page::Save,
         delete_mode: m.delete_mode,
         top: m.top,
@@ -876,6 +949,7 @@ fn help_line(sys: &System, ui: &Ui, m: &MenuScreen) -> Option<String> {
 /// What the content of a page is drawn from.
 struct Frame<'a> {
     sys: &'a System,
+    art: &'a ColumnArt,
     ui: &'a Ui,
     st: &'a Settings,
     modes: Modes,
@@ -897,7 +971,7 @@ impl Frame<'_> {
             Page::Config => {
                 let cover = assets.image("system_cover_p.akb")?;
                 let draw = config::Draw {
-                    tables: self.sys.tables,
+                    art: self.art,
                     areas,
                     ui: self.ui,
                     st: self.st,
@@ -915,6 +989,7 @@ impl Frame<'_> {
                 let cover = assets.image(name)?;
                 let draw = sound::Draw {
                     tables: self.sys.tables,
+                    art: &self.art.sound,
                     areas,
                     ui: self.ui,
                     st: self.st,
@@ -924,7 +999,7 @@ impl Frame<'_> {
             }
             Page::Save | Page::Load => {
                 let draw = saveload::Draw {
-                    geometry: &self.sys.tables.save,
+                    geometry: &self.art.save,
                     areas,
                     ui: self.ui,
                     view: view(m),

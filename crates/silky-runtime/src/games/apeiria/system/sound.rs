@@ -7,6 +7,7 @@ use silky_format::akb::Image;
 use silky_format::area::Area;
 
 use super::config::{on_screen, thumb_top, TRACK_AT};
+use super::tables::SoundSheet;
 use super::{button_row, cell, scroll_ids, Tables};
 use crate::render::Canvas;
 use crate::system::Settings;
@@ -171,12 +172,12 @@ pub const THUMB_DRAG: (i32, i32) = (THUMB.2 as i32 / 2, THUMB_TRAVEL);
 fn draw_value(
     canvas: &mut Canvas,
     sheet: &Arc<Image>,
-    tables: &Tables,
+    art: &SoundSheet,
     v: f32,
     x: [i32; 4],
     y: i32,
 ) {
-    let (w, h) = tables.sound.digit;
+    let (w, h) = art.digit;
     let n = percent(v);
     let glyph = |d: u32| (DIGITS.0 + w * d, DIGITS.1, w, h);
     if n >= 100 {
@@ -191,6 +192,7 @@ fn draw_value(
 
 pub(crate) struct Draw<'a> {
     pub tables: &'static Tables,
+    pub art: &'a SoundSheet,
     pub areas: &'a [Area],
     pub ui: &'a Ui,
     pub st: &'a Settings,
@@ -208,7 +210,7 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, cover: &Arc<Image>, sheet: &Ar
         0,
     );
     let st = d.st;
-    let knob_h = d.tables.sound.knob_h;
+    let knob_h = d.art.knob_h;
     for a in d.areas {
         let Some(a) = on_screen(a, s) else { continue };
         let id = a.id;
@@ -240,9 +242,9 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, cover: &Arc<Image>, sheet: &Ar
                 let r = row(true, false).min(2);
                 let knob = (KNOB_X, knob_y + knob_h * r, KNOB_W, knob_h);
                 cell(canvas, sheet, knob, a.left + (v * travel) as i32, a.top);
-                let digits = d.tables.sound.char_digits.map(|x| a.left + x);
-                let y = a.top - d.tables.sound.char_digits_up;
-                draw_value(canvas, sheet, d.tables, v, digits, y);
+                let digits = d.art.char_digits.map(|x| a.left + x);
+                let y = a.top - d.art.char_digits_up;
+                draw_value(canvas, sheet, d.art, v, digits, y);
             }
             Some((c, true)) => {
                 let (w, h) = BAR;
@@ -263,8 +265,8 @@ pub(crate) fn draw(canvas: &mut Canvas, d: &Draw, cover: &Arc<Image>, sheet: &Ar
                 let r = row(true, false).min(2);
                 let knob = (KNOB_X, knob_h * r, KNOB_W, knob_h);
                 cell(canvas, sheet, knob, a.left + (v * travel) as i32, a.top);
-                let digits = d.tables.sound.main_digits;
-                draw_value(canvas, sheet, d.tables, v, digits, a.top + VALUE_DOWN);
+                let digits = d.art.main_digits;
+                draw_value(canvas, sheet, d.art, v, digits, a.top + VALUE_DOWN);
             }
             None if id == ids::CUT_VOICE => toggle(canvas, a.left, st.cut_voice),
             None if id == scroll_ids::UP || id == scroll_ids::DOWN => {

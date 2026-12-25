@@ -1325,7 +1325,12 @@ impl Screens {
             use crate::games::apeiria::system::savenote;
             let sheet = assets.image(savenote::DIALOG_SHEET)?;
             let areas = self.dialog_areas(d);
-            savenote::draw(canvas, &sheet, ui, tables, d, areas, text);
+            match tables.column() {
+                Some(art) => savenote::draw(canvas, &sheet, ui, &art.dialog, d, areas, text),
+                None => crate::games::butterflyseeker::system::dialog::draw(
+                    canvas, &sheet, ui, d, areas, text,
+                ),
+            }
             return Ok(());
         }
         if self.douk {
