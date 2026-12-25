@@ -698,6 +698,42 @@ impl Renderer {
 
     /// なないろリンカネーション shows its backgrounds and pictures in sprite
     /// 2, below the figures.
+    /// Keeps the background as composed so far for the effects made from
+    /// it (缶詰少女ノ終末世界), while one is up.
+    fn keep_layer0(&mut self, canvas: &Canvas, scene: &Scene) {
+        let wanted = scene
+            .effects
+            .sprites
+            .iter()
+            .any(|s| matches!(s.look, crate::games::apeiria::anim::Look::Kano(_)));
+        if !wanted {
+            return;
+        }
+        let key = format!(
+            "{:?}{:?}{}{:?}{:?}",
+            scene.background,
+            scene.background_offset,
+            scene.background_zoom,
+            scene.overlays,
+            scene.anime
+        );
+        if self.effects.kano.key() != key {
+            let c = canvas.rasterize();
+            let image = Image {
+                width: c.width,
+                height: c.height,
+                rgba: c.rgba,
+            };
+            self.effects.kano.layer0 = Some((key, Arc::new(image)));
+        }
+    }
+
+    /// Sprite layers the script loads pictures into without showing them:
+    /// the work surfaces of 缶詰少女ノ終末世界's effects.
+    fn layer_hidden(&self, id: i32) -> bool {
+        self.title == Title::Kanoseka && (2..=7).contains(&id)
+    }
+
     fn layer_under_characters(&self, id: i32) -> bool {
         self.title == Title::Nanairo && id <= nanairo::BACKGROUND_SPRITE
     }
@@ -955,6 +991,13 @@ impl Renderer {
             self.effects
                 .draw_where(&mut canvas, &scene.effects, assets, |s| s.z < CHARACTERS);
         }
+        // 缶詰少女ノ終末世界: what the effects do to the background.
+        if self.title == Title::Kanoseka && !scene.effects.sprites.is_empty() {
+            use crate::games::kanoseka::effects::CHARACTERS;
+            self.keep_layer0(&canvas, scene);
+            self.effects
+                .draw_where(&mut canvas, &scene.effects, assets, |s| s.z < CHARACTERS);
+        }
         let mut chars: Vec<_> = scene.characters.iter().collect();
         chars.sort_by_key(|(slot, _)| scene.figures.depth(**slot).unwrap_or(slot_layout(**slot).1));
         for (slot, c) in chars {
@@ -1152,7 +1195,7 @@ impl Renderer {
         );
 
         for (id, name) in &scene.layers {
-            if self.layer_under_characters(*id) {
+            if self.layer_under_characters(*id) || self.layer_hidden(*id) {
                 continue;
             }
             draw_layer(&mut canvas, scene, assets, *id, name)?;
@@ -1166,9 +1209,11 @@ impl Renderer {
             let nanairo = self.title == Title::Nanairo;
             let films = self.plays_films();
             let koto = self.title == Title::Kotonatsu;
+            let kano = self.title == Title::Kanoseka;
             self.effects
                 .draw_where(&mut canvas, &scene.effects, assets, |s| {
                     !(koto && s.z < crate::games::kotonatsu::effects::CHARACTERS)
+                        && !(kano && s.z < crate::games::kanoseka::effects::CHARACTERS)
                         && !(k1 && kimaten1::fx::is_low(s))
                         && !(nanairo && crate::games::nanairo::figures::is_under(s))
                         && !(films && crate::games::nanairo::video::is_background(s))

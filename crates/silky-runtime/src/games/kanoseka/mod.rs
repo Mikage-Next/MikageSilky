@@ -7,6 +7,8 @@
 //! See `docs/games/kanoseka.md`.
 
 pub(crate) mod commands;
+pub mod effects;
+pub mod looks;
 pub mod omake;
 mod render;
 mod session;

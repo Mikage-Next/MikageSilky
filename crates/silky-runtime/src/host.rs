@@ -430,6 +430,8 @@ pub(crate) enum FollowUp {
     EndZoom { frames: i32 },
     /// "pic_flush": from the enlarged screen to white for a frame.
     FlushWhite,
+    /// 缶詰少女ノ終末世界: the screen stays white.
+    KanosekaWhite,
     /// "pic_flush": from white back to the scene over `frames`.
     FlushEnd { frames: i32 },
     /// 同級生 Remake: the intro's colour picture goes into the
@@ -554,6 +556,10 @@ impl Runtime {
                 self.scene.cover = Some(0xff_ffff);
                 self.then = Some(FollowUp::FlushEnd { frames: 16 });
                 self.transition(1, None)
+            }
+            FollowUp::KanosekaWhite => {
+                self.kanoseka_white();
+                Flow::Continue
             }
             FollowUp::FlushEnd { frames } => {
                 self.scene.cover = None;
@@ -857,6 +863,9 @@ impl Runtime {
         }
         if self.assets.game().title == Title::Kotonatsu {
             self.kotonatsu_load();
+        }
+        if self.assets.game().title == Title::Kanoseka {
+            self.kanoseka_load();
         }
         self.pause = None;
         self.option_count = 0;

@@ -1031,6 +1031,45 @@ impl Canvas {
         let y0 = rect.1.floor().max(0.0) as i32;
         let x1 = (rect.2.ceil() as i32).min(self.width as i32);
         let y1 = (rect.3.ceil() as i32).min(self.height as i32);
+        // A picture at whole pixels, unscaled: each pixel is one of its
+        // own, so no sampling.
+        let plain = image.filter(|_| {
+            p0[0].fract() == 0.0
+                && p0[1].fract() == 0.0
+                && p1 == [p0[0] + pw as f32, p0[1]]
+                && p2 == [p0[0], p0[1] + ph as f32]
+        });
+        if let Some(img) = plain {
+            let (left, top) = (p0[0] as i32, p0[1] as i32);
+            let n = (x1 - x0).max(0) as usize;
+            for y in y0..y1 {
+                let s = (((part.1 as i32 + y - top) as u32 * img.width
+                    + (part.0 as i32 + x0 - left) as u32)
+                    * 4) as usize;
+                let d = ((y as u32 * self.width + x0 as u32) * 4) as usize;
+                let m = |a: u8, b: u8| ((a as u32 * b as u32 + 127) / 255) as u8;
+                for (d, s) in self.rgba[d..d + n * 4]
+                    .chunks_exact_mut(4)
+                    .zip(img.rgba[s..s + n * 4].chunks_exact(4))
+                {
+                    let px = [
+                        m(s[0], color[0]),
+                        m(s[1], color[1]),
+                        m(s[2], color[2]),
+                        m(s[3], color[3]),
+                    ];
+                    if add {
+                        add_into(d, px);
+                    } else if px[3] == 255 {
+                        d.copy_from_slice(&px);
+                    } else {
+                        blend_into(d, px);
+                    }
+                }
+            }
+            self.paint_sharp_as(rect, add, paint);
+            return;
+        }
         for y in y0..y1 {
             for x in x0..x1 {
                 if let Some(px) = paint(x as f32 + 0.5, y as f32 + 0.5) {

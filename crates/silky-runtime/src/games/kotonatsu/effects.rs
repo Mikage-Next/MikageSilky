@@ -599,7 +599,7 @@ impl Runtime {
     /// `Game.1002` sub 1 (frames, to, from): the picture in blocks. Growing
     /// ones take the picture shown before to black; shrinking ones bring
     /// the new picture in from black. The characters are under it.
-    fn mosaic(&mut self, frames: i32, to: i32, from: i32) {
+    pub(crate) fn mosaic(&mut self, frames: i32, to: i32, from: i32) {
         let out = from < to;
         let old = self.scene.koto.old_background.clone();
         let picture = old

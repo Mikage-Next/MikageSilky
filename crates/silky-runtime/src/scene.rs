@@ -366,6 +366,9 @@ pub struct Scene {
     /// up.
     #[serde(default)]
     pub koto: crate::games::kotonatsu::effects::Kept,
+    /// 缶詰少女ノ終末世界: the effects that stay up.
+    #[serde(default)]
+    pub kano: crate::games::kanoseka::effects::Kept,
     /// Screen shake offset in pixels.
     pub shake: (i32, i32),
     /// Current message text.

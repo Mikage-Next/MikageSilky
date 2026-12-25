@@ -158,6 +158,8 @@ pub enum User {
     K1(Box<crate::games::kimaten1::fx::Fx>),
     /// 言の葉舞い散る夏の風鈴's glows and petals.
     Koto(Box<crate::games::kotonatsu::effects::Fx>),
+    /// 缶詰少女ノ終末世界's own steps.
+    Kano(Box<crate::games::kanoseka::effects::Fx>),
 }
 
 /// One streak of [`User::Bullets`].
@@ -253,6 +255,7 @@ impl User {
             | User::Breath { owner, .. } => *owner,
             User::K1(k) => k.owner,
             User::Koto(k) => k.owner(),
+            User::Kano(k) => k.owner(),
         }
     }
 
@@ -275,6 +278,7 @@ impl User {
             | User::Breath { sprite, .. } => *sprite,
             User::K1(k) => k.sprite,
             User::Koto(k) => k.sprite(),
+            User::Kano(k) => k.sprite(),
         }
     }
 
@@ -313,6 +317,7 @@ impl User {
                 }
             }
             User::K1(k) => k.finish(sprites),
+            User::Kano(k) => k.finish(sprites),
             _ => {}
         }
     }
@@ -325,6 +330,10 @@ impl User {
         }
         if let User::Koto(k) = self {
             k.tick(sprites, rng);
+            return;
+        }
+        if let User::Kano(k) = self {
+            k.tick(sprites, rng, f, n);
             return;
         }
         let find = |sprites: &mut [Sprite], id: u32| sprites.iter().position(|s| s.id == id);
@@ -1949,6 +1958,8 @@ pub struct Drawn {
     movies: std::collections::HashMap<u32, Playing>,
     /// Movie streams read, by name.
     streams: std::collections::HashMap<String, Arc<Vec<u8>>>,
+    /// What 缶詰少女ノ終末世界's looks are made from.
+    pub(crate) kano: crate::games::kanoseka::looks::Cache,
 }
 
 /// A movie a sprite shows.
@@ -2050,6 +2061,8 @@ impl Drawn {
             .retain(|id, _| stage.sprites.iter().any(|s| s.id == *id));
         self.movies
             .retain(|id, _| stage.sprites.iter().any(|s| s.id == *id));
+        self.kano
+            .retain(|id| stage.sprites.iter().any(|s| s.id == id));
         let mut order: Vec<&Sprite> = stage
             .sprites
             .iter()
@@ -2124,6 +2137,8 @@ impl Drawn {
                 corners = [[fx, fy], [fx + fw, fy], [fx, fy + fh]];
             }
             match s.wipe {
+                // Nothing of it is there yet.
+                Some((_, t, true)) if t <= 0.0 => {}
                 Some((rule, t, shown)) => {
                     let from = canvas.clone();
                     canvas.draw_sprite(image.as_ref(), part, corners, color, s.add);
@@ -2195,6 +2210,17 @@ impl Drawn {
         screen: &mut Option<Arc<Image>>,
         assets: &mut Assets,
     ) -> Option<Arc<Image>> {
+        if let Look::Kano(k) = look {
+            let key = format!("{look:?}{}", self.kano.key());
+            if let Some((was, img)) = self.made.get(&id) {
+                if *was == key {
+                    return Some(img.clone());
+                }
+            }
+            let img = Arc::new(self.kano.picture(id, k, assets)?);
+            self.made.insert(id, (key, img.clone()));
+            return Some(img);
+        }
         let key = format!("{look:?}");
         // A look made of the screen changes with it.
         let live = key.contains("Screen");
@@ -2391,8 +2417,8 @@ fn picture(
             }
             img
         }
-        // Drawn by its own path.
-        Look::Video { .. } => return None,
+        // Drawn by their own paths.
+        Look::Video { .. } | Look::Kano(_) => return None,
     })
 }
 
