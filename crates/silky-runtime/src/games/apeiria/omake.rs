@@ -27,6 +27,7 @@ use silky_vm::Vm;
 use std::sync::Arc;
 
 use super::casablanca;
+use super::keys::{Arrow, Move};
 use crate::assets::Assets;
 use crate::render::Canvas;
 use crate::text::TextRenderer;
@@ -47,8 +48,6 @@ pub const MUSIC_FIRST: usize = 3050;
 const GRID_CELLS: usize = 12;
 const CARD: (u32, u32) = (276, 158);
 const THUMB: (u32, u32) = (270, 152);
-/// Music rows shown at once, and the last first row.
-const ROWS: usize = 8;
 
 /// Keys of a page of cells: what the arrow keys reach.
 #[derive(Debug, Clone, Copy)]
@@ -109,8 +108,11 @@ pub struct Grid {
     pub dim: u8,
     /// The bar along the bottom: place on the sheet, on screen and size.
     pub bar: ((u32, u32), (i32, i32), (u32, u32)),
-    /// From one cell to the next of a row.
+    /// From one cell to the next of a row, and to the row below; a cell's
+    /// size.
     pub pitch: i32,
+    pub pitch_y: i32,
+    pub card: (u32, u32),
     /// Buttons: the places they take clicks (left, top, right, bottom).
     pub previous: (i32, i32, i32, i32),
     pub next: (i32, i32, i32, i32),
@@ -129,6 +131,8 @@ pub struct Grid {
 /// The music mode.
 #[derive(Debug)]
 pub struct MusicLook {
+    /// Rows shown at once.
+    pub rows: usize,
     /// The sheet of titles, four tracks a row, a cell's size.
     pub list: &'static str,
     pub row: (u32, u32),
@@ -191,6 +195,20 @@ pub struct Look {
     pub own_input: bool,
     /// The line of help at the bottom for the button under the pointer.
     pub hint: Option<fn(&Draw, i32) -> Option<String>>,
+    /// Screens and keys of a game that lays them out its own way.
+    pub own: Option<Own>,
+}
+
+/// What [`Look`]'s places cannot say: 缶詰少女ノ終末世界's screens (see
+/// [`crate::games::kanoseka::omake`]).
+#[derive(Debug)]
+pub struct Own {
+    /// Draws a mode's page and the grid of an entry over it.
+    pub draw: fn(&mut Canvas, &mut Assets, &Ui, &Draw) -> Result<()>,
+    /// What an arrow key does (see [`super::keys::arrow`]).
+    pub keys: fn(Extras, &Omake, i32, Arrow, &dyn Fn(i32) -> bool) -> Move,
+    /// The row of the pictures table shown over white, not black.
+    pub white_row: usize,
 }
 
 const BIG: Digits = Digits {
@@ -226,6 +244,8 @@ pub static APEIRIA_LOOK: Look = Look {
         dim: 204,
         bar: ((0, 632), (0, 630), (1280, 90)),
         pitch: 286,
+        pitch_y: 170,
+        card: CARD,
         previous: (536, 647, 566, 703),
         next: (716, 647, 746, 703),
         back: (1055, 640, 1270, 713),
@@ -247,6 +267,7 @@ pub static APEIRIA_LOOK: Look = Look {
         slash: ((1195, 201), (26, 36), (629, 657)),
     },
     music: MusicLook {
+        rows: 8,
         list: "music_title.akb",
         row: (615, 67),
         row_at: (515, 66),
@@ -267,6 +288,7 @@ pub static APEIRIA_LOOK: Look = Look {
     },
     own_input: false,
     hint: None,
+    own: None,
 };
 
 /// Where a page of cells is and its page arrows and buttons.
@@ -310,7 +332,7 @@ pub struct Tables {
 
 impl Tables {
     pub fn max_scroll(&self) -> usize {
-        self.tracks - ROWS
+        self.tracks - self.look.music.rows
     }
 
     /// The seen bit of row `row` of the CG pictures.
@@ -368,6 +390,7 @@ pub fn tables(title: Title) -> &'static Tables {
     match title {
         Title::Casablanca => &CASABLANCA,
         Title::Kotonatsu => &crate::games::kotonatsu::tables::TABLES,
+        Title::Kanoseka => &crate::games::kanoseka::tables::TABLES,
         _ => &APEIRIA,
     }
 }
@@ -473,13 +496,13 @@ pub fn mode_open(bytes: &[u8], kind: Extras) -> bool {
 }
 
 /// Pictures of a CG entry, as rows of the pictures table.
-fn entry_pictures(t: &Tables, entry: usize) -> std::ops::Range<usize> {
+pub(crate) fn entry_pictures(t: &Tables, entry: usize) -> std::ops::Range<usize> {
     let (first, count, _) = t.cg_entries[entry];
     first..first + count
 }
 
 /// First picture of an entry that was seen, by its place in the entry.
-fn first_seen(t: &Tables, bytes: &[u8], entry: usize) -> Option<usize> {
+pub(crate) fn first_seen(t: &Tables, bytes: &[u8], entry: usize) -> Option<usize> {
     entry_pictures(t, entry).position(|p| t.row_seen(bytes, p))
 }
 
@@ -517,12 +540,12 @@ fn percent(seen: usize, total: usize) -> u32 {
     }
 }
 
-fn cg_percent(t: &Tables, bytes: &[u8]) -> u32 {
+pub(crate) fn cg_percent(t: &Tables, bytes: &[u8]) -> u32 {
     let n = t.cg_images.len();
     percent((0..n).filter(|&p| t.row_seen(bytes, p)).count(), n)
 }
 
-fn scene_percent(t: &Tables, bytes: &[u8]) -> u32 {
+pub(crate) fn scene_percent(t: &Tables, bytes: &[u8]) -> u32 {
     percent(
         (0..t.scenes).filter(|&s| scene_seen(t, bytes, s)).count(),
         t.scenes,
@@ -623,7 +646,7 @@ fn cell(l: &PageLayout, i: usize) -> (i32, i32) {
 }
 
 /// Pictures of an entry's grid page.
-fn view_count(t: &Tables, v: &View) -> usize {
+pub(crate) fn view_count(t: &Tables, v: &View) -> usize {
     (t.cg_entries[v.entry].1 - v.page * GRID_CELLS).min(GRID_CELLS)
 }
 
@@ -632,17 +655,17 @@ pub fn view_pages(t: &Tables, entry: usize) -> usize {
 }
 
 /// Grid of an entry: where cell `i` of `n` goes.
-fn view_cell(t: &Tables, i: usize, n: usize) -> (i32, i32) {
-    let pitch = t.look.grid.pitch;
+pub(crate) fn view_cell(t: &Tables, i: usize, n: usize) -> (i32, i32) {
+    let (pitch, down) = (t.look.grid.pitch, t.look.grid.pitch_y);
     let w = if n < 4 { n as i32 } else { 4 } * pitch;
     let h = if n < 5 {
-        170
+        down
     } else {
-        n.div_ceil(4) as i32 * 170
+        n.div_ceil(4) as i32 * down
     };
     let x0 = (1280 - w) / 2 + 4;
     let y0 = (690 - h) / 2 + 16;
-    (x0 + pitch * (i % 4) as i32, y0 + 170 * (i / 4) as i32)
+    (x0 + pitch * (i % 4) as i32, y0 + down * (i / 4) as i32)
 }
 
 /// Place of a button on a CG entry's grid (left, top, right, bottom).
@@ -655,7 +678,8 @@ pub fn view_rect(t: &Tables, v: &View, id: i32) -> Option<(i32, i32, i32, i32)> 
             let n = view_count(t, v);
             let i = (i - ids::VIEW_CELL) as usize;
             let (x, y) = view_cell(t, i, n);
-            (i < n).then_some((x, y, x + CARD.0 as i32, y + CARD.1 as i32))
+            let (w, h) = t.look.grid.card;
+            (i < n).then_some((x, y, x + w as i32, y + h as i32))
         }
         _ => None,
     }
@@ -675,7 +699,7 @@ pub fn item(t: &Tables, kind: Extras, page: usize, scroll: usize, i: usize) -> O
     let (k, n, cells) = match kind {
         Extras::Gallery => (page * t.cg.cells + i, t.cg_entries.len(), t.cg.cells),
         Extras::Scenes => (page * t.scene.cells + i, t.scenes, t.scene.cells),
-        Extras::Music => (scroll + i, t.tracks, ROWS),
+        Extras::Music => (scroll + i, t.tracks, t.look.music.rows),
     };
     (i < cells && k < n).then_some(k)
 }
@@ -708,7 +732,8 @@ pub fn hit(
         let n = view_count(t, v);
         if let Some(i) = (0..n).find(|&i| {
             let (cx, cy) = view_cell(t, i, n);
-            x >= cx && x < cx + CARD.0 as i32 && y >= cy && y < cy + CARD.1 as i32
+            let (w, h) = t.look.grid.card;
+            x >= cx && x < cx + w as i32 && y >= cy && y < cy + h as i32
         }) {
             let p = t.cg_entries[v.entry].0 + v.page * GRID_CELLS + i;
             return t
@@ -761,7 +786,13 @@ pub struct Draw<'a> {
     pub text: Option<&'a TextRenderer>,
 }
 
-fn part(c: &mut Canvas, img: &Arc<Image>, src: (u32, u32), dst: (i32, i32), size: (u32, u32)) {
+pub(crate) fn part(
+    c: &mut Canvas,
+    img: &Arc<Image>,
+    src: (u32, u32),
+    dst: (i32, i32),
+    size: (u32, u32),
+) {
     c.draw_part(
         img,
         (src.0, src.1, size.0, size.1),
@@ -781,6 +812,9 @@ pub fn draw(canvas: &mut Canvas, assets: &mut Assets, ui: &Ui, d: &Draw) -> Resu
     }) = d.omake.view
     {
         return draw_picture(canvas, assets, d.omake.t, d.omake.t.cg_entries[entry].0 + p);
+    }
+    if let Some(own) = &d.omake.t.look.own {
+        return (own.draw)(canvas, assets, ui, d);
     }
     let (bg, sheet) = match d.kind {
         Extras::Gallery => ("cgmode_bg.akb", "cgmode_p.akb"),
@@ -808,7 +842,7 @@ pub fn draw(canvas: &mut Canvas, assets: &mut Assets, ui: &Ui, d: &Draw) -> Resu
     Ok(())
 }
 
-fn st(ui: &Ui, id: i32, enabled: bool) -> u32 {
+pub(crate) fn st(ui: &Ui, id: i32, enabled: bool) -> u32 {
     ui.state(Button::Screen(id), enabled, false) as u32
 }
 
@@ -1140,7 +1174,7 @@ fn draw_music(
     part(canvas, sheet, src, at, size);
     let list = assets.image(m.list)?;
     let (w, h) = m.row;
-    for i in 0..ROWS {
+    for i in 0..m.rows {
         let Some(t) = item(tb, Extras::Music, 0, d.scroll, i) else {
             continue;
         };
@@ -1260,7 +1294,9 @@ fn draw_picture(
     t: &Tables,
     picture: usize,
 ) -> Result<()> {
-    canvas.fill(0, 0, 1280, 720, [0, 0, 0, 255]);
+    let white = t.look.own.as_ref().is_some_and(|o| o.white_row == picture);
+    let fill = if white { 255 } else { 0 };
+    canvas.fill(0, 0, 1280, 720, [fill, fill, fill, 255]);
     for (k, layer) in t.cg_images[picture].iter().enumerate() {
         let img = assets.image(&format!("{layer}.akb"))?;
         canvas.draw(&img, 0, 0, k > 0);

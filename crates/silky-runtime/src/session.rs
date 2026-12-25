@@ -2537,7 +2537,8 @@ impl Session {
         // 言の葉舞い散る夏の風鈴 comes back to the page of the scene it
         // played.
         if kind == crate::host::Extras::Scenes {
-            screen.page = self.ui.koto.as_ref().map_or(0, |k| k.scene_page);
+            screen.page = self.ui.koto.as_ref().map_or(0, |k| k.scene_page)
+                + self.ui.kano.as_ref().map_or(0, |k| k.scene_page);
         }
         self.screen = Some(Screen::Extras(screen));
         self.state = State::Extras;
@@ -2720,6 +2721,7 @@ impl Session {
             Some(Screen::Extras(e)) => {
                 if e.ap.t.look.own_input {
                     self.koto_left_extras();
+                    self.kano_scene_page(0);
                 }
                 self.leave_extras(-1)?
             }
@@ -2871,6 +2873,16 @@ impl Session {
                 }
             }
             Move::ScrollDown => self.wheel(false)?,
+            Move::Knob => {
+                // The knob's middle at the volume now.
+                let m = &e.ap.t.look.music;
+                let (_, _, (w, h), (x, y)) = m.knob;
+                let volume = self.rt.system.settings.music;
+                let along = (volume.clamp(0.0, 1.0) * m.width).round() as i32;
+                let (x, y) = (x + along + w as i32 / 2, y + h as i32 / 2);
+                self.pointer_move(x, y);
+                return Ok(Some((x, y)));
+            }
             Move::Picture { next } => self.wheel(!next)?,
             Move::Stay => {}
         }

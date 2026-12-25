@@ -73,6 +73,13 @@ impl Session {
         true
     }
 
+    /// The page the scene mode comes back to.
+    pub(crate) fn kano_scene_page(&mut self, page: usize) {
+        if let Some(k) = &mut self.ui.kano {
+            k.scene_page = page;
+        }
+    }
+
     /// An arrow key on the title: the new place of the pointer.
     #[allow(clippy::option_option)]
     pub(crate) fn kano_title_arrow(&mut self, key: Arrow) -> Option<Option<(i32, i32)>> {

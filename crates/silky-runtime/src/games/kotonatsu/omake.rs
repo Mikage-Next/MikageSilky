@@ -51,6 +51,8 @@ pub static LOOK: Look = Look {
         dim: 0xcb,
         bar: ((0, 661), (0, 640), (1280, 80)),
         pitch: 290,
+        pitch_y: 170,
+        card: (276, 158),
         previous: (522, 650, 560, 709),
         next: (720, 650, 758, 709),
         back: (1037, 649, 1234, 714),
@@ -72,6 +74,7 @@ pub static LOOK: Look = Look {
         slash: ((1433, 320), (32, 38), (625, 662)),
     },
     music: MusicLook {
+        rows: 8,
         list: "music_list.akb",
         row: (568, 73),
         row_at: (371, 24),
@@ -92,6 +95,7 @@ pub static LOOK: Look = Look {
     },
     own_input: true,
     hint: Some(hint),
+    own: None,
 };
 
 /// Titles of the tracks in the list's order.

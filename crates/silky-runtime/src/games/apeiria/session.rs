@@ -201,6 +201,9 @@ impl Session {
                     if let Some(k) = &mut self.ui.koto {
                         k.scene_page = 0;
                     }
+                    if let Some(k) = &mut self.ui.kano {
+                        k.scene_page = 0;
+                    }
                     *s = ExtrasScreen::new(kind);
                     s.ap = omake::Omake::new(t);
                     self.ui.hover = None;
@@ -212,6 +215,7 @@ impl Session {
                 if let Some(k) = &mut self.ui.koto {
                     k.scene_page = 0;
                 }
+                self.kano_scene_page(0);
                 return self.leave_extras(-1);
             }
             _ if s.kind == Extras::Music => match id {
@@ -243,6 +247,9 @@ impl Session {
                     // The engine plays the scene without asking.
                     Extras::Scenes => {
                         if let Some(k) = &mut self.ui.koto {
+                            k.scene_page = s.page;
+                        }
+                        if let Some(k) = &mut self.ui.kano {
                             k.scene_page = s.page;
                         }
                         return self.leave_extras(item as i32);

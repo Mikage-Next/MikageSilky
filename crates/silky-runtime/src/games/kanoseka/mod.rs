@@ -7,5 +7,7 @@
 //! See `docs/games/kanoseka.md`.
 
 pub(crate) mod commands;
+pub mod omake;
 mod session;
+pub mod tables;
 pub mod title;

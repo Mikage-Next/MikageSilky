@@ -28,6 +28,8 @@ pub enum Move {
     To(i32),
     /// Music mode: scroll the list one row down.
     ScrollDown,
+    /// Music mode: put the pointer on the volume's knob.
+    Knob,
     /// A picture over the whole screen: the previous or next one.
     Picture {
         next: bool,
@@ -42,6 +44,9 @@ fn id(group: i32, k: i32) -> i32 {
 /// The move from button `at` (original ids, -1 for none). `on` says
 /// whether cell `i` holds something that can be opened.
 pub fn arrow(kind: Extras, o: &Omake, at: i32, key: Arrow, on: &dyn Fn(i32) -> bool) -> Move {
+    if let Some(own) = &o.t.look.own {
+        return (own.keys)(kind, o, at, key, on);
+    }
     if let Some(v) = &o.view {
         if v.picture.is_some() {
             return match key {
@@ -219,7 +224,7 @@ fn music(at: i32, key: Arrow) -> Move {
 }
 
 /// The session's ids of a CG entry's grid, from the original's.
-fn from_view(id: i32) -> i32 {
+pub(crate) fn from_view(id: i32) -> i32 {
     match id {
         0x100 => ids::VIEW_PREVIOUS,
         0x101 => ids::VIEW_NEXT,
