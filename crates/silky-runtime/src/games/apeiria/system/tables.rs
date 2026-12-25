@@ -93,6 +93,11 @@ pub struct LogGeometry {
     pub arrow_y: [i32; 2],
     /// Left of the thumb and its lowest top.
     pub thumb: (i32, i32),
+    /// The full screen shows the track the thumb runs in.
+    pub track: bool,
+    /// Top of the message below the row's, and from line to line.
+    pub text_top: f32,
+    pub line: f32,
 }
 
 pub struct Tables {
@@ -294,6 +299,9 @@ pub static KOTONATSU: Tables = Tables {
         arrow_x: 1100,
         arrow_y: [66, 624],
         thumb: (1104, 521),
+        track: true,
+        text_top: 71.0,
+        line: 40.0,
     },
 };
 
@@ -388,6 +396,9 @@ pub static APEIRIA: Tables = Tables {
         arrow_x: 1105,
         arrow_y: [59, 617],
         thumb: (1109, 515),
+        track: false,
+        text_top: 73.0,
+        line: 42.0,
     },
 };
 

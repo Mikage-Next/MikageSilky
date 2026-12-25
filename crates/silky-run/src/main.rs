@@ -1002,6 +1002,8 @@ fn snap(
                     if t.live {
                         rt.scene = settled(&rt.scene, t.ms as u64);
                     }
+                    // Characters that slid in or out are where they go.
+                    rt.scene.slide = None;
                     // A still picture held after a movie.
                     if let (Some(name), true) = (&after_movie, t.ms >= 1000) {
                         let frame = renderer.render(&rt.scene, &mut rt.assets)?;

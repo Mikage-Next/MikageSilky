@@ -9,6 +9,7 @@ use silky_format::area::Area;
 use super::tables::LogGeometry;
 use super::{button_row, cell, LogScreen};
 use crate::canvas::Canvas;
+use crate::games::butterflyseeker::window::wrap as message_lines;
 use crate::screens::LogEntry;
 use crate::text::TextRenderer;
 use crate::ui::Ui;
@@ -129,14 +130,14 @@ const PAGE_X: [u32; 2] = [303, 391];
 const CLOSE_X: u32 = 479;
 const PLAY: (u32, u32) = (567, 100);
 const NAME_AT: (f32, f32) = (174.0, 31.0);
-const TEXT_AT: (f32, f32) = (168.0, 71.0);
+const TEXT_X: f32 = 168.0;
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 /// A message while its voice plays.
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 /// The messages are drawn as the message window draws them.
 const SIZE: f32 = 24.0;
 const ADVANCE: f32 = 28.0 / 24.0;
-const WIDTH: f32 = 26.0 * 28.0;
+const WIDTH: f32 = 30.0 * 28.0;
 /// Baseline below the top of a line.
 const BASELINE: f32 = 22.0;
 
@@ -169,7 +170,14 @@ pub(crate) struct Draw<'a> {
     /// The window's loop and auto play switches.
     pub voice_loop: bool,
     pub voice_auto: bool,
-    pub line: f32,
+}
+
+/// A message's lines, broken as the message window breaks them.
+fn wrap(text: &str, advance: impl Fn(char) -> f32) -> Vec<String> {
+    let (text, _) = silky_vm::split_ruby(text);
+    text.split('\n')
+        .flat_map(|para| message_lines(para, WIDTH, &advance))
+        .collect()
 }
 
 impl Draw<'_> {
@@ -181,8 +189,12 @@ impl Draw<'_> {
             false => WHITE,
         };
         tr.with_wide_advance(ADVANCE, |tr| {
-            for (k, line) in tr.wrap(&e.text, SIZE, WIDTH).iter().take(4).enumerate() {
-                let base = y + BASELINE + self.line * k as f32;
+            for (k, line) in wrap(&e.text, |c| tr.advance(c, SIZE))
+                .iter()
+                .take(4)
+                .enumerate()
+            {
+                let base = y + BASELINE + self.geometry.line * k as f32;
                 tr.draw_bold_outlined(canvas, line, x, base, SIZE, colour);
             }
         });
@@ -204,7 +216,9 @@ pub(crate) fn draw_full(
     text: Option<&TextRenderer>,
 ) {
     let (s, log, g) = (d.screen, d.log, d.geometry);
-    cell(canvas, sheet, TRACK_ART, TRACK_AT.0, TRACK_AT.1);
+    if g.track {
+        cell(canvas, sheet, TRACK_ART, TRACK_AT.0, TRACK_AT.1);
+    }
     for row in 0..ROWS {
         let Some(i) = entry(false, s.back, log.len(), row) else {
             continue;
@@ -227,7 +241,7 @@ pub(crate) fn draw_full(
         cell(canvas, sheet, (src_x, size * st, size, size), x, y + top);
         if let Some(tr) = text {
             d.name(canvas, tr, i, (NAME_AT.0, NAME_AT.1 + top as f32));
-            d.message(canvas, tr, i, (TEXT_AT.0, TEXT_AT.1 + top as f32));
+            d.message(canvas, tr, i, (TEXT_X, g.text_top + top as f32));
         }
     }
     for a in d.areas {
@@ -314,7 +328,7 @@ pub(crate) fn draw_window(
         if log[i].speaker_name.is_some() {
             d.name(canvas, tr, i, (x, y));
         }
-        y += d.line;
+        y += d.geometry.line;
         d.message(canvas, tr, i, (x, y));
     }
     cell(canvas, sheet, W_TRACK_ART, W_TRACK_AT.0, W_TRACK_AT.1);

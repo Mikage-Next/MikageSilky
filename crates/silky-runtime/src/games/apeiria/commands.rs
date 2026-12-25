@@ -1061,11 +1061,12 @@ impl Runtime {
             (0, 1) => {
                 let tray = c.int(0);
                 let newest = vm.var_b(if tray == 0 { 1200 } else { 1400 });
-                *mail = Some(Mail {
-                    tray,
-                    newest,
-                    ..Mail::default()
-                });
+                // A panel that is up stays, with its notice and open mail.
+                let m = mail.get_or_insert_with(Mail::default);
+                m.tray = tray;
+                m.newest = newest;
+                m.selected = None;
+                m.system = None;
             }
             // The panel opens, or closes and goes, while the script
             // waits.

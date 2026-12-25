@@ -35,7 +35,7 @@ Drawn from the game's own layout (`games/apeiria/system/`, shared with [言の�
 - Settings and sound are long pages that scroll. The sound page has the main volumes (H-scene sound effects have their own), a slider per character voice with samples, and the switch that lets the next line cut a voice.
 - Save and load: 100 manual, 10 quick and 10 auto slots in one list, with thumbnails, jump buttons, the latest quick and auto save at the top, and a delete mode.
 - A manual save opens a note box for up to 32 bytes of Shift-JIS.
-- Backlog: full screen with three messages, or a window over the game with one; voices can be replayed, looped and played one after another.
+- Backlog: full screen with three messages, or a window over the game with one; voices can be replayed, looped and played one after another. Its lines break where the message window's do.
 - A notch of the wheel moves a page half as far as a click on the scroll arrow. The balloons of help are drawn in the engine's own bold letters.
 - The newest manual save is marked in orange. A save made from the game keeps the whole screen as its picture; one made after passing another of these pages keeps the picture without the message window.
 
@@ -89,6 +89,8 @@ Not known: whether sub 1 waits when the scene skip is on (here it does not).
 Phone frame (`SLD.akb`); mail list of `mail01_p.akb` with tray label (sub 0, list A or B); newest mail row (byte 1200 or 1400, set by sub 11); "new mail" notice with count (subs 5, 6); selected row (8, 9); open mail on `mail02_p.akb` with body text (3, 4), scrolled by pages of 381 pixels (10).
 
 - Sub 7 puts the Apeiria system window in the panel instead of the list, at (309, 36). Sub 14 puts a mail in the first free byte of 1400 to 1499.
+- Sub 0 while the panel is up only draws the list again: the panel, its notice and the open mail stay.
+- Mail text: cells of 14 pixels, half that for a half-width character, on 16-pixel lines, 30 cells to a line. The program leaves out half-width colons.
 - The white list shows 447 pixels below its top; its last 42 rows fade linearly into the glass.
 - Open (sub 1): wipe in from the middle through rule 46 over 64 frames while 50 specks of `light.akb` rise into it. Close (sub 2): shrink to a tenth of its height about its middle over 16 frames. The script waits for both.
 - The open is the same code as Casablanca's (checked in `apeiria.exe`: sub 1 at 0x477db0 is instruction for instruction the same as Casablanca's 0x479720 apart from addresses). It starts one sprite wipe of the panel through rule 46 (0x2e) over 64 frames (0x40) with flags 0x2000102 (0x477f2c..0x477f34, start 0x4c2200) and waits for it. The set-up (0x4c1370) steps a level from one step up to 512 in `512 / (frames - 1)` units (the first frame already draws with one step: the set-up stores the step as the level and the draw adds it after drawing) (the float constants at 0x534654 = 512.0 and 0x53460c = 255.0 are as in Casablanca), and the rule-mask step (0x4c1a60, in the vtables at 0x5317e0, 0x532c48, 0x532f4c) gives a pixel of rule value r the opacity `min(its own opacity, level - r)`, nothing below r and no change once it is its own: a soft edge 255 levels wide. The panel is whole on the 62nd frame (63 steps), before the 64 the animation lasts (confidence high: both functions match Casablanca's 0x4c3190 and 0x4c3880 byte for byte but for data addresses).

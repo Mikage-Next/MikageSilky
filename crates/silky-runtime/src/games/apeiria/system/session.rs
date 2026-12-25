@@ -21,14 +21,6 @@ use crate::ui::{draw_family_help, BalloonPlace};
 use crate::ui::{Button, Ui};
 use crate::{Error, Result};
 
-/// The message window's line pitch in the backlog, by game.
-fn line_pitch(title: silky_format::game::Title) -> f32 {
-    match title {
-        silky_format::game::Title::Kotonatsu => 40.0,
-        _ => 41.0,
-    }
-}
-
 impl Session {
     /// Whether a page of the family's frame is moving (no input then).
     pub(crate) fn family_moving(&self) -> bool {
@@ -791,7 +783,6 @@ impl Session {
                     marked_playing,
                     voice_loop: st.log_voice_loop,
                     voice_auto: st.log_voice_auto,
-                    line: line_pitch(assets.game().title),
                 };
                 if l.window {
                     let sheet = assets.image("log_message_p.akb")?;

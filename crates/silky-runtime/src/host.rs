@@ -333,6 +333,8 @@ pub struct Runtime {
     /// Text of the next message (Japanese builds put it in the script and
     /// pass it to `BackLog.3` before `MesWnd.3` shows it).
     pub(crate) pending_text: Option<String>,
+    /// 景の海のアペイリア: cell size and line distance it was given with.
+    pending_cell: Option<(i32, i32)>,
     /// Script of the current message, for its read key (the text is shown
     /// from a library function, so the VM is in `liblary.lib` by then).
     pub(crate) message_script: String,
@@ -492,6 +494,7 @@ impl Runtime {
             movie_unplayed: false,
             movie_layer: false,
             pending_text: None,
+            pending_cell: None,
             message_script: String::new(),
             actions: Vec::new(),
             map: None,
@@ -587,13 +590,7 @@ impl Runtime {
     /// Shows a message and waits for the player (`MesWnd.3`).
     fn show_message(&mut self, vm: &mut Vm, text: String, index: usize) -> Flow {
         self.scene.text = Some(text);
-        // 景の海のアペイリア: the scripts keep the message's cell size and
-        // line distance in globals 30 and 31 and make both smaller for a
-        // message of four lines.
-        if self.assets.game().title.is_apeiria() {
-            let cell = (vm.var_g(30).int(), vm.var_g(31).int());
-            self.scene.text_cell = (cell.0 > 0 && cell.1 > 0).then_some(cell);
-        }
+        self.scene.text_cell = self.pending_cell.take();
         if self.message_script.is_empty() {
             self.message_script = vm.script_name().unwrap_or("").to_ascii_lowercase();
         }
@@ -1642,6 +1639,17 @@ impl Host for Runtime {
                 // string of its own between the pieces of text.
                 // One message of 景の海のアペイリア has its text left on
                 // the stack through a BackLog.2 for the BackLog.3 after it.
+                // The scripts of that game keep the cell size and line
+                // distance in globals 30 and 31 and make both smaller while
+                // they give a message of four lines.
+                if class == BACKLOG
+                    && matches!(sub, 2 | 3)
+                    && title.is_apeiria()
+                    && args.iter().any(|a| matches!(a, Value::Str(_)))
+                {
+                    let cell = (vm.var_g(30).int(), vm.var_g(31).int());
+                    self.pending_cell = (cell.0 > 0 && cell.1 > 0).then_some(cell);
+                }
                 if class == BACKLOG && sub == 2 {
                     if let Some(text) = args.iter().filter_map(Value::as_str).next_back() {
                         self.pending_text = Some(text.to_string());

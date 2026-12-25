@@ -199,17 +199,20 @@ const NOTICE: (i32, i32) = (491, 184);
 const NOTICE_SHEET: (u32, u32, u32, u32) = (0, 0, 309, 142);
 const DIGIT: (i32, i32) = (139, 27);
 const WING: (i32, i32, u32, u32, u32, u32) = (203, 29, 309, 0, 63, 52);
-/// Open mail: 461 x 471 from the top left of `mail02_p.akb`; the text,
-/// 12-pixel characters on a 16-pixel line, was placed as measured under
-/// Wine.
+/// Open mail: 461 x 471 from the top left of `mail02_p.akb`; the text is in
+/// cells of 14 pixels (half that for a half-width character) on a 16-pixel
+/// line, its place and the size of the letters as measured under Wine.
 const BODY: (i32, i32) = (578, 31);
 const BODY_SHEET: (u32, u32, u32, u32) = (0, 0, 461, 471);
-const BODY_TEXT: (f32, f32) = (598.0, 127.0);
+/// The strip that goes over a rule drawn on the sheet, and its place there.
+const BODY_PATCH: (u32, u32, u32, u32) = (14, 193, 433, 6);
+const BODY_PATCH_AT: (i32, i32) = (14, 199);
+const BODY_TEXT: (f32, f32) = (598.0, 126.0);
 const BODY_SIZE: f32 = 12.0;
 const BODY_LINE: f32 = 16.0;
-/// Lines longer than this are wrapped (the panel's inner width; not
-/// measured yet).
-const BODY_WIDTH: f32 = 420.0;
+const BODY_CELL: f32 = 14.0;
+/// A line is full at this many bytes, two for a full-width character.
+const BODY_COLUMNS: usize = 60;
 
 impl Mail {
     pub fn draw(
@@ -291,30 +294,45 @@ impl Mail {
         if let Some(body) = &self.body {
             let sheet = assets.image("mail02_p.akb")?;
             part(canvas, sq, &sheet, BODY_SHEET, BODY);
+            let (dx, dy) = BODY_PATCH_AT;
+            let to = (BODY.0 + dx, BODY.1 + dy);
+            part(canvas, sq, &sheet, BODY_PATCH, to);
             if let Some(tr) = text {
                 let page = self.body_page;
-                tr.with_wide_advance(1.0, |tr| draw_body(canvas, tr, body, page));
+                tr.with_fixed_cells(BODY_CELL / BODY_SIZE, |tr| {
+                    draw_body(canvas, tr, body, page)
+                });
             }
         }
         Ok(())
     }
 }
 
+/// A mail's lines. A full line ends at once, so a line break right after it
+/// leaves an empty one; a half-width colon is left out, as in the original.
+fn body_lines(body: &str) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    let mut columns = 0;
+    for c in body.chars().filter(|&c| c != ':') {
+        let line = lines.last_mut().expect("never empty");
+        if c != '\n' {
+            line.push(c);
+            columns += super::system::savenote::units(c);
+            if columns < BODY_COLUMNS {
+                continue;
+            }
+        }
+        lines.push(String::new());
+        columns = 0;
+    }
+    lines
+}
+
 /// The open mail's text, its lines wrapped to the panel, from page
 /// `page`.
 fn draw_body(canvas: &mut Canvas, tr: &TextRenderer, body: &str, page: i32) {
     let (x, y) = BODY_TEXT;
-    let lines: Vec<String> = body
-        .lines()
-        .flat_map(|l| {
-            let wrapped = tr.wrap(l, BODY_SIZE, BODY_WIDTH);
-            if wrapped.is_empty() {
-                vec![String::new()]
-            } else {
-                wrapped
-            }
-        })
-        .collect();
+    let lines = body_lines(body);
     let height = (BODY_LINE * lines.len() as f32) as i32;
     let mut scroll = page.max(0) * BODY_PAGE;
     if height < scroll + BODY_PAGE {
@@ -324,10 +342,10 @@ fn draw_body(canvas: &mut Canvas, tr: &TextRenderer, body: &str, page: i32) {
     let bottom = top + BODY_PAGE as f32;
     for (k, line) in lines.iter().enumerate() {
         let y = y + BODY_LINE * k as f32 - scroll as f32;
-        if y - BODY_SIZE < top || y > bottom {
+        if y <= top || y > bottom {
             continue;
         }
-        tr.draw_plain(canvas, line, x, y, BODY_SIZE, [40, 40, 40, 255]);
+        tr.draw_plain(canvas, line, x, y, BODY_SIZE, [0, 0, 0, 255]);
     }
 }
 
@@ -389,6 +407,13 @@ type Squash = Option<(f32, f32)>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_mail_line_ends_at_once() {
+        let lines = body_lines(&("あ".repeat(30) + "\nい:ab"));
+        assert_eq!(lines, ["あ".repeat(30).as_str(), "", "いab"]);
+        assert_eq!(body_lines(&"あ".repeat(31))[1], "あ");
+    }
 
     #[test]
     fn opening_wipe_is_whole_on_the_last_frame_waited_for() {

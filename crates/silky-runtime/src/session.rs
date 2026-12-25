@@ -463,7 +463,11 @@ impl Session {
         // made after another page only the picture.
         let family = self.ap_system.is_some();
         let canvas = if self.k1_selection_up() || (family && self.screen.is_none()) {
-            self.game_frame()?
+            // Without the pointer's button, so no tooltip is in the picture.
+            let hover = self.ui.hover.take();
+            let frame = self.game_frame();
+            self.ui.hover = hover;
+            frame?
         } else {
             let window = !family && !self.ui.window_hidden && self.state != State::Title;
             self.renderer
