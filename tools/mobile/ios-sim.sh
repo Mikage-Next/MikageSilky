@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the app in the iOS simulator, an iPhone and an iPad, and takes pictures
-# of its first page upright, turned on its side and turned back.
+# Runs the app in the iOS simulator, an iPhone and an iPad, and takes a
+# picture of its first page every few seconds while it turns on its side and back.
 #
 #   tools/mobile/ios-sim.sh [folder]     # default: target/mobile/screens
 #
@@ -12,7 +12,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 out="${1:-target/mobile/screens}"
 target=aarch64-apple-ios-sim
 id=moe.cheney233.silkyrs
-# Seconds between turns: the app gets this long to start and to settle.
+# Seconds between turns.
 turn=20
 
 cd "$root"
@@ -39,10 +39,12 @@ for kind in iPhone iPad; do
     xcrun simctl install "$device" "$bundle"
     SIMCTL_CHILD_SILKY_UI_TURN=$turn xcrun simctl launch \
         --stdout="$root/$out/$kind.log" --stderr="$root/$out/$kind.err" "$device" "$id"
-    sleep $((turn * 3 / 4))
-    for shot in 1-upright 2-side 3-back; do
-        xcrun simctl io "$device" screenshot "$out/$kind-$shot.png"
-        sleep $((turn - 1))
+    # The app's start takes a while and differs, so the turns are not timed.
+    SECONDS=0
+    while [ $SECONDS -lt $((turn * 4)) ]; do
+        xcrun simctl io "$device" screenshot \
+            "$out/$kind-$(printf %03d $SECONDS).png"
+        sleep 8
     done
     xcrun simctl shutdown "$device"
 done

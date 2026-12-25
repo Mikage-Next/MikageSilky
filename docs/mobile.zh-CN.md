@@ -70,7 +70,7 @@ tools/mobile/ios.sh        # target/mobile/silky-player.ipa（需要装有 Xcode
 tools/mobile/ios-sim.sh    # 在 iOS 模拟器里截图，存到 target/mobile/screens
 ```
 
-最后一个会在 iPhone 和 iPad 模拟器里打开应用，竖屏、横屏、再转回竖屏各截一张图。应用有改动时，“iOS screens” 工作流也会跑一遍并保存截图。
+最后一个会在 iPhone 和 iPad 模拟器里打开应用，在横竖屏来回切换时连续截图。应用有改动时，“iOS screens” 工作流也会跑一遍并保存截图。
 
 `android.sh` 需要 Rust 目标 `aarch64-linux-android`、`cargo-ndk`、带 build-tools 和 platform 的 Android SDK（`ANDROID_HOME`）、NDK（`ANDROID_NDK_HOME`），以及 JDK 11 或更新版本（用来编译打开文件选择器和名字输入框的一小段 Java）。签名用的 keystore 由 `ANDROID_KEYSTORE`（或 `ANDROID_KEYSTORE_BASE64`）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`（默认 `silky`）和 `ANDROID_KEY_PASSWORD` 指定；`ANDROID_ABIS` 选择 ABI（默认 `arm64-v8a`，模拟器可加上 `x86_64`）。没有 keystore 的话会生成一次性的密钥，这样的 APK 不能覆盖安装用其他密钥签名的版本。`ios.sh` 需要目标 `aarch64-apple-ios`，只做 ad hoc 签名。
 
