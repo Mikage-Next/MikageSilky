@@ -32,7 +32,7 @@ Inside the app folder:
 
 The library shows the game played last on top, with the picture of its newest save; **Continue** loads that save. The other games are below. A game's page has its title menu, its saves, the text language where there are several, and removes the game.
 
-A game plays sideways. The screen of a phone is wider than the picture, and four buttons stand in the black bar beside it, away from the camera (below the picture on tablets):
+A game plays sideways; on an iPad, either way up. The screen of a phone is wider than the picture, and four buttons stand in the black bar beside it, away from the camera (below the picture on tablets):
 
 | Button | Same as |
 | --- | --- |

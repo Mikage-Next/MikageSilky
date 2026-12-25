@@ -122,14 +122,16 @@ pub fn set_orientation(window: &Window, o: Orientation) {
         return;
     };
     ORIENTATION.set(Some(o));
+    // An iPad's screen has room for a game either way up, and since iPadOS 26
+    // asking it to turn leaves the app in a small window.
     let (valid, mask) = match o {
+        _ if is_tablet(mtm) => (
+            ValidOrientations::LandscapeAndPortrait,
+            UIInterfaceOrientationMask::All,
+        ),
         Orientation::Game => (
             ValidOrientations::Landscape,
             UIInterfaceOrientationMask::Landscape,
-        ),
-        Orientation::Pages if is_tablet(mtm) => (
-            ValidOrientations::LandscapeAndPortrait,
-            UIInterfaceOrientationMask::All,
         ),
         Orientation::Pages => (
             ValidOrientations::Portrait,
