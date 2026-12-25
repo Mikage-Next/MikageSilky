@@ -9,7 +9,6 @@
 
 use std::sync::Arc;
 
-use fontdue::Font;
 use silky_format::akb::Image;
 use silky_vm::{Flow, Vm};
 
@@ -19,6 +18,7 @@ use crate::games::nanairo::program::Pe;
 use crate::games::Call;
 use crate::host::Runtime;
 use crate::render::{Canvas, Renderer};
+use crate::text::Face;
 use crate::Result;
 
 use super::effects::{blocking, driven, driver};
@@ -328,7 +328,7 @@ fn turned(c: char) -> Turned {
 }
 
 /// Coverage of `c` in its cell, [`NARROW`] by [`SIZE`].
-fn glyph(fonts: &[Font], c: char) -> Vec<u8> {
+fn glyph(fonts: &[Arc<Face>], c: char) -> Vec<u8> {
     let font = fonts
         .iter()
         .find(|f| f.lookup_glyph_index(c) != 0)
@@ -388,7 +388,7 @@ fn over(px: &mut [u8], colour: [u8; 3], a: u8) {
 
 /// A page's picture: each glyph over a black edge of up to two pixels, the
 /// entry `marked` in red.
-fn picture(fonts: &[Font], page: &Page, marked: Option<i32>) -> Image {
+fn picture(fonts: &[Arc<Face>], page: &Page, marked: Option<i32>) -> Image {
     let (w, h) = PAGE;
     let mut rgba = vec![0u8; (w * h) as usize * 4];
     for (i, entry) in page.entries.iter().enumerate() {

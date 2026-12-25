@@ -58,7 +58,7 @@ When a game stops with an error, a page shows what happened, with a button that 
 ## Gaps
 
 - Movies in ASF files (先輩が私の妄想にドージンする) are skipped, as in builds without the `ffmpeg` feature.
-- Tried in an Android emulator (game list, a game's title and story, leaving and coming back) and on the desktop with a mouse, not yet on phones or on iOS.
+- Tried in an Android emulator (picking and copying a game, the library, a game's title and story, saving, the menu, going to the home screen and back) and on the desktop with a mouse, not yet on phones or on iOS.
 
 ## Building
 

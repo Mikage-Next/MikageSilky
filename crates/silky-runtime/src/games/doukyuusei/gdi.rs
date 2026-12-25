@@ -497,8 +497,10 @@ mod tests {
         assert_eq!(lines, 2);
     }
 
+    const FACE: &str = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc";
+
     fn face() -> Option<fontdue::Font> {
-        let data = std::fs::read("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc").ok()?;
+        let data = std::fs::read(FACE).ok()?;
         fontdue::Font::from_bytes(data.as_slice(), fontdue::FontSettings::default()).ok()
     }
 
@@ -518,8 +520,11 @@ mod tests {
 
     #[test]
     fn outline_surrounds_the_fill() {
-        let Some(face) = face() else { return };
-        super::super::window::set_fallback(&[face]);
+        let Ok(data) = std::fs::read(FACE) else {
+            return;
+        };
+        let face = crate::text::Face::read(&data).unwrap();
+        super::super::window::set_fallback(&[face.into()]);
         let mut canvas = Canvas::new(60, 60);
         draw_char(&mut canvas, '拓', 5, 5, 40, Style::OUTLINED);
         let px = |x: usize, y: usize| &canvas.rgba[(y * 60 + x) * 4..(y * 60 + x) * 4 + 4];

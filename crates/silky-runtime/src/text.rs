@@ -15,11 +15,35 @@ use crate::canvas::Glyph;
 use crate::render::Canvas;
 use crate::{Error, Result};
 
+/// A font file read for drawing. A CJK font takes a second or more to
+/// read and hundreds of megabytes, so renderers can share one.
+pub struct Face {
+    font: Font,
+    /// The Windows line metrics, as a GDI font of a given cell height
+    /// uses them.
+    win: Option<WinMetrics>,
+}
+
+impl Face {
+    /// Reads a font file. A `.ttc` gives its first face.
+    pub fn read(data: &[u8]) -> Result<Self> {
+        let font = Font::from_bytes(data, FontSettings::default())
+            .map_err(|e| Error::Font(e.to_string()))?;
+        let win = WinMetrics::read(data);
+        Ok(Self { font, win })
+    }
+}
+
+impl std::ops::Deref for Face {
+    type Target = Font;
+
+    fn deref(&self) -> &Font {
+        &self.font
+    }
+}
+
 pub struct TextRenderer {
-    fonts: Vec<Font>,
-    /// The Windows line metrics of each face, as a GDI font of a given
-    /// cell height uses them.
-    win: Vec<Option<WinMetrics>>,
+    fonts: Vec<Arc<Face>>,
     /// Pen advance of CJK characters (and the punctuation used with them),
     /// as a multiple of the text size. `None` uses the font's own advance;
     /// set it for Chinese text only. A screen with its own spacing changes
@@ -39,20 +63,20 @@ impl TextRenderer {
     /// Loads fonts from file contents, in fallback order. A `.ttc` uses its
     /// first face.
     pub fn new(files: &[Vec<u8>]) -> Result<Self> {
-        let fonts = files
+        let faces = files
             .iter()
-            .map(|data| {
-                Font::from_bytes(data.as_slice(), FontSettings::default())
-                    .map_err(|e| Error::Font(e.to_string()))
-            })
+            .map(|data| Face::read(data).map(Arc::new))
             .collect::<Result<Vec<_>>>()?;
+        Self::with_faces(faces)
+    }
+
+    /// Draws with fonts read before, in fallback order.
+    pub fn with_faces(fonts: Vec<Arc<Face>>) -> Result<Self> {
         if fonts.is_empty() {
             return Err(Error::Font("no font given".into()));
         }
-        let win = files.iter().map(|d| WinMetrics::read(d)).collect();
         Ok(Self {
             fonts,
-            win,
             wide_advance: Default::default(),
             half_cells: std::cell::Cell::new(false),
             glyphs: Default::default(),
@@ -60,14 +84,14 @@ impl TextRenderer {
     }
 
     /// The faces, in fallback order.
-    pub fn faces(&self) -> &[Font] {
+    pub fn faces(&self) -> &[Arc<Face>] {
         &self.fonts
     }
 
     /// The Windows line metrics of the first face, if its tables have
     /// them.
     pub fn win_metrics(&self) -> Option<WinMetrics> {
-        self.win.first().copied().flatten()
+        self.fonts[0].win
     }
 
     pub fn set_wide_advance(&mut self, k: Option<f32>) {

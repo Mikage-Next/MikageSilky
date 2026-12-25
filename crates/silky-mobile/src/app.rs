@@ -24,7 +24,7 @@ use crate::settings::{AppLanguage, Settings, Side};
 use crate::text::Lang;
 use crate::ui::data::{self, Library, SaveList};
 use crate::ui::pages::{self, Drawn, Model, Screen};
-use crate::ui::paint::{Cache, Painter, Picture, BG};
+use crate::ui::paint::{Cache, Painter, Picture, BG, BLACK};
 use crate::ui::{host, Action, Page, Stop};
 use crate::{fonts, Place};
 
@@ -358,9 +358,15 @@ impl Launcher {
         let Some(entry) = self.library.get(name).cloned() else {
             return;
         };
-        let Some(view) = self.view.take() else {
+        let Some(mut view) = self.view.take() else {
             return;
         };
+        // Black while the game opens, or the page would be seen turned.
+        let (w, h) = view.size();
+        let black = Painter::new((w.max(1), h.max(1)), 1.0, BLACK, None, &mut self.cache);
+        if let Err(e) = view.present_page(&black.canvas) {
+            eprintln!("{e}");
+        }
         platform::set_orientation(view.window(), Orientation::Game);
         host::turn(view.window(), true);
         let audio = silky_player::start_audio();

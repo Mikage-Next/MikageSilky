@@ -2,8 +2,9 @@
 //! folder, then the system's for the language.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use silky_runtime::text::TextRenderer;
+use silky_runtime::text::{Face, TextRenderer};
 use silky_runtime::Language;
 
 /// The font files of `fonts/`, by name.
@@ -66,15 +67,33 @@ pub fn load_pages(data: &Path, lang: Language) -> Option<TextRenderer> {
 }
 
 fn read(files: &[PathBuf]) -> Option<TextRenderer> {
-    let data: Vec<Vec<u8>> = files.iter().filter_map(|f| std::fs::read(f).ok()).collect();
-    if data.is_empty() {
+    let faces: Vec<Arc<Face>> = files.iter().filter_map(|f| face(f)).collect();
+    if faces.is_empty() {
         eprintln!("no font found: text is not shown");
         return None;
     }
-    match TextRenderer::new(&data) {
-        Ok(t) => Some(t),
+    TextRenderer::with_faces(faces).ok()
+}
+
+/// A font file, read only once while anything still draws with it: the
+/// pages and the game mostly use the same ones.
+fn face(file: &Path) -> Option<Arc<Face>> {
+    static READ: Mutex<Vec<(PathBuf, Weak<Face>)>> = Mutex::new(Vec::new());
+    let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
+    read.retain(|(_, f)| f.strong_count() > 0);
+    let known = read.iter().find(|(p, _)| p == file);
+    if let Some(f) = known.and_then(|(_, f)| f.upgrade()) {
+        return Some(f);
+    }
+    let data = std::fs::read(file).ok()?;
+    match Face::read(&data) {
+        Ok(f) => {
+            let f = Arc::new(f);
+            read.push((file.to_path_buf(), Arc::downgrade(&f)));
+            Some(f)
+        }
         Err(e) => {
-            eprintln!("fonts: {e}");
+            eprintln!("{}: {e}", file.display());
             None
         }
     }

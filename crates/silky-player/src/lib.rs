@@ -890,8 +890,15 @@ pub fn letterbox(w: u32, h: u32) -> (u32, u32, u32, u32) {
 /// bars around it.
 fn blit(frame: &Canvas, buf: &mut [u32], w: u32, h: u32, rect: (u32, u32, u32, u32)) {
     let (rx, ry, rw, rh) = rect;
-    buf.fill(0);
     let fw = frame.width as usize;
+    if rect == (0, 0, w, h) && (frame.width, frame.height) == (w, h) {
+        // Nothing to scale: a page of the mobile app.
+        for (out, p) in buf.iter_mut().zip(frame.rgba.chunks_exact(4)) {
+            *out = u32::from_be_bytes([0, p[0], p[1], p[2]]);
+        }
+        return;
+    }
+    buf.fill(0);
     let px = |x: usize, y: usize| -> [f32; 3] {
         let i = (y * fw + x) * 4;
         let p = &frame.rgba[i..i + 3];
@@ -924,7 +931,16 @@ fn blit(frame: &Canvas, buf: &mut [u32], w: u32, h: u32, rect: (u32, u32, u32, u
 
 #[cfg(test)]
 mod tests {
-    use super::letterbox;
+    use super::{blit, letterbox, Canvas};
+
+    #[test]
+    fn a_page_is_copied_as_it_is() {
+        let mut page = Canvas::new(2, 1);
+        page.rgba.copy_from_slice(&[1, 2, 3, 255, 4, 5, 6, 255]);
+        let mut buf = [0; 2];
+        blit(&page, &mut buf, 2, 1, (0, 0, 2, 1));
+        assert_eq!(buf, [0x010203, 0x040506]);
+    }
 
     #[test]
     fn letterbox_fits_16_9() {

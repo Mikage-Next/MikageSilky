@@ -422,9 +422,11 @@ impl<'a> Painter<'a> {
     }
 
     /// Bold by drawing twice, a hair apart: no bold faces are loaded.
+    /// Whole pixels, or some letters would come out bolder than others.
     pub fn bold(&mut self, line: &str, x: f32, y: f32, size: f32, c: Color) {
         self.text(line, x, y, size, c);
-        self.text(line, x + size / 32.0, y, size, c);
+        let apart = (size * self.s / 32.0).round().max(1.0) / self.s;
+        self.text(line, x + apart, y, size, c);
     }
 
     /// A line cut to a width, with an ellipsis when it was longer.
