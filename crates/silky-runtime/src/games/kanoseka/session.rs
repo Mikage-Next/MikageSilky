@@ -36,13 +36,15 @@ impl Session {
         }
     }
 
-    /// Changes rows; the button under the pointer is none until it moves.
+    /// Changes rows. The menu looks where the pointer is by itself: what of
+    /// the new row lies under it lights up without the pointer moving.
     fn kano_toggle(&mut self, pressed: bool) {
         let clock = self.ui.clock;
         if let Some(k) = &mut self.ui.kano {
             k.toggle(clock, pressed);
         }
-        self.ui.hover = None;
+        let (x, y) = self.ui.pointer;
+        self.ui.hover = self.hit(x, y);
         self.frame = None;
     }
 

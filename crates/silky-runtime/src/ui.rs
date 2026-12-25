@@ -395,6 +395,8 @@ impl Ui {
                 .k1_bar
                 .as_ref()
                 .map_or(true, |c| crate::games::kimaten1::window::enabled(c, a)),
+            // 缶詰少女ノ終末世界: 前回の続きから is its quick load.
+            Button::Title(title::CONTINUE) if self.kano.is_some() => self.has_quick,
             Button::Title(title::CONTINUE | title::LOAD) => self.has_saves,
             Button::Title(title::QUICK_LOAD) => self.has_quick,
             // 同級生 Remake's menu: the flag list from the unlocked story

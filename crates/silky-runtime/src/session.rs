@@ -4086,6 +4086,7 @@ impl Session {
                     self.ui.title_shown = self.ui.clock;
                 }
                 title::SETTINGS => self.open_settings(),
+                title::CONTINUE if self.ui.kano.is_some() => self.load(save::QUICK)?,
                 title::CONTINUE => self.load_latest()?,
                 title::LOAD => self.open_save_load(Mode::Load),
                 title::QUICK_LOAD => self.load(save::QUICK)?,
