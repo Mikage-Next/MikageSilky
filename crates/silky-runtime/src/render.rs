@@ -198,6 +198,18 @@ impl TextLayout {
                 edge: TextEdge::Outline,
                 cells: true,
             },
+            // 缶詰少女ノ終末世界: the same letters from x = 260, lines 36
+            // apart.
+            Title::Kanoseka => Self {
+                left: 260.0,
+                baseline: 553.0,
+                width: 30.0 * 28.0,
+                line: 36.0,
+                size: 24.0,
+                wide_advance: 28.0 / 24.0,
+                edge: TextEdge::Outline,
+                cells: true,
+            },
             // Measured on PC screenshots of the Chinese patch and under
             // Wine: 24 pixel glyphs every 28 pixels from x = 180, lines 36
             // pixels apart, bold with a black edge. The line length is not

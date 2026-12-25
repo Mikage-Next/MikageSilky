@@ -907,7 +907,7 @@ impl Runtime {
         use silky_format::game::Title;
         matches!(
             self.assets.game().title,
-            Title::Apeiria | Title::Kotonatsu | Title::Doukyuusei
+            Title::Apeiria | Title::Kotonatsu | Title::Kanoseka | Title::Doukyuusei
         )
     }
 
@@ -965,7 +965,7 @@ impl Runtime {
     }
 
     /// Whether the program maps volumes the way casablanca.exe does (and
-    /// apeiria.exe, nanairo.exe and kotonatsu.exe, which have the same engine code):
+    /// apeiria.exe, nanairo.exe, kotonatsu.exe and kanoseka.exe, which have the same engine code):
     /// through a DirectSound attenuation in dB, see [`db_gain`].
     fn db_volumes(&self) -> bool {
         let game = self.assets.game();
@@ -974,6 +974,7 @@ impl Runtime {
                 || b.exe.eq_ignore_ascii_case("apeiria.exe")
                 || b.exe.eq_ignore_ascii_case("nanairo.exe")
                 || b.exe.eq_ignore_ascii_case("kotonatsu.exe")
+                || b.exe.eq_ignore_ascii_case("kanoseka.exe")
         })
     }
 
@@ -1709,7 +1710,7 @@ impl Host for Runtime {
                         self.handled += 1;
                         // 景の海のアペイリア: the window first comes back
                         // if it was taken away.
-                        if matches!(title, Title::Apeiria | Title::Kotonatsu) {
+                        if matches!(title, Title::Apeiria | Title::Kotonatsu | Title::Kanoseka) {
                             if let Some(r) = self.apeiria_window_in(Some((&text, index))) {
                                 return r;
                             }
@@ -1729,12 +1730,16 @@ impl Host for Runtime {
                                 return r;
                             }
                         }
-                        if *on == 0 && matches!(title, Title::Apeiria | Title::Kotonatsu) {
+                        if *on == 0
+                            && matches!(title, Title::Apeiria | Title::Kotonatsu | Title::Kanoseka)
+                        {
                             if let Some(r) = self.apeiria_window_out() {
                                 return r;
                             }
                         }
-                        if *on == 1 && matches!(title, Title::Apeiria | Title::Kotonatsu) {
+                        if *on == 1
+                            && matches!(title, Title::Apeiria | Title::Kotonatsu | Title::Kanoseka)
+                        {
                             if let Some(r) = self.apeiria_window_in(None) {
                                 return r;
                             }
@@ -1991,7 +1996,7 @@ impl Host for Runtime {
                 }
                 let no_op = match title {
                     Title::Fuyukuru => crate::games::fuyukuru::commands::nothing_to_do(class, sub),
-                    Title::Apeiria | Title::Casablanca | Title::Kotonatsu => {
+                    Title::Apeiria | Title::Casablanca | Title::Kotonatsu | Title::Kanoseka => {
                         crate::games::apeiria::commands::nothing_to_do(class, sub)
                     }
                     Title::Kimaten1 => crate::games::kimaten1::commands::nothing_to_do(class, sub),

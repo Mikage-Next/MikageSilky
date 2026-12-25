@@ -1,0 +1,9 @@
+//! 缶詰少女ノ終末世界 (Silky's Plus, 2019).
+//!
+//! Its program is built from nearly the same code as
+//! 言の葉舞い散る夏の風鈴's, so it runs on
+//! [`apeiria`](crate::games::apeiria); this module holds what is its own.
+//!
+//! See `docs/games/kanoseka.md`.
+
+pub(crate) mod commands;

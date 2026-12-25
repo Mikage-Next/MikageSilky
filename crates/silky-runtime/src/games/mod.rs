@@ -20,6 +20,7 @@ pub mod chaosnightmare;
 pub mod doujin;
 pub mod doukyuusei;
 pub mod fuyukuru;
+pub mod kanoseka;
 pub mod kimaten1;
 pub mod kimaten2;
 pub mod kotonatsu;
@@ -164,6 +165,11 @@ impl Runtime {
         }
         if title == Title::Kotonatsu {
             if let Some(flow) = self.kotonatsu_game(vm, &call) {
+                return flow;
+            }
+        }
+        if title == Title::Kanoseka {
+            if let Some(flow) = self.kanoseka_game(vm, &call) {
                 return flow;
             }
         }
@@ -465,8 +471,8 @@ impl Runtime {
             // The result is pushed by [`Runtime::answer_title`] once the
             // player picks an entry.
             (cmd::TITLE, _, _) => {
-                // 言の葉舞い散る夏の風鈴 passes the page: 1 opens its extras.
-                if self.assets.game().title == Title::Kotonatsu {
+                // 言の葉舞い散る夏の風鈴 and 缶詰少女ノ終末世界 pass the page: 1 opens its extras.
+                if self.assets.game().title.is_after_apeiria() {
                     self.k1_title_extras = c.int(0) == 1;
                 }
                 return self.wait_for(Pause::Title);

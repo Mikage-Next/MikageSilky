@@ -122,20 +122,28 @@ pub enum Title {
     ChaosNightmare,
     /// 言の葉舞い散る夏の風鈴 (Silky's Plus DOLCE, 2018).
     Kotonatsu,
+    /// 缶詰少女ノ終末世界 (Silky's Plus, 2019).
+    Kanoseka,
     /// A game not known yet: it gets the shared engine and the common
     /// `Game` commands only.
     Unknown,
 }
 
 impl Title {
-    /// 景の海のアペイリア, its fan disc or 言の葉舞い散る夏の風鈴, whose
-    /// program is built from nearly the same code: the games that share
-    /// Apeiria's `Game` commands and screens.
+    /// 景の海のアペイリア, its fan disc, 言の葉舞い散る夏の風鈴 or
+    /// 缶詰少女ノ終末世界, whose programs are built from nearly the same
+    /// code: the games that share Apeiria's `Game` commands and screens.
     pub fn is_apeiria(self) -> bool {
         matches!(
             self,
-            Title::Apeiria | Title::Casablanca | Title::Kotonatsu
+            Title::Apeiria | Title::Casablanca | Title::Kotonatsu | Title::Kanoseka
         )
+    }
+
+    /// 言の葉舞い散る夏の風鈴 or 缶詰少女ノ終末世界: what the engine code
+    /// they share changed after 景の海のアペイリア.
+    pub fn is_after_apeiria(self) -> bool {
+        matches!(self, Title::Kotonatsu | Title::Kanoseka)
     }
 
     /// バタフライシーカー or its fan disc: the games that share its `Game`
@@ -158,6 +166,7 @@ impl Title {
             ("butterflyseeker.exe", Title::ButterflySeeker),
             ("chaosnightmare.exe", Title::ChaosNightmare),
             ("kotonatsu.exe", Title::Kotonatsu),
+            ("kanoseka.exe", Title::Kanoseka),
         ] {
             if let Some(file) = files.open_file(exe)? {
                 return Ok((title, Some(file)));

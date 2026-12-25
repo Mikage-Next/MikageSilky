@@ -8,10 +8,10 @@
 
 pub(crate) mod commands;
 pub mod effects;
-pub mod libretto;
-pub mod sequence;
 pub mod leaves;
+pub mod libretto;
 pub mod omake;
+pub mod sequence;
 mod session;
 pub mod staff;
 pub mod tables;

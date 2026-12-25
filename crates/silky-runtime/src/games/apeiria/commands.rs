@@ -164,7 +164,7 @@ impl Runtime {
 
     fn quake_steps_of(&self) -> [(i32, i32); 8] {
         let kind = self.quake_mode as usize;
-        if self.assets.game().title == silky_format::game::Title::Kotonatsu {
+        if self.assets.game().title.is_after_apeiria() {
             KOTONATSU_QUAKE_STEPS[kind]
         } else {
             QUAKE_STEPS[kind]
@@ -406,7 +406,7 @@ impl Runtime {
     /// does not cut; (channel) stops it (sub 1) or fades it out over 60
     /// frames (sub 4); sub 3 stops them all.
     fn long_voice(&mut self, c: &Call) -> Option<silky_vm::Result<Flow>> {
-        let kotonatsu = self.assets.game().title == silky_format::game::Title::Kotonatsu;
+        let later = self.assets.game().title.is_after_apeiria();
         match (c.sub, c.args.len()) {
             (0, 2) => {
                 let file = c.str(1)?;
@@ -417,12 +417,12 @@ impl Runtime {
             }
             (1, 1) => self.audio.stop(Bus::Voice, LONG_VOICE_CHANNELS + c.int(0)),
             // 言の葉舞い散る夏の風鈴 has subs 3 and 4 too.
-            (3, 0) if kotonatsu => {
+            (3, 0) if later => {
                 for ch in 0..LONG_VOICE_COUNT {
                     self.audio.stop(Bus::Voice, LONG_VOICE_CHANNELS + ch);
                 }
             }
-            (4, 1) if kotonatsu => {
+            (4, 1) if later => {
                 let ch = LONG_VOICE_CHANNELS + c.int(0);
                 self.audio.fade_out(Bus::Voice, ch, LONG_VOICE_FADE_MS);
             }

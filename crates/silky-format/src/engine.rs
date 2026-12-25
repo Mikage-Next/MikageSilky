@@ -252,6 +252,15 @@ pub const BUILDS: &[Build] = &[
         sha256: "16ceb65bcb5e04f63d9d9f83a79234a25c4aab7c6f15b6394db7f2670c7a4cfc",
         profile: &ENGINE_2017,
     },
+    // 缶詰少女ノ終末世界, as on the disc.
+    Build {
+        exe: "kanoseka.exe",
+        version: "1.0.0.0",
+        linked: 1555274497, // 2019-04-14 20:41:37
+        size: 1885184,
+        sha256: "326974a0ae9d52dc1ff624d0ffeb36f6dccd7ee34932b1c306fb9007bd5b41ff",
+        profile: &ENGINE_2017,
+    },
     // 先輩が私の妄想にドージンする. Size and SHA-256 not recorded yet:
     // the copy read was not the file as shipped. The time stamp is that of
     // the program; the version is its version resource.

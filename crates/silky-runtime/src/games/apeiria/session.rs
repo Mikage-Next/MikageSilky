@@ -30,7 +30,7 @@ impl Session {
         self.state == State::Movie
             && matches!(
                 self.rt.assets.game().title,
-                Title::Apeiria | Title::Kotonatsu
+                Title::Apeiria | Title::Kotonatsu | Title::Kanoseka
             )
     }
 

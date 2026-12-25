@@ -32,7 +32,7 @@ pub const FADE_MS: u64 = 192;
 /// The click sound (the OK sound, `/Config/Sound/OK`).
 pub fn sound(title: Title) -> &'static str {
     match title {
-        Title::Kotonatsu => "ses_001.wav",
+        Title::Kotonatsu | Title::Kanoseka => "ses_001.wav",
         _ => "ses_001.ogg",
     }
 }
