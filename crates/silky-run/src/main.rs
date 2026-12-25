@@ -509,6 +509,9 @@ fn settled(scene: &silky_runtime::Scene, ms: u64) -> silky_runtime::Scene {
             comic.advance(ms);
         }
     }
+    if let Some(roll) = &mut scene.kano_ending {
+        roll.ms = ms;
+    }
     let mut left = ms;
     while left > 0 {
         let step = left.min(16);
