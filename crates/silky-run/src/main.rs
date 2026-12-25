@@ -846,9 +846,15 @@ fn snap(
                         if let Some(k) = &mut menu {
                             k.advance(10_000);
                         }
+                        let kano = |list: bool| {
+                            (game_title == silky_format::game::Title::Kanoseka).then(|| {
+                                silky_runtime::games::kanoseka::title::Title::settled(list)
+                            })
+                        };
                         let ui = Ui {
                             title: Some(false),
                             koto: menu,
+                            kano: kano(false),
                             clock: 10_000,
                             title_shown: 0,
                             title_opened: 10_000,
@@ -858,7 +864,8 @@ fn snap(
                         let path = out.join("title.png");
                         write_png(&path, &frame)?;
                         println!("{}", path.display());
-                        if layout.is_kimaten1() || bs_game || ui.koto.is_some() {
+                        if layout.is_kimaten1() || bs_game || ui.koto.is_some() || ui.kano.is_some()
+                        {
                             let mut frame =
                                 renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
                             let mut menu = koto(true, &rt.assets);
@@ -868,6 +875,7 @@ fn snap(
                             let ui = Ui {
                                 title: Some(true),
                                 koto: menu,
+                                kano: kano(true),
                                 ..ui
                             };
                             layout.draw(&mut frame, &mut rt.assets, &ui, false, None)?;

@@ -790,6 +790,7 @@ impl Session {
                             .collect();
                         self.k1_sync_continue();
                         self.koto_title_opened();
+                        self.kano_title_opened();
                         self.ui.auto = false;
                         self.ui.skip = false;
                         break;
@@ -2575,7 +2576,7 @@ impl Session {
             self.frame = None;
             return Ok(true);
         }
-        if self.koto_title_cancel() {
+        if self.koto_title_cancel() || self.kano_title_cancel() {
             return Ok(true);
         }
         if let Some(Screen::DoukFlag(s)) = &mut self.screen {
@@ -2818,6 +2819,9 @@ impl Session {
             return Ok(to);
         }
         if let Some(to) = self.koto_title_arrow(key) {
+            return Ok(to);
+        }
+        if let Some(to) = self.kano_title_arrow(key) {
             return Ok(to);
         }
         if let Some(to) = self.nanairo_arrow(key) {
@@ -4008,6 +4012,7 @@ impl Session {
         // Enter clicks where the arrow keys put the pointer.
         if (self.menus.is_apeiria() && matches!(self.screen, Some(Screen::Extras(_))))
             || self.koto_title_up()
+            || self.kano_title_up()
         {
             let (x, y) = self.ui.pointer;
             self.pointer_down(x, y)?;
@@ -4058,7 +4063,7 @@ impl Session {
             self.ui.side_menu = false;
         }
         if let Button::Title(i) = b {
-            if self.koto_title_press(i) {
+            if self.koto_title_press(i) || self.kano_title_press(i) {
                 return Ok(());
             }
         }
@@ -4728,6 +4733,7 @@ impl Session {
             }
         }
         self.koto_title_tick(before);
+        self.kano_title_tick();
         if let Some(Screen::Extras(e)) = &mut self.screen {
             if let Some((scene, _)) = e.ap.preview {
                 if crate::games::apeiria::omake::animates(e.ap.t, scene)

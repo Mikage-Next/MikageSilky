@@ -248,6 +248,8 @@ pub struct Ui {
     pub ring_turn: Option<crate::games::apeiria::ui::RingTurn>,
     /// 言の葉舞い散る夏の風鈴: its title menu, once it came up.
     pub koto: Option<crate::games::kotonatsu::title::Title>,
+    /// 缶詰少女ノ終末世界: its title menu, once it came up.
+    pub kano: Option<crate::games::kanoseka::title::Title>,
     /// Buttons of きまぐれテンプテーション2's action menu, while it is up.
     pub actions: Vec<crate::ActionButton>,
     /// きまぐれテンプテーション2's map, while it is up.
@@ -2249,6 +2251,8 @@ impl Layout {
                 sheet_title: Some(
                     if assets.game().title == silky_format::game::Title::Kotonatsu {
                         SheetTitle::load_kotonatsu()
+                    } else if assets.game().title == silky_format::game::Title::Kanoseka {
+                        SheetTitle::load_kanoseka()
                     } else {
                         SheetTitle::load_apeiria(assets)?
                     },
@@ -2467,6 +2471,9 @@ impl Layout {
         }
         if let (Some(_), Some(k)) = (ui.title, &ui.koto) {
             return k.hit(ui, x, y);
+        }
+        if let (Some(_), Some(k)) = (ui.title, &ui.kano) {
+            return k.hit(x, y);
         }
         if let (Some(extras), Some(t)) = (ui.title, &self.sheet_title) {
             return t.hit(extras, x, y);
@@ -2755,6 +2762,9 @@ impl Layout {
             return crate::games::kimaten1::title::draw(canvas, assets, ui, extras, from);
         }
         if let (Some(_), Some(k)) = (ui.title, &ui.koto) {
+            return k.draw(canvas, assets, ui);
+        }
+        if let (Some(_), Some(k)) = (ui.title, &ui.kano) {
             return k.draw(canvas, assets, ui);
         }
         if let (Some(extras), Some(t)) = (ui.title, &self.sheet_title) {
