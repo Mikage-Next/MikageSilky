@@ -786,7 +786,14 @@ fn snap(
     let mut script = String::new();
     let mut polls = 0u64;
     let mut waits = 0usize;
+    // What the voice of the message shown changes in the picture.
+    let mut voice_pictures = Vec::new();
     loop {
+        if rt.assets.game().title.is_apeiria() && !voice_pictures.is_empty() {
+            // Its time comes at the latest when the player reads on.
+            let due = voice_pictures.drain(..).map(|(_, step)| step).collect();
+            silky_runtime::games::apeiria::vo::flush(&mut rt.scene, due);
+        }
         // A pause a follow-up put up is answered before the scripts go on.
         let stop = if rt.pause.is_some() {
             Stop::Yield
@@ -923,7 +930,7 @@ fn snap(
                 }
                 Some(Pause::Text { index }) => {
                     rt.jolts.clear();
-                    rt.vo_steps.clear();
+                    voice_pictures = std::mem::take(&mut rt.vo_steps);
                     after_movie = None;
                     let name = rt.message_script();
                     if name != script {

@@ -404,6 +404,10 @@ impl Renderer {
         } else {
             let mut canvas = Canvas::from_rgba(body.width, body.height, body.rgba.clone());
             let faces = usize::from(face.is_some());
+            // These programs give the pixels the top's colour and keep the
+            // body's alpha: on a see-through body the face shows as faintly.
+            let keep_alpha =
+                self.title.is_apeiria() || self.title.is_butterfly() || self.title == Title::Doujin;
             for (i, top) in tops.into_iter().enumerate() {
                 let rows = (i < faces && self.title == Title::Nanairo)
                     .then(|| nanairo::stage::face_rows(assets, top))
@@ -411,7 +415,7 @@ impl Renderer {
                 let top = assets.image(top)?;
                 if let Some(rows) = rows {
                     nanairo::stage::put_face(&mut canvas.rgba, canvas.width, &top, rows);
-                } else if i >= faces && self.title == Title::Doujin {
+                } else if keep_alpha && (i >= faces || self.title != Title::Doujin) {
                     crate::games::doujin::window::overlay_keep_alpha(&mut canvas, &top);
                 } else {
                     overlay_rgba(&mut canvas, &top);
