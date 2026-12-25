@@ -370,16 +370,19 @@ impl Tween {
 /// cell of [`CONCLUSIONS_SHEET`] (from x = 500, eight a column) at
 /// (655, 73), and the text in a 300 x 272 window at (641, 161), pages of
 /// 272 pixels. The text is black 14-pixel characters (7 for a narrow
-/// one) from (20, 20), lines 16 apart, wrapped at x = 296.
+/// one) from (20, 20), lines 16 apart; one that reaches x = 300, 20
+/// characters long, is full.
 pub const NOTE_CELL: (u32, u32, u32) = (500, 303, 88);
 pub const NOTE_CELL_AT: (i32, i32) = (655, 73);
 pub const NOTE_AT: (i32, i32) = (641, 161);
 pub const NOTE_VIEW: (i32, i32) = (300, 272);
+/// A full line in half-width characters.
+pub const NOTE_COLUMNS: usize = 40;
 
 /// The conclusions list (992): 250 x 51 cells of this sheet, column
-/// `v / 100` and row `v % 100` for a value `v` of bytes 1300 to 1306
+/// `v / 100` and row `v % 100` for a value `v` of the bytes from 1300
 /// (Casablanca: `v - 1` in place of `v`; as many as byte 1320 says, the
-/// last first), drawn from (356, 103) down. A value under 100 gets 100 added once drawn, so the next list
+/// last seven, last first), drawn from (356, 103) down. A value under 100 gets 100 added once drawn, so the next list
 /// shows it in the second column.
 pub const CONCLUSIONS_SHEET: &str = "dnapcA_mailparts.akb";
 pub const CONCLUSIONS_AT: (i32, i32) = (356, 103);

@@ -296,6 +296,9 @@ pub struct Runtime {
     /// Longest time of the character changes since they were last
     /// applied (game command 13).
     pub(crate) character_time: i32,
+    /// 景の海のアペイリア: the white picture a character comes or goes in,
+    /// by slot, for the next `Game.13` sub 2.
+    pub(crate) character_flash: Option<(i32, crate::scene::Character)>,
     /// 景の海のアペイリア: the characters as they were before the changes
     /// that wait to be applied.
     pub(crate) characters_before: Option<std::collections::BTreeMap<i32, crate::scene::Character>>,
@@ -480,6 +483,7 @@ impl Runtime {
             wheel: Default::default(),
             cancelled: false,
             character_time: 0,
+            character_flash: None,
             characters_before: None,
             kotonatsu_books: None,
             jolts: Vec::new(),
@@ -855,6 +859,7 @@ impl Runtime {
         }
         self.pause = None;
         self.option_count = 0;
+        self.character_flash = None;
         self.characters_before = None;
         self.choices.clear();
         self.choice_status.clear();
@@ -882,6 +887,7 @@ impl Runtime {
         self.choices.clear();
         self.choice_status.clear();
         self.character_time = 0;
+        self.character_flash = None;
         self.characters_before = None;
         self.lip = None;
         self.jolts.clear();

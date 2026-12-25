@@ -332,6 +332,10 @@ pub struct Scene {
     /// (see [`crate::games::apeiria::slide`]). Not saved.
     #[serde(skip)]
     pub slide: Option<crate::games::apeiria::slide::Slide>,
+    /// 景の海のアペイリア: the white picture over a character that comes or
+    /// goes, added to what lies below, by slot. Not saved.
+    #[serde(skip)]
+    pub white: Option<(i32, Character)>,
     /// 言の葉舞い散る夏の風鈴: the effects and the pages of text that stay
     /// up.
     #[serde(default)]

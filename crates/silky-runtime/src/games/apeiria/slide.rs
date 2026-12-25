@@ -4,6 +4,10 @@
 //! one put into slot 2 from 48 pixels right of it, and one that leaves
 //! goes the same way back out, all over the frames of the change while it
 //! fades. A new picture of a character already in the slot does not slide.
+//!
+//! In 景の海のアペイリア a character may also come or go in a flash: its
+//! white picture lies over it, added to the screen, and fades out over the
+//! change.
 
 use std::collections::BTreeMap;
 
@@ -52,16 +56,22 @@ pub struct Slide {
     before: Slots,
     /// Milliseconds gone and the length of the change.
     at: (u32, u32),
+    /// The white picture over a character, by slot.
+    flash: Option<(i32, Character)>,
 }
 
 impl Slide {
     /// The slide from `before` to `now`, when a character comes into or
-    /// leaves a side slot.
-    pub fn new(before: Slots, now: &Slots) -> Option<Self> {
-        [1, 2]
+    /// leaves a side slot or one comes or goes in a flash.
+    pub fn new(before: Slots, now: &Slots, flash: Option<(i32, Character)>) -> Option<Self> {
+        let slides = [1, 2]
             .into_iter()
-            .any(|s| gone(&before, now, s) || gone(now, &before, s))
-            .then_some(Self { before, at: (0, 1) })
+            .any(|s| gone(&before, now, s) || gone(now, &before, s));
+        (slides || flash.is_some()).then_some(Self {
+            before,
+            at: (0, 1),
+            flash,
+        })
     }
 
     pub fn progress(&mut self, elapsed: u32, ms: u32) {
@@ -73,9 +83,13 @@ impl Slide {
     fn ends(&self, scene: &Scene) -> (Scene, Scene) {
         let mut to = scene.clone();
         to.slide = None;
+        let (t, n) = (self.at.0 as i64, self.at.1 as i64);
+        to.white = self.flash.clone().map(|(slot, mut c)| {
+            c.alpha = (255 - 255 * t / n) as i32;
+            (slot, c)
+        });
         let mut from = to.clone();
         from.characters = self.before.clone();
-        let (t, n) = (self.at.0 as i64, self.at.1 as i64);
         for slot in [1, 2] {
             let far = side(slot) * DISTANCE;
             if gone(&self.before, &scene.characters, slot) {
@@ -133,18 +147,18 @@ mod tests {
     #[test]
     fn only_coming_and_leaving_at_the_sides_slides() {
         let none = chars(&[]);
-        assert!(Slide::new(none.clone(), &chars(&[(0, "t_ko01.akb")])).is_none());
-        assert!(Slide::new(none.clone(), &chars(&[(1, "t_ko01.akb")])).is_some());
-        assert!(Slide::new(chars(&[(2, "t_ko01.akb")]), &none).is_some());
+        assert!(Slide::new(none.clone(), &chars(&[(0, "t_ko01.akb")]), None).is_none());
+        assert!(Slide::new(none.clone(), &chars(&[(1, "t_ko01.akb")]), None).is_some());
+        assert!(Slide::new(chars(&[(2, "t_ko01.akb")]), &none, None).is_some());
         let before = chars(&[(1, "t_ko01.akb")]);
-        assert!(Slide::new(before.clone(), &chars(&[(1, "t_ko02.akb")])).is_none());
-        assert!(Slide::new(before, &chars(&[(1, "t_ka01.akb")])).is_some());
+        assert!(Slide::new(before.clone(), &chars(&[(1, "t_ko02.akb")]), None).is_none());
+        assert!(Slide::new(before, &chars(&[(1, "t_ka01.akb")]), None).is_some());
     }
 
     #[test]
     fn comers_end_in_place_and_leavers_start_there() {
         let now = chars(&[(2, "ch01_a.akb")]);
-        let mut slide = Slide::new(chars(&[(1, "ch02_a.akb")]), &now).unwrap();
+        let mut slide = Slide::new(chars(&[(1, "ch02_a.akb")]), &now, None).unwrap();
         let scene = Scene {
             characters: now,
             ..Scene::default()
@@ -159,5 +173,16 @@ mod tests {
         assert_eq!(to.characters[&2].offset.0, 24);
         slide.progress(100, 100);
         assert_eq!(slide.ends(&scene).1.characters[&2].offset.0, 0);
+    }
+
+    #[test]
+    fn a_flash_fades_out_over_the_change() {
+        let white = chars(&[(0, "ch06_05_00.akb")]).remove(&0).map(|c| (0, c));
+        let mut slide = Slide::new(chars(&[(0, "ch06_01_00.akb")]), &chars(&[]), white).unwrap();
+        slide.progress(50, 100);
+        let (from, to) = slide.ends(&Scene::default());
+        assert_eq!(from.white, to.white);
+        assert_eq!(to.white.unwrap().1.alpha, 128);
+        assert!(to.characters.is_empty());
     }
 }

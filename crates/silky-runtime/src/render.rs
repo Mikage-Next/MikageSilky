@@ -733,7 +733,13 @@ impl Renderer {
             .as_deref()
             .filter(|bg| !film || assets.image(bg).is_ok())
         {
-            let img = assets.image(bg)?;
+            let mut img = assets.image(bg)?;
+            // The game copies the picture without its opacity.
+            if self.title.is_apeiria() && img.rgba.chunks_exact(4).any(|p| p[3] != 255) {
+                let mut whole = (*img).clone();
+                whole.rgba.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                img = Arc::new(whole);
+            }
             let (w, h) = self.size();
             let x = (w as i32 - img.width as i32) / 2 + scene.background_offset.0;
             let y = (h as i32 - img.height as i32) / 2 + scene.background_offset.1;
@@ -844,17 +850,8 @@ impl Renderer {
                 canvas.draw_part(&sheet, part, NOTE_CELL_AT.0, NOTE_CELL_AT.1, false, 255);
                 if let Some(tr) = self.text.as_ref() {
                     tr.with_wide_advance(1.0, |tr| {
-                        let lines: Vec<String> = text
-                            .split("\\n")
-                            .flat_map(|l| {
-                                let w = tr.wrap(l, 14.0, 276.0);
-                                if w.is_empty() {
-                                    vec![String::new()]
-                                } else {
-                                    w
-                                }
-                            })
-                            .collect();
+                        let text = text.replace("\\n", "\n");
+                        let lines = crate::games::apeiria::mail::body_lines(&text, NOTE_COLUMNS);
                         let (_, vh) = NOTE_VIEW;
                         let height = 20 + 16 * lines.len() as i32;
                         let mut scroll = page.max(&0) * vh;
@@ -988,6 +985,18 @@ impl Renderer {
                 continue;
             }
             canvas.draw_scaled(&img, x, y, s);
+        }
+        if let Some((slot, c)) = &scene.white {
+            let img = assets.image(&c.body)?;
+            let s = c.scale as f32 / 100.0;
+            let (dx, top) = crate::games::apeiria::characters::place(*slot, &c.body, s);
+            let (w, h) = (img.width as f32 * s, img.height as f32 * s);
+            let x = self.size().0 as f32 / 2.0 + dx - w / 2.0 + c.offset.0 as f32;
+            let y = top + c.offset.1 as f32;
+            let corners = [[x, y], [x + w, y], [x, y + h]];
+            let part = (0, 0, img.width, img.height);
+            let color = [255, 255, 255, c.alpha.clamp(0, 255) as u8];
+            canvas.draw_sprite(Some(&img), part, corners, color, true);
         }
         if self.title.is_apeiria() {
             self.apeiria_vo_picture(&mut canvas, scene, assets)?;

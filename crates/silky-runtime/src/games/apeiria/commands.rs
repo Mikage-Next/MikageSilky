@@ -7,6 +7,7 @@ use super::mail::Mail;
 use super::panels::{Battle, ItemAnim, Swarm, Tween, WindowAnim};
 use crate::games::Call;
 use crate::host::{FollowUp, Pause, Runtime};
+use crate::scene::Character;
 
 /// The αMAIL screen (`docs/game-commands.md`).
 const MAIL: i32 = 1012;
@@ -301,9 +302,9 @@ impl Runtime {
             // layer (see [`super::panels::CONCLUSIONS_SHEET`]).
             992 if c.sub == 0 => {
                 use super::panels::{CONCLUSIONS_BYTES, CONCLUSIONS_COUNT};
-                let count = (vm.var_b(CONCLUSIONS_COUNT) as usize).min(7);
+                let count = vm.var_b(CONCLUSIONS_COUNT) as usize;
                 let mut cells = Vec::new();
-                for i in (0..count).rev() {
+                for i in (0..count).rev().take(7) {
                     let v = vm.var_b(CONCLUSIONS_BYTES + i);
                     if v != 0 {
                         cells.push(v);
@@ -930,8 +931,36 @@ impl Runtime {
         if (c.sub, c.args.len()) == (2, 0) {
             return self.apeiria_show_characters();
         }
+        let flashes = self.assets.game().title.is_apeiria();
         let chars = &mut self.scene.characters;
         match (c.sub, c.args.len()) {
+            // (time, size, body, slot) with a white picture: the character
+            // comes in under it.
+            (0, 4) if flashes => {
+                let white = c.str(2)?;
+                let body = super::characters::under_flash(&white)?;
+                self.character_time = self.character_time.max(c.int(0));
+                let character = |body| Character {
+                    body,
+                    face: None,
+                    scale: c.int(1),
+                    offset: (0, 0),
+                    cheeks: None,
+                    alpha: 255,
+                };
+                self.character_flash = Some((c.int(3), character(white)));
+                chars.insert(c.int(3), character(body));
+            }
+            // (time, slot, white picture): the character goes under it.
+            (13, 3) if flashes => {
+                self.character_time = self.character_time.max(c.int(0));
+                if let Some(mut ch) = chars.remove(&c.int(1)) {
+                    ch.body = c.str(2)?;
+                    ch.face = None;
+                    ch.cheeks = None;
+                    self.character_flash = Some((c.int(1), ch));
+                }
+            }
             // (slot, file): cheeks over the expression, until a new body.
             (6, 2) => {
                 if let Some(ch) = chars.get_mut(&c.int(0)) {
@@ -964,12 +993,13 @@ impl Runtime {
     /// side slots sliding (see [`super::slide`]). `None` when nothing
     /// slides: the common crossfade.
     fn apeiria_show_characters(&mut self) -> Option<silky_vm::Result<Flow>> {
+        let flash = self.character_flash.take();
         let before = self.characters_before.take()?;
         // Under the screen fade's cover nothing moves.
         if self.scene.cover.is_some() || self.character_time <= 0 {
             return None;
         }
-        let slide = super::slide::Slide::new(before, &self.scene.characters)?;
+        let slide = super::slide::Slide::new(before, &self.scene.characters, flash)?;
         let time = std::mem::take(&mut self.character_time);
         self.handled += 1;
         let flow = self.transition(time, None);

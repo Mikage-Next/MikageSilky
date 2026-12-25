@@ -358,7 +358,7 @@ impl Mail {
 
 /// A mail's lines. A full line ends at once, so a line break right after it
 /// leaves an empty one; a half-width colon is left out, as in the original.
-fn body_lines(body: &str) -> Vec<String> {
+pub(crate) fn body_lines(body: &str, full: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     let mut columns = 0;
     for c in body.chars().filter(|&c| c != ':') {
@@ -366,7 +366,7 @@ fn body_lines(body: &str) -> Vec<String> {
         if c != '\n' {
             line.push(c);
             columns += super::system::savenote::units(c);
-            if columns < BODY_COLUMNS {
+            if columns < full {
                 continue;
             }
         }
@@ -380,7 +380,7 @@ fn body_lines(body: &str) -> Vec<String> {
 /// `page`.
 fn draw_body(canvas: &mut Canvas, tr: &TextRenderer, body: &str, page: i32) {
     let (x, y) = BODY_TEXT;
-    let lines = body_lines(body);
+    let lines = body_lines(body, BODY_COLUMNS);
     let height = (BODY_LINE * lines.len() as f32) as i32;
     let mut scroll = page.max(0) * BODY_PAGE;
     if height < scroll + BODY_PAGE {
@@ -469,9 +469,9 @@ mod tests {
 
     #[test]
     fn a_full_mail_line_ends_at_once() {
-        let lines = body_lines(&("あ".repeat(30) + "\nい:ab"));
+        let lines = body_lines(&("あ".repeat(30) + "\nい:ab"), BODY_COLUMNS);
         assert_eq!(lines, ["あ".repeat(30).as_str(), "", "いab"]);
-        assert_eq!(body_lines(&"あ".repeat(31))[1], "あ");
+        assert_eq!(body_lines(&"あ".repeat(31), BODY_COLUMNS)[1], "あ");
     }
 
     #[test]
