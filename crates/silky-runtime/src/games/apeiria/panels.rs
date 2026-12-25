@@ -6,6 +6,8 @@
 //! the DNA PC's window and strand, the deduction board and the gauges
 //! move as the executable has them; the notes appear and go at once.
 
+use std::collections::BTreeMap;
+
 use std::sync::Arc;
 
 use silky_format::akb::Image;
@@ -55,6 +57,9 @@ pub struct Panels {
     /// A mail header and its text drawn into this background (992 sub
     /// 1): background, cell, text, page.
     pub note: Option<(String, i32, String, i32)>,
+    /// The mail list drawn into the background (1016 sub 1): candidates
+    /// listed top down, and the one checked.
+    pub mail_rows: Option<(Vec<usize>, Option<usize>)>,
     /// The explanation slides (991).
     pub slides: Option<super::slides::Slides>,
     /// What the slides left in the background (991 sub 8), until it
@@ -63,6 +68,9 @@ pub struct Panels {
     /// What the attack and spell effects drew into this background
     /// (998 kind 14, 1002 subs 0, 1, 4 and 6), in the order drawn.
     pub painted: Vec<Paint>,
+    /// What lay in the background when the script put the screen aside
+    /// (`Sprite.3` to sprite 7), for it to put back.
+    pub set_aside: Option<(Vec<Paint>, BTreeMap<i32, String>)>,
     /// The last picture of a clothes-change movie, laid over the scene
     /// until the script fades it out (999). Not kept in saves.
     #[serde(skip)]
@@ -256,6 +264,8 @@ impl Panels {
     pub fn background_changed(&mut self) {
         self.explain_kept = None;
         self.slides_kept = None;
+        self.mail_rows = None;
+        self.set_aside = None;
         self.painted.clear();
     }
 
@@ -427,10 +437,98 @@ pub struct Swarm {
     pub alpha: u8,
     /// Which copies are shown.
     pub shown: Vec<bool>,
-    /// Sub 4 turns the first copy into `ch08_02_03.akb`.
-    pub first: Option<String>,
+    /// Opacity and size in percent of each copy once shown, where a
+    /// movement has left it; `alpha` and `size` otherwise.
+    pub alphas: Vec<u8>,
+    pub sizes: Vec<i32>,
     /// Copies coming or going (subs 1 and 2).
     pub change: Option<SwarmChange>,
+    /// Copies moving (subs 4, 5, 6 and 8).
+    pub motion: Option<SwarmMotion>,
+}
+
+/// The black smoke of sub 4, its place, and the swing and step (degrees
+/// a row) of its waver.
+pub const SMOKE: &str = "ch08_02_03.akb";
+pub const SMOKE_AT: (i32, i32) = (384, 104);
+pub const SMOKE_WAVER: (f32, f32) = (64.0, 1.0);
+
+/// Size in percent that a jump (sub 5), a hop (sub 6 and 7) and the two
+/// halves of a burst (sub 8) reach.
+const JUMP_SIZE: i32 = 200;
+const HOP_SIZE: i32 = 120;
+const BURST_SIZE: (i32, i32) = (200, 300);
+/// How high a hop goes, and the frames between one copy and the next.
+const HOP_HEIGHT: i32 = 224;
+const STAGGER: i32 = 10;
+
+/// How a copy looks: opacity, size in percent, and how far down from its
+/// spot it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SwarmLook {
+    pub alpha: u8,
+    pub size: i32,
+    pub dy: i32,
+}
+
+/// Frames to wait, holding what there was, then frames from one look to
+/// another.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SwarmKey {
+    pub wait: i32,
+    pub frames: i32,
+    pub from: SwarmLook,
+    pub to: SwarmLook,
+}
+
+/// The keys of the moving copies, while the script waits.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SwarmMotion {
+    /// Copy, its look at the start, and its keys.
+    pub tracks: Vec<(usize, SwarmLook, Vec<SwarmKey>)>,
+    /// Opacity of the smoke (sub 4).
+    pub smoke: Option<Tween>,
+    /// Time since the start.
+    pub ms: u64,
+}
+
+impl SwarmMotion {
+    fn frames(keys: &[SwarmKey]) -> u64 {
+        keys.iter().map(|k| (k.wait + k.frames) as u64).sum()
+    }
+
+    pub fn length_ms(&self) -> u64 {
+        let copies = self.tracks.iter().map(|t| Self::frames(&t.2)).max();
+        let smoke = self.smoke.as_ref().map_or(0, Tween::length_ms);
+        (copies.unwrap_or(0) * TICK_MS).max(smoke)
+    }
+
+    /// How copy `i` looks now, if it is one of the moving ones.
+    pub fn look(&self, i: usize) -> Option<SwarmLook> {
+        let (_, start, keys) = self.tracks.iter().find(|t| t.0 == i)?;
+        let mut look = *start;
+        let mut t = (self.ms / TICK_MS) as i32;
+        for k in keys {
+            if t < k.wait {
+                break;
+            }
+            t -= k.wait;
+            if t < k.frames {
+                let mix = |a: i32, b: i32| a + (b - a) * t / k.frames;
+                return Some(SwarmLook {
+                    alpha: mix(k.from.alpha.into(), k.to.alpha.into()) as u8,
+                    size: mix(k.from.size, k.to.size),
+                    dy: mix(k.from.dy, k.to.dy),
+                });
+            }
+            t -= k.frames;
+            look = k.to;
+        }
+        Some(look)
+    }
 }
 
 /// Copies `from` to `to` (exclusive) fading in from nothing to the
@@ -853,9 +951,187 @@ impl Swarm {
             size,
             alpha: alpha.clamp(0, 255) as u8,
             shown: vec![false; count.clamp(0, 32) as usize],
-            first: None,
+            alphas: Vec::new(),
+            sizes: Vec::new(),
             change: None,
+            motion: None,
         }
+    }
+
+    /// Opacity and size of copy `i` as it stands.
+    pub fn still(&self, i: usize) -> SwarmLook {
+        SwarmLook {
+            alpha: self.alphas.get(i).copied().unwrap_or(self.alpha),
+            size: self.sizes.get(i).copied().unwrap_or(self.size),
+            dy: 0,
+        }
+    }
+
+    fn leave(&mut self, i: usize, alpha: u8, size: i32) {
+        let n = self.shown.len();
+        self.alphas.resize(n, self.alpha);
+        self.sizes.resize(n, self.size);
+        self.alphas[i] = alpha;
+        self.sizes[i] = size;
+    }
+
+    /// Where copy `i` starts a movement from: a hidden one is clear.
+    fn start(&self, i: usize) -> SwarmLook {
+        let mut look = self.still(i);
+        if !self.shown[i] {
+            look.alpha = 0;
+        }
+        look
+    }
+
+    fn begin(
+        &mut self,
+        tracks: Vec<(usize, SwarmLook, Vec<SwarmKey>)>,
+        smoke: Option<Tween>,
+    ) -> u64 {
+        let motion = SwarmMotion {
+            tracks,
+            smoke,
+            ms: 0,
+        };
+        let ms = motion.length_ms();
+        if ms > 0 {
+            self.motion = Some(motion);
+        }
+        ms
+    }
+
+    /// Sub 4: black smoke comes and goes over 256 frames while the first
+    /// copy fades in from the 32nd for 256; the time the script waits.
+    pub fn smoke(&mut self) -> u64 {
+        self.end_change();
+        if self.shown.is_empty() {
+            return 0;
+        }
+        let start = self.start(0);
+        let key = SwarmKey {
+            wait: 32,
+            frames: 256,
+            from: SwarmLook { alpha: 0, ..start },
+            to: SwarmLook {
+                alpha: 255,
+                ..start
+            },
+        };
+        let smoke = Tween {
+            keys: vec![(0, 128, 0, 128), (0, 128, 128, 0)],
+            ..Tween::default()
+        };
+        self.begin(vec![(0, start, vec![key])], Some(smoke))
+    }
+
+    /// Sub 5: copy `i`, if shown, swells to double size over 12 frames,
+    /// holds 2 and shrinks back over 12.
+    pub fn jump(&mut self, i: i32) -> u64 {
+        self.end_change();
+        let i = i as usize;
+        if self.shown.get(i) != Some(&true) {
+            return 0;
+        }
+        let start = self.still(i);
+        let big = SwarmLook {
+            size: JUMP_SIZE,
+            ..start
+        };
+        let keys = vec![
+            SwarmKey {
+                wait: 0,
+                frames: 12,
+                from: start,
+                to: big,
+            },
+            SwarmKey {
+                wait: 2,
+                frames: 12,
+                from: big,
+                to: start,
+            },
+        ];
+        self.begin(vec![(i, start, keys)], None)
+    }
+
+    /// Sub 6: the shown copies hop one after another, 10 frames apart: up
+    /// in 4 frames, growing to 1.2, and after 2 down in 4.
+    pub fn hop(&mut self) -> u64 {
+        self.end_change();
+        let shown = (0..self.shown.len()).filter(|&i| self.shown[i]);
+        let tracks = shown
+            .enumerate()
+            .map(|(n, i)| {
+                let start = self.still(i);
+                let up = SwarmLook {
+                    size: HOP_SIZE,
+                    dy: -HOP_HEIGHT,
+                    ..start
+                };
+                let keys = vec![
+                    SwarmKey {
+                        wait: n as i32 * STAGGER,
+                        frames: 4,
+                        from: start,
+                        to: up,
+                    },
+                    SwarmKey {
+                        wait: 2,
+                        frames: 4,
+                        from: up,
+                        to: SwarmLook { dy: 0, ..up },
+                    },
+                ];
+                (i, start, keys)
+            })
+            .collect();
+        self.begin(tracks, None)
+    }
+
+    /// Sub 7: every copy takes the size of a hop at once.
+    pub fn enlarge(&mut self) {
+        self.end_change();
+        for i in 0..self.shown.len() {
+            self.leave(i, self.still(i).alpha, HOP_SIZE);
+        }
+    }
+
+    /// Sub 8: every copy, 10 frames apart, comes up from clear while
+    /// swelling to double size over 8 frames, and after 2 goes clear
+    /// while swelling to triple over 4.
+    pub fn burst(&mut self) -> u64 {
+        self.end_change();
+        let tracks = (0..self.shown.len())
+            .map(|i| {
+                let start = self.start(i);
+                let full = SwarmLook {
+                    alpha: 255,
+                    size: BURST_SIZE.0,
+                    dy: 0,
+                };
+                let keys = vec![
+                    SwarmKey {
+                        wait: i as i32 * STAGGER,
+                        frames: 8,
+                        from: SwarmLook { alpha: 0, ..start },
+                        to: full,
+                    },
+                    SwarmKey {
+                        wait: 2,
+                        frames: 4,
+                        from: full,
+                        to: SwarmLook {
+                            alpha: 0,
+                            size: BURST_SIZE.1,
+                            dy: 0,
+                        },
+                    },
+                ];
+                (i, start, keys)
+            })
+            .collect();
+        self.begin(tracks, None)
     }
 
     /// Starts copies `from` to `to` coming (or going) over `frames`
@@ -879,17 +1155,36 @@ impl Swarm {
         ms
     }
 
-    /// Ends a change at once.
+    /// Ends a change or a movement at once.
     pub fn end_change(&mut self) {
         if let Some(c) = self.change.take() {
-            for s in &mut self.shown[c.from..c.to] {
-                *s = c.coming;
+            for i in c.from..c.to {
+                self.shown[i] = c.coming;
+                if c.coming {
+                    self.leave(i, self.alpha, self.still(i).size);
+                }
+            }
+        }
+        for (i, _, keys) in self.motion.take().map_or_else(Vec::new, |m| m.tracks) {
+            if let Some(k) = keys.last() {
+                self.shown[i] = true;
+                self.leave(i, k.to.alpha, k.to.size);
             }
         }
     }
 
-    /// Steps the change; whether anything moved.
+    /// Steps the change or movement; whether anything moved.
     pub fn advance(&mut self, ms: u64) -> bool {
+        if let Some(m) = &mut self.motion {
+            m.ms += ms;
+            if let Some(t) = &mut m.smoke {
+                t.advance(ms);
+            }
+            if m.ms >= m.length_ms() {
+                self.end_change();
+            }
+            return true;
+        }
         let Some(c) = &mut self.change else {
             return false;
         };
@@ -914,11 +1209,6 @@ impl Swarm {
         for s in &mut self.shown[from..to] {
             *s = shown;
         }
-    }
-
-    /// Size as a factor.
-    pub fn factor(&self) -> f32 {
-        self.size.max(0) as f32 / 100.0
     }
 }
 
@@ -1367,6 +1657,48 @@ mod drain_tests {
     }
 
     #[test]
+    fn smoke_leaves_the_first_copy_solid() {
+        let mut s = Swarm::new("x.akb".into(), 4, 100, 128);
+        assert_eq!(s.smoke(), 288 * TICK_MS);
+        s.advance(32 * TICK_MS);
+        let m = s.motion.as_ref().unwrap();
+        assert_eq!(m.look(0).unwrap().alpha, 0);
+        assert_eq!(m.smoke.as_ref().unwrap().value(), 32);
+        s.advance(128 * TICK_MS);
+        assert_eq!(s.motion.as_ref().unwrap().look(0).unwrap().alpha, 127);
+        s.end_change();
+        assert!(s.motion.is_none());
+        assert_eq!(s.shown, [true, false, false, false]);
+        assert_eq!((s.still(0).alpha, s.still(1).alpha), (255, 128));
+    }
+
+    #[test]
+    fn copies_jump_hop_and_burst() {
+        let mut s = Swarm::new("x.akb".into(), 4, 100, 128);
+        assert_eq!((s.jump(0), s.hop()), (0, 0));
+        s.set(1, 3, true);
+        assert_eq!(s.jump(1), 26 * TICK_MS);
+        s.advance(13 * TICK_MS);
+        assert_eq!(s.motion.as_ref().unwrap().look(1).unwrap().size, 200);
+        s.advance(13 * TICK_MS);
+        assert_eq!((s.motion.is_none(), s.still(1).size), (true, 100));
+
+        assert_eq!(s.hop(), 20 * TICK_MS);
+        s.advance(4 * TICK_MS);
+        let m = s.motion.as_ref().unwrap();
+        assert_eq!(m.look(1).unwrap().dy, -224);
+        assert_eq!(m.look(2).unwrap().dy, 0);
+        s.end_change();
+        assert_eq!((s.still(1).size, s.still(0).size), (120, 100));
+
+        assert_eq!(s.burst(), 44 * TICK_MS);
+        s.advance(44 * TICK_MS);
+        assert!(s.motion.is_none());
+        assert_eq!(s.shown, [true; 4]);
+        assert_eq!((s.still(3).alpha, s.still(3).size), (0, 300));
+    }
+
+    #[test]
     fn a_new_explanation_takes_the_old_ones_place() {
         let mut p = Panels {
             explain: Some("a.akb".into()),
@@ -1484,6 +1816,24 @@ mod drain_tests {
 #[cfg(test)]
 mod paint_tests {
     use super::*;
+
+    #[test]
+    fn blanking_the_background_takes_its_pictures() {
+        let mut s = crate::scene::Scene::default();
+        s.overlays.insert(0, "a.akb".into());
+        s.panels.paint(Paint::Picture("b.akb".into()));
+        s.set_screen_aside();
+        s.blank_background(0);
+        assert!(s.overlays.is_empty());
+        assert_eq!(s.panels.painted, [Paint::Fill(0)]);
+        s.put_screen_back();
+        assert_eq!(s.overlays[&0], "a.akb");
+        assert_eq!(s.panels.painted, [Paint::Picture("b.akb".into())]);
+        s.blank_background(0);
+        s.panels.mail_rows = Some((vec![0], None));
+        s.panels.background_changed();
+        assert!(s.panels.painted.is_empty() && s.panels.mail_rows.is_none());
+    }
 
     #[test]
     fn a_colour_hides_what_was_before_and_a_background_clears_all() {

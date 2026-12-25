@@ -10,6 +10,77 @@ use crate::render::{Canvas, Renderer};
 use crate::Result;
 
 impl Renderer {
+    /// The copies of a picture and their smoke (995). They are part of the
+    /// scene: over the background and under the standing characters, the
+    /// smoke over the copies.
+    pub(crate) fn draw_swarm(
+        &mut self,
+        canvas: &mut Canvas,
+        p: &crate::games::apeiria::panels::Panels,
+        assets: &mut Assets,
+    ) -> Result<()> {
+        use crate::games::apeiria::panels::*;
+        let Some(s) = &p.swarm else {
+            return Ok(());
+        };
+        let spots = spots(s.shown.len());
+        let change = s.change.as_ref();
+        let motion = s.motion.as_ref();
+        // The original makes the copies from the last to the first,
+        // so the first lies on top.
+        for i in (0..s.shown.len()).rev() {
+            let changing = change.filter(|c| (c.from..c.to).contains(&i));
+            let moving = motion.and_then(|m| m.look(i));
+            if !s.shown[i] && changing.is_none() && moving.is_none() {
+                continue;
+            }
+            let (x, y) = spots.get(i).copied().unwrap_or_default();
+            let mut look = moving.unwrap_or_else(|| s.still(i));
+            let mut img = assets.image(&s.picture)?;
+            // Coming or going: drawn at the change's opacity, the
+            // first of them wavering.
+            if let Some(c) = changing {
+                look.alpha = c.alpha.value();
+                if let Some((amp, step, phase)) = c.ripple().filter(|_| i == c.from) {
+                    img = Arc::new(crate::games::apeiria::effects::rastered(
+                        &img, amp, step, phase,
+                    ));
+                }
+            }
+            let f = look.size.max(0) as f32 / 100.0;
+            let (w, h) = (img.width as f32, img.height as f32);
+            let (x0, y0) = (
+                x as f32 + w / 2.0 * (1.0 - f),
+                (y + look.dy) as f32 + h / 2.0 * (1.0 - f),
+            );
+            let corners = [[x0, y0], [x0 + w * f, y0], [x0, y0 + h * f]];
+            let part = (0, 0, img.width, img.height);
+            canvas.draw_sprite(
+                Some(&img),
+                part,
+                corners,
+                [255, 255, 255, look.alpha],
+                false,
+            );
+        }
+        // The smoke, its phase a degree more each frame.
+        if let Some((m, t)) = motion.and_then(|m| Some((m, m.smoke.as_ref()?))) {
+            let (amp, step) = SMOKE_WAVER;
+            let phase = (m.ms / TICK_MS) as f32;
+            let picture = assets.image(SMOKE)?;
+            let img = Arc::new(crate::games::apeiria::effects::rastered(
+                &picture, amp, step, phase,
+            ));
+            let (x, y) = (SMOKE_AT.0 as f32, SMOKE_AT.1 as f32);
+            let (w, h) = (img.width as f32, img.height as f32);
+            let corners = [[x, y], [x + w, y], [x, y + h]];
+            let part = (0, 0, img.width, img.height);
+            let color = [255, 255, 255, t.value()];
+            canvas.draw_sprite(Some(&img), part, corners, color, false);
+        }
+        Ok(())
+    }
+
     /// 景の海のアペイリア's pictures over the scene (commands 994 to 997).
     pub(crate) fn draw_panels(
         &mut self,
@@ -18,57 +89,6 @@ impl Renderer {
         assets: &mut Assets,
     ) -> Result<()> {
         use crate::games::apeiria::panels::*;
-        if let Some(s) = &p.swarm {
-            let spots = spots(s.shown.len());
-            let f = s.factor();
-            let change = s.change.as_ref();
-            // The original makes the copies from the last to the first,
-            // so the first lies on top.
-            for i in (0..s.shown.len()).rev() {
-                let changing = change.filter(|c| (c.from..c.to).contains(&i));
-                if !s.shown[i] && changing.is_none() {
-                    continue;
-                }
-                let name = match (&s.first, i) {
-                    (Some(first), 0) => first.as_str(),
-                    _ => s.picture.as_str(),
-                };
-                let (x, y) = spots.get(i).copied().unwrap_or_default();
-                let Some(c) = changing else {
-                    let key = (name.to_string(), s.alpha);
-                    let img = match self.faded.get(&key) {
-                        Some(img) => img.clone(),
-                        None => {
-                            let picture = assets.image(name)?;
-                            let img = faded(&picture, s.alpha);
-                            self.faded.insert(key, img.clone());
-                            img
-                        }
-                    };
-                    let half = img.width as f32 / 2.0;
-                    let (cx, cy) = (x as f32 + half, y as f32 + img.height as f32 / 2.0);
-                    canvas.draw_scaled(&img, cx - half * f, cy - img.height as f32 / 2.0 * f, f);
-                    continue;
-                };
-                // Coming or going: drawn at the change's opacity, the
-                // first of them wavering.
-                let mut img = assets.image(name)?;
-                if let Some((amp, step, phase)) = c.ripple().filter(|_| i == c.from) {
-                    img = Arc::new(crate::games::apeiria::effects::rastered(
-                        &img, amp, step, phase,
-                    ));
-                }
-                let (w, h) = (img.width as f32, img.height as f32);
-                let (x0, y0) = (
-                    x as f32 + w / 2.0 * (1.0 - f),
-                    y as f32 + h / 2.0 * (1.0 - f),
-                );
-                let corners = [[x0, y0], [x0 + w * f, y0], [x0, y0 + h * f]];
-                let part = (0, 0, img.width, img.height);
-                let a = c.alpha.value();
-                canvas.draw_sprite(Some(&img), part, corners, [255, 255, 255, a], false);
-            }
-        }
         if let Some(b) = &p.board {
             self.draw_board(canvas, p, b, assets)?;
         }

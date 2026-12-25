@@ -2,6 +2,10 @@
 //! list of the mails the player may send back, over the DNA PC
 //! background. See `docs/games/apeiria.md`.
 
+use std::sync::Arc;
+
+use silky_format::akb::Image;
+
 use crate::assets::Assets;
 use crate::canvas::Canvas;
 
@@ -45,6 +49,9 @@ pub struct MailSelect {
     pub rows: Vec<usize>,
     /// Candidate checked.
     pub checked: Option<usize>,
+    /// Place in the list of the row last clicked. The list drawn into the
+    /// background later checks the candidate of this number.
+    pub picked: Option<usize>,
     /// The forward button is active.
     pub forward: bool,
     /// Bytes 1 and 2: the mails whose click only checks the row.
@@ -57,12 +64,8 @@ pub struct MailSelect {
 impl MailSelect {
     /// Opens the screen over the byte variables `bytes` (byte `i`).
     pub fn open(&mut self, bytes: impl Fn(usize) -> u8) {
-        let n = if self.mode == 1 {
-            MODE1_COUNT
-        } else {
-            CANDIDATES.len()
-        };
-        self.rows = (0..n).filter(|&k| bytes(CANDIDATES[k]) != 0).collect();
+        self.rows = self.listed(&bytes);
+        self.picked = Some(bytes(0) as usize).filter(|&b| b != 255);
         self.checked = match bytes(0) {
             255 => None,
             b => self.rows.iter().copied().find(|&k| k == b as usize),
@@ -73,14 +76,32 @@ impl MailSelect {
         self.shown = true;
     }
 
+    /// The candidates whose byte is set.
+    fn listed(&self, bytes: &impl Fn(usize) -> u8) -> Vec<usize> {
+        let n = if self.mode == 1 {
+            MODE1_COUNT
+        } else {
+            CANDIDATES.len()
+        };
+        (0..n).filter(|&k| bytes(CANDIDATES[k]) != 0).collect()
+    }
+
+    /// What [`draw_list`] draws: the rows listed now and the candidate
+    /// checked.
+    pub fn list(&self, bytes: impl Fn(usize) -> u8) -> (Vec<usize>, Option<usize>) {
+        (self.listed(&bytes), self.picked)
+    }
+
     /// Clicks listed row `v`: the result when that ends the screen.
     pub fn click_row(&mut self, v: usize) -> Option<i32> {
         let k = *self.rows.get(v)?;
         if self.checked == Some(k) {
             self.checked = None;
             self.forward = false;
+            self.picked = None;
             return None;
         }
+        self.picked = Some(v);
         let n = (k + 1) as u8;
         if self.mode == 1 || self.pair.contains(&n) {
             self.checked = Some(k);
@@ -138,25 +159,8 @@ impl MailSelect {
             return Ok(());
         }
         let sheet = assets.image(SHEET)?;
-        for (v, &k) in self.rows.iter().enumerate() {
-            let y = ROW_STEP * v as i32;
-            let on = self.checked == Some(k);
-            let x = if self.hover == Some(v as i32) {
-                ROW_HOVER_X
-            } else {
-                0
-            };
-            let src = (x, ROW_STEP as u32 * k as u32, ROW_SIZE.0, ROW_SIZE.1);
-            canvas.draw_part(&sheet, src, ROW_AT.0, ROW_AT.1 + y, false, 255);
-            let (bx, by) = BOX_SRC;
-            let src = (
-                bx,
-                by + if on { BOX_SIZE.1 } else { 0 },
-                BOX_SIZE.0,
-                BOX_SIZE.1,
-            );
-            canvas.draw_part(&sheet, src, BOX_AT.0, BOX_AT.1 + y, false, 255);
-        }
+        let hover = self.hover.and_then(|h| usize::try_from(h).ok());
+        draw_rows(canvas, &sheet, &self.rows, self.checked, hover);
         let (sx, sy) = if self.forward && self.hover == Some(FORWARD_AREA) {
             BUTTON_HOVER_SRC
         } else if self.forward {
@@ -168,6 +172,42 @@ impl MailSelect {
         canvas.draw_part(&sheet, src, BUTTON_AT.0, BUTTON_AT.1, false, 255);
         Ok(())
     }
+}
+
+/// Draws the listed rows and their check boxes, `hover` the row under the
+/// pointer.
+fn draw_rows(
+    canvas: &mut Canvas,
+    sheet: &Arc<Image>,
+    rows: &[usize],
+    checked: Option<usize>,
+    hover: Option<usize>,
+) {
+    for (v, &k) in rows.iter().enumerate() {
+        let y = ROW_STEP * v as i32;
+        let x = if hover == Some(v) { ROW_HOVER_X } else { 0 };
+        let src = (x, ROW_STEP as u32 * k as u32, ROW_SIZE.0, ROW_SIZE.1);
+        canvas.draw_part(sheet, src, ROW_AT.0, ROW_AT.1 + y, false, 255);
+        let (bx, by) = BOX_SRC;
+        let on = if checked == Some(k) { BOX_SIZE.1 } else { 0 };
+        let src = (bx, by + on, BOX_SIZE.0, BOX_SIZE.1);
+        canvas.draw_part(sheet, src, BOX_AT.0, BOX_AT.1 + y, false, 255);
+    }
+}
+
+/// The rows and the forward button, off, as drawn into the background.
+pub fn draw_list(
+    canvas: &mut Canvas,
+    assets: &mut Assets,
+    rows: &[usize],
+    checked: Option<usize>,
+) -> crate::Result<()> {
+    let sheet = assets.image(SHEET)?;
+    draw_rows(canvas, &sheet, rows, checked, None);
+    let (sx, sy) = BUTTON_OFF_SRC;
+    let src = (sx, sy, BUTTON_SIZE, BUTTON_SIZE);
+    canvas.draw_part(&sheet, src, BUTTON_AT.0, BUTTON_AT.1, false, 255);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -252,6 +292,17 @@ mod tests {
         // Not one of the pair: ends at once.
         assert_eq!(s.click_row(1), Some(4));
         assert_eq!(s.answer(0), 3);
+    }
+
+    #[test]
+    fn list_drawn_later_checks_the_place_clicked() {
+        let b = [(0, 255), (1002, 1), (1100, 1)];
+        let mut s = MailSelect::default();
+        s.open(bytes(&b));
+        assert_eq!(s.list(bytes(&b)), (vec![1, 3, 4], None));
+        // The second row ends the screen; candidate 1 gets the check.
+        assert_eq!(s.click_row(1), Some(4));
+        assert_eq!(s.list(bytes(&b)), (vec![1, 3, 4], Some(1)));
     }
 
     #[test]

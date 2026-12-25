@@ -83,6 +83,7 @@ Not known: whether sub 1 waits when the scene skip is on (here it does not).
   - `Game.1000`: specks at the top of the screen (subs 0 to 2).
   - `Game.1001`: screen effects (subs 0 to 21, 255), including the random slashes of sub 6.
   - `Game.1002` spells: mosaic in/out (0, 1; block size to another over a number of frames), cross fade with a rule (2, 3), dark red screen (4), flash (5), cut between two event pictures (6; the second goes into the background), glitch bars (9), rule reveal (10).
+- Around each attack the scripts copy the screen to sprite 7 (`Sprite.3`), fill it with black (`Sprite.6`, sprite 0) and afterwards copy it back. Where they do not copy it back, the background and event picture stay black, under the characters, until a new background.
 - What effects draw into the background (`Game.998` kind 14; spells 4 and 6) is kept with the scene like the conclusions list: under the characters, saved with the scene, gone when the script sets a new background. A screen left covered by spell 0 or an increasing spell 1 is a sprite over everything and likewise stays until the background changes.
 
 ### αMAIL (`Game.1012`)
@@ -108,7 +109,7 @@ Top or bottom half of `sld_mini.akb` under the characters; over it a window of h
 
 ### Pictures over the scene
 
-- Copies of one picture at fixed spots (`Game.995`, the virus swarms; tables for 1, 2, 4, 8, 16, 32 copies, scaled about their centres). Subs 1 and 2 (time, wave, to, from) fade them in from nothing to their opacity, or out, over `time` frames while the script waits. Wave 1 wavers the first copy row by row (from 256 pixels and 20 degrees a row to nothing, or back); scripts never use it.
+- Copies of one picture at fixed spots (`Game.995`, the virus swarms; tables for 1, 2, 4, 8, 16, 32 copies, scaled about their centres). Subs 1 and 2 (time, wave, to, from) fade them in from nothing to their opacity, or out, over `time` frames while the script waits. Wave 1 wavers the first copy row by row (from 256 pixels and 20 degrees a row to nothing, or back); scripts never use it. Sub 4 (copy, only 0 does anything): black smoke (`ch08_02_03.akb` at (384, 104), wavering 64 pixels, 1 degree a row) comes to opacity 128 over 128 frames and goes over 128 more, while the first copy, from the 32nd frame, fades in to 255 over 256; the script waits 288 frames. Sub 5 (copy): a shown copy swells to double size over 12 frames, holds 2 and shrinks back over 12. Sub 6: the shown copies hop one after another, 10 frames apart: 224 pixels up in 4 frames, growing to 1.2 (which they keep), and after 2 down in 4. Sub 7 gives every copy size 1.2 at once. Sub 8: every copy, 10 frames apart, fades in from nothing while swelling to double size over 8 frames, and after 2 fades out while swelling to triple over 4. The script waits for subs 5, 6 and 8; cut short, each leaves its end state. The copies and the smoke are part of the scene: over the background and event picture, under the standing characters, the smoke (priorities 0 and 1) over the copies.
 - Deduction board, 1016 x 424 at (132, 15) (`Game.994`). Sub 0 sets it up empty and sub 1 drops it, both at once. The others take 24 frames (12 for sub 5) and the script waits for each; a click does not cut them short.
   - Sub 2 (file) opens it: the picture grows from a line in the middle to its full height. Sub 3 closes it the other way.
   - Sub 4 (file) puts a new picture over the old one: in Apeiria it fades in, in Casablanca it wipes in through rule 1 (`01.bin`, over the whole screen).
@@ -157,7 +158,8 @@ Its screen goes into the background, the monitor over it; the system window at (
 - Mail forward screen (`Game.1016` sub 0, with the mode): a modal selection over the DNA PC background.
   - Lists the mails whose byte is set (1001, 1002, 1003, 1100 twice, 1101 twice, 1102 four times; mode 1 only the first three), packed from (353, 95) down in 32-pixel rows of `dnapc_mailparts.akb`, each with a check box at (860, 100); forward button (メール転送) at (929, 389). Hit areas in `mailselect.area` (ids 0 to 10 for rows, 20 for the button).
   - The checked row starts as byte 0 (255 for none). Clicking a row checks it and wakes the button when its number is byte 1 or 2 (or in mode 1); otherwise the screen ends at once with that number. The button ends it with the checked row's number; clicking the checked row unchecks it.
-  - Opening fades the screen in over 12 frames, lifting the script's cover; input waits for the fade. Story scripts use mode 1; sub 1 redraws the rows. Frontends answer it as a selection over the listed rows. No close button.
+  - Opening fades the screen in over 12 frames, lifting the script's cover; input waits for the fade. Story scripts use mode 1. Frontends answer it as a selection over the listed rows. No close button.
+  - Sub 1 draws the list into the background, with no selection: the rows listed by the bytes and the mode of the last sub 0, and the forward button off, until the background changes. The program keeps the place in the list of the row last clicked and checks the mail of that number here.
   - Looks: a row under the pointer comes from x 501 of the sheet; the check box shows the check (y 19). The active button under the pointer is y 60 (y 0 normal, y 180 off).
   - Right click, Escape and Delete do what the settings say for a right click: hiding the message window (the rows stay; a click brings it back), skip or auto mode, the settings or loading.
 
@@ -204,7 +206,7 @@ Addresses in `apeiria.exe` of the build above. The code itself does not name the
 | Light specks (`CMiniLightAnime`): set up, first specks, step, start again | 0x468660, 0x4689b0, 0x4688a0, 0x468c90 |
 | Window portrait: face windows | 0x4625b0 |
 | `Game.12`, `Game.13`, `Game.14` handlers | 0x48c710, 0x48ca40, 0x48d0e0 |
-| Copies of a picture (`Game.995`): handler, set up, show, hide; spot tables | 0x48dad0, 0x487700, 0x487950, 0x487ce0; 0x574c60 (by count through 0x4891b0) |
+| Copies of a picture (`Game.995`): handler, set up, show, hide, subs 4 to 8; spot tables | 0x48dad0, 0x487700, 0x487950, 0x487ce0, 0x488070, 0x4885a0, 0x488930, 0x4890f0, 0x488cf0; 0x574c60 (by count through 0x4891b0) |
 | Deduction board (`Game.994`): handler, open (sub 2), close (sub 3), new picture (sub 4), marker (sub 5) | 0x48ddf0, 0x453fd0, 0x454250, 0x4544e0, 0x454790 |
 | Notes and explanation screen (`Game.996`) | 0x48e060, 0x46d990, 0x46e000, 0x46e170 |
 | Explanation screen: fade in (subs 13, 14), blink (15), pulse (19), fade out (17), into a layer (18) | 0x46e4c0, 0x46e6a0, 0x46e880, 0x46eba0, 0x46e260, 0x46e430 |

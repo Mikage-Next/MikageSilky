@@ -1161,10 +1161,27 @@ impl Runtime {
                 self.scene.cut_next_fade = true;
                 return Some(Flow::Continue);
             }
+            // 景の海のアペイリア: a fill of the whole screen (sprite 0),
+            // made before each attack, blanks the background picture.
+            (6, 7)
+                if self.assets.game().title.is_apeiria()
+                    && [n(2), n(3), n(4), n(5), n(6)] == [0, 720, 1280, 0, 0] =>
+            {
+                self.scene.blank_background(n(1) as u32 & 0xff_ffff);
+            }
             // Copy between sprites, at every picture change: the new
             // picture is drawn over sprite 6, which ends a dimming.
             (3, 9) => {
                 self.scene.dim = None;
+                // 景の海のアペイリア: the screen (sprite 0) is set aside in
+                // sprite 7 around an attack and copied back after it.
+                if self.assets.game().title.is_apeiria() {
+                    match (n(1), n(4)) {
+                        (0, 7) => self.scene.set_screen_aside(),
+                        (7, 0) => self.scene.put_screen_back(),
+                        _ => {}
+                    }
+                }
                 if self.assets.game().title == Title::Nanairo {
                     let a: Vec<i32> = args.iter().map(Value::int).collect();
                     crate::games::nanairo::stage::copied(&mut self.scene, &a);

@@ -877,6 +877,10 @@ impl Renderer {
                 }
             }
         }
+        // 景の海のアペイリア: the mail list drawn into the background.
+        if let Some((rows, checked)) = &scene.panels.mail_rows {
+            crate::games::apeiria::mail_select::draw_list(&mut canvas, assets, rows, *checked)?;
+        }
         // 景の海のアペイリア: the shaking copy of the picture.
         self.draw_ghost(&mut canvas, scene, assets)?;
         // 景の海のアペイリア: what a dropped slide left in the background.
@@ -912,6 +916,10 @@ impl Renderer {
                 let img = assets.image(name)?;
                 canvas.draw(&img, 0, 0, true);
             }
+        }
+        // 景の海のアペイリア: the swarms and their smoke.
+        if self.title.is_apeiria() {
+            self.draw_swarm(&mut canvas, &scene.panels, assets)?;
         }
         // なないろリンカネーション: the glow behind the figures.
         if self.plays_films() && !scene.effects.sprites.is_empty() {

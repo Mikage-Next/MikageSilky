@@ -326,8 +326,8 @@ impl Runtime {
                 self.done()
             }
             // Sub 0 (mode): the mail forward screen, a selection over the
-            // mails listed; returns the mail picked. Sub 1 draws its rows
-            // again.
+            // mails listed; returns the mail picked. Sub 1 draws the list
+            // into the background, without a selection.
             1016 => {
                 if c.sub == 0 {
                     let ms = self.scene.mail_select.get_or_insert_with(Default::default);
@@ -351,6 +351,10 @@ impl Runtime {
                         self.handled -= 1;
                     }
                     return self.wait_for(Pause::Choice);
+                }
+                if c.sub == 1 {
+                    let ms = self.scene.mail_select.get_or_insert_with(Default::default);
+                    self.scene.panels.mail_rows = Some(ms.list(|i| vm.var_b(i)));
                 }
                 self.done()
             }
@@ -565,14 +569,33 @@ impl Runtime {
                 }
             }
             (3, 0) => *swarm = None,
-            // (copy): the first copy changes into `ch08_02_03.akb`.
+            // (copy): black smoke, and the first copy comes out of it;
+            // only copy 0 does anything.
             (4, 1) => {
-                if let Some(s) = swarm {
-                    s.first = Some("ch08_02_03.akb".into());
+                if let Some(s) = swarm.as_mut().filter(|_| c.int(0) == 0) {
+                    let ms = s.smoke();
+                    return self.live_wait(ms);
                 }
             }
-            // (copy): a copy jumps; 6 to 8 are other movements.
-            (5, 1) | (6..=8, 0) => {}
+            // (copy): a copy jumps.
+            (5, 1) => {
+                if let Some(s) = swarm {
+                    let ms = s.jump(c.int(0));
+                    return self.live_wait(ms);
+                }
+            }
+            // The copies hop one after another, or burst.
+            (6 | 8, 0) => {
+                if let Some(s) = swarm {
+                    let ms = if c.sub == 6 { s.hop() } else { s.burst() };
+                    return self.live_wait(ms);
+                }
+            }
+            (7, 0) => {
+                if let Some(s) = swarm {
+                    s.enlarge();
+                }
+            }
             _ => return None,
         }
         self.done()

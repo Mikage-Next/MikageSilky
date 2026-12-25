@@ -159,6 +159,29 @@ pub struct Emote {
 }
 
 impl Scene {
+    /// 景の海のアペイリア: the background picture is filled with a colour.
+    /// The pictures laid into it go with it; a new background brings the
+    /// picture back.
+    pub fn blank_background(&mut self, colour: u32) {
+        self.panels
+            .paint(crate::games::apeiria::panels::Paint::Fill(colour));
+        self.overlays.clear();
+    }
+
+    /// 景の海のアペイリア: keeps a copy of the background as it is now.
+    pub fn set_screen_aside(&mut self) {
+        self.panels.set_aside = Some((self.panels.painted.clone(), self.overlays.clone()));
+    }
+
+    /// 景の海のアペイリア: the background as it was set aside, unless a new
+    /// one came since.
+    pub fn put_screen_back(&mut self) {
+        if let Some((painted, overlays)) = self.panels.set_aside.take() {
+            self.panels.painted = painted;
+            self.overlays = overlays;
+        }
+    }
+
     /// The corner of the picture in sprite layer `layer` that is drawn at
     /// the screen's top left.
     pub fn layer_offset(&self, layer: i32) -> (i32, i32) {
