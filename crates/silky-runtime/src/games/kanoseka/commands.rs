@@ -25,6 +25,13 @@ impl Runtime {
                 self.apeiria_game(vm, &layer)
                     .or_else(|| self.common_game(vm, &layer))
             }
+            // Sub 10 clears the window's text (no script uses it).
+            (cmd::PORTRAIT, 10, 0) => {
+                if let Some(text) = &mut self.scene.text {
+                    text.clear();
+                }
+                self.done()
+            }
             _ => None,
         }
     }
