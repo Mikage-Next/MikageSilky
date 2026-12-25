@@ -21,6 +21,7 @@ const H: usize = 720;
 /// the photographs and the flames.
 pub const NOISE: &str = "eff00.akb";
 const MASK: &str = "eff05.akb";
+const KEY: [u8; 3] = [0, 255, 0];
 /// The screen's column 0 is this column of the wavering noise.
 pub const NOISE_SHIFT: usize = 24;
 /// The waves of the noise: pixels at most, and degrees from row to row.
@@ -130,7 +131,11 @@ impl Cache {
             KanoLook::Glitch => {
                 let (amp, step, phase) = GLITCH;
                 let mut out = black(W, H);
-                over(&mut out, &rastered(&self.layer0(), amp, step, phase), (0, 0));
+                over(
+                    &mut out,
+                    &rastered(&self.layer0(), amp, step, phase),
+                    (0, 0),
+                );
                 out
             }
             KanoLook::RedNoise { phase } => {
@@ -220,11 +225,18 @@ impl Cache {
                 let a = assets.image(second).ok()?;
                 let b = assets.image(third).ok()?;
                 let c = assets.image(sixth).ok()?;
-                // The difference picture the script copies over layer 6.
+                // The difference picture the script copies over layer 6,
+                // leaving out its pure green (`Sprite.4`).
                 let part = sixth.trim_end_matches(".akb");
                 let c = match assets.image(&format!("{part}_h01.akb")) {
                     Ok(h) => {
                         let mut both = (*c).clone();
+                        let mut h = (*h).clone();
+                        for p in h.rgba.chunks_exact_mut(4) {
+                            if p[..3] == KEY {
+                                p[3] = 0;
+                            }
+                        }
                         over(&mut both, &h, (0, 0));
                         Arc::new(both)
                     }
@@ -468,10 +480,7 @@ fn add_noise(rgba: &mut [u8], frame: u32, threshold: u16) {
 fn twist_sources(x: i32, y: i32, amount: i32) -> [(i32, i32); 4] {
     let r = ((x * x + y * y) as f64).sqrt() as f32;
     let angle = f64::from(amount as f32 / (r + 1e-6));
-    let (s, c) = (
-        (angle.sin() * 256.0) as i32,
-        (angle.cos() * 256.0) as i32,
-    );
+    let (s, c) = ((angle.sin() * 256.0) as i32, (angle.cos() * 256.0) as i32);
     [
         (((x * c + y * s) >> 8) + 640, ((y * c - x * s) >> 8) + 360),
         (((y * s - x * c) >> 8) + 640, ((y * c + x * s) >> 8) + 360),
@@ -540,7 +549,8 @@ fn masked(picture: &Image, mask: &Image) -> Image {
 
 fn to_sepia(img: &mut Image) {
     for p in img.rgba.chunks_exact_mut(4) {
-        let y = ((u32::from(p[0]) * 306 + u32::from(p[1]) * 600 + u32::from(p[2]) * 117) >> 10) & 255;
+        let y =
+            ((u32::from(p[0]) * 306 + u32::from(p[1]) * 600 + u32::from(p[2]) * 117) >> 10) & 255;
         p[..3].copy_from_slice(&[
             (y * 240 / 255) as u8,
             (y * 200 / 255) as u8,

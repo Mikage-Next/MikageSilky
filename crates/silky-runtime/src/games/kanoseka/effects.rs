@@ -135,6 +135,9 @@ pub struct Kept {
     pub effect: Option<i32>,
     /// A background `Game.989` left twisted, and by how much.
     pub twist: Option<(Option<String>, i32)>,
+    /// The picture in sprite 5, the engine's store that never shows: the
+    /// text of `Game.1002(0, 1)` and the sheets of `Game.33`.
+    pub store: Option<String>,
     /// The handwritten lines: the sheet they come from and the parts shown.
     /// The game does not put them back after a load.
     #[serde(skip)]
@@ -258,10 +261,7 @@ fn fall_angle(c: i32) -> i32 {
 
 /// The colour of type 5 on frame `t`.
 fn raster_colour(t: i32) -> [u8; 3] {
-    let (f, k) = (
-        t % RASTER_SEGMENT,
-        ((t / RASTER_SEGMENT) % 6) as usize,
-    );
+    let (f, k) = (t % RASTER_SEGMENT, ((t / RASTER_SEGMENT) % 6) as usize);
     let (a, b) = (RASTER_COLOURS[k], RASTER_COLOURS[(k + 1) % 6]);
     [16, 8, 0].map(|shift| {
         let (a, b) = ((a >> shift) as u8 as i32, (b >> shift) as u8 as i32);
@@ -737,7 +737,10 @@ fn start_screen(st: &mut Stage, kind: i32) {
             vec![v, driver(st, SCREEN, step, looping)]
         }
         14 => {
-            let look = kano(KanoLook::Columns { name: FLAMES, by: 0 });
+            let look = kano(KanoLook::Columns {
+                name: FLAMES,
+                by: 0,
+            });
             let mut s = picture(st, look, BACKGROUND)
                 .at(0.0, FLAMES_Y)
                 .adding()
@@ -794,9 +797,8 @@ fn stop_screen(st: &mut Stage) {
 
 /// `Game.1001` sub 2: the loops with markers play to the next one, then go.
 fn finish_screen(st: &mut Stage) {
-    let marked = |s: &Sprite| {
-        s.owner == SCREEN && s.keys.iter().any(|k| k.flags & flag::MARKER != 0)
-    };
+    let marked =
+        |s: &Sprite| s.owner == SCREEN && s.keys.iter().any(|k| k.flags & flag::MARKER != 0);
     let Some(s) = st.sprites.iter_mut().find(|s| marked(s)) else {
         stop_screen(st);
         return;
@@ -878,10 +880,7 @@ impl Runtime {
     }
 
     /// `Game.1002`: every sub makes the script wait.
-    pub(crate) fn kanoseka_effect(
-        &mut self,
-        c: &Call,
-    ) -> Option<silky_vm::Result<Flow>> {
+    pub(crate) fn kanoseka_effect(&mut self, c: &Call) -> Option<silky_vm::Result<Flow>> {
         if self.scene_skip() {
             return self.done();
         }
@@ -925,8 +924,9 @@ impl Runtime {
                 );
                 let (keep, line_id) = ([dark.id, line.id], line.id);
                 blocking(st, vec![dark, line, flash], &keep);
-                let shade = Sprite::new(st.id(), EFFECT, black(), LAYER6)
-                    .keys(vec![Key::new(wipe).show(true).wiping(OFF_RULE, true)]);
+                let shade =
+                    Sprite::new(st.id(), EFFECT, black(), LAYER6)
+                        .keys(vec![Key::new(wipe).show(true).wiping(OFF_RULE, true)]);
                 blocking(st, vec![shade], &[]);
                 st.play(vec![Step::Remove(vec![line_id])]);
                 self.effect_wait()
@@ -942,11 +942,12 @@ impl Runtime {
                 st.clear(SCREEN);
                 self.scene.kano.effect = None;
                 if let Some(from) = turned {
-                    let mut s = Sprite::new(st.id(), EFFECT, kano(KanoLook::Layer0), LAYER6).keys(
-                        vec![Key::new(BACK_FRAMES)
-                            .show(true)
-                            .turning(from, 360, FALL_CENTRE)],
-                    );
+                    let mut s =
+                        Sprite::new(st.id(), EFFECT, kano(KanoLook::Layer0), LAYER6).keys(vec![
+                            Key::new(BACK_FRAMES)
+                                .show(true)
+                                .turning(from, 360, FALL_CENTRE),
+                        ]);
                     s.alpha = FALL_ALPHA;
                     blocking(st, vec![s], &[]);
                 }
@@ -997,8 +998,11 @@ impl Runtime {
                 let mut s = Sprite::new(st.id(), EFFECT, look, LAYER6);
                 let u = add_step(st, EFFECT, s.id, Kind::Pile { target: s.id });
                 s.keys = vec![Key::new(PLACES_FRAMES).show(true).user(u)];
-                let cover = Sprite::new(st.id(), EFFECT, white(), COVER)
-                    .keys(vec![Key::new(PLACES_FRAMES).show(true).fade(0, 255)]);
+                let cover = Sprite::new(st.id(), EFFECT, white(), COVER).keys(vec![Key::new(
+                    PLACES_FRAMES,
+                )
+                .show(true)
+                .fade(0, 255)]);
                 blocking(st, vec![s, cover], &[]);
                 self.then = Some(FollowUp::KanosekaWhite);
                 self.effect_wait()
@@ -1048,8 +1052,7 @@ impl Runtime {
                 let keep = [sprites[LAST_PICTURES.len() - 1].id];
                 let mut text = text_sprite(st, 3, sources);
                 text.z = LAYER6;
-                text.keys
-                    .push(Key::new(LAST_FADE).show(false).fade(255, 0));
+                text.keys.push(Key::new(LAST_FADE).show(false).fade(255, 0));
                 sprites.push(text);
                 blocking(st, sprites, &keep);
                 self.effect_wait()
@@ -1060,7 +1063,14 @@ impl Runtime {
 
     /// The pictures of layers 2, 3, 5 and 6, which the texts are made of.
     fn text_sources(&self) -> Arc<[String; 4]> {
-        Arc::new([2, 3, 5, 6].map(|i| self.scene.layers.get(&i).cloned().unwrap_or_default()))
+        Arc::new([2, 3, LETTER_LAYER, 6].map(|i| {
+            let name = if i == LETTER_LAYER {
+                self.scene.kano.store.as_ref()
+            } else {
+                self.scene.layers.get(&i)
+            };
+            name.cloned().unwrap_or_default()
+        }))
     }
 
     /// `Game.33`, the handwritten lines.
@@ -1068,7 +1078,7 @@ impl Runtime {
         if self.scene_skip() {
             return self.done();
         }
-        let sheet = || self.scene.layers.get(&LETTER_LAYER).cloned();
+        let sheet = || self.scene.kano.store.clone();
         match (c.sub, c.args.len()) {
             // (): an empty sheet over the screen.
             (0, 0) => {
@@ -1208,9 +1218,8 @@ fn text_sprite(st: &mut Stage, kind: usize, sources: Arc<[String; 4]>) -> Sprite
         sources,
     });
     debug_assert!(STRIP < TEXT_FRAMES[kind]);
-    Sprite::new(id, EFFECT, look, BACKGROUND).keys(vec![Key::new(TEXT_FRAMES[kind])
-        .show(true)
-        .user(u)])
+    Sprite::new(id, EFFECT, look, BACKGROUND)
+        .keys(vec![Key::new(TEXT_FRAMES[kind]).show(true).user(u)])
 }
 
 fn letters_look(letters: &Letters) -> Look {

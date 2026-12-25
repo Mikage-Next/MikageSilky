@@ -1626,6 +1626,9 @@ impl Host for Runtime {
                     let store =
                         title == Title::Nanairo && layer == crate::games::nanairo::SHEET_STORE;
                     if engine.sheet_store == Some(layer) || store {
+                        if title == Title::Kanoseka {
+                            self.scene.kano.store = args[1].as_str().map(str::to_string);
+                        }
                         self.handled += 1;
                         return Ok(Flow::Continue);
                     }
