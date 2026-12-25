@@ -672,6 +672,11 @@ impl Renderer {
     }
 
     /// Whether a sprite layer lies under the standing characters:
+    /// Titles whose backgrounds may be films (`Movie.0`, `Movie.1`).
+    fn plays_films(&self) -> bool {
+        matches!(self.title, Title::Nanairo | Title::Fuyukuru) || self.title.is_apeiria()
+    }
+
     /// なないろリンカネーション shows its backgrounds and pictures in sprite
     /// 2, below the figures.
     fn layer_under_characters(&self, id: i32) -> bool {
@@ -721,7 +726,13 @@ impl Renderer {
         // 景の海のアペイリア: a voice line's new event picture comes in over
         // the old one, drawn below.
         let (shown_bg, shown_overlays) = crate::games::apeiria::vo::picture_under(scene);
-        if let Some(bg) = shown_bg {
+        // Some films have no still among the pictures.
+        let film =
+            self.plays_films() && crate::games::nanairo::video::background_up(&scene.effects);
+        if let Some(bg) = shown_bg
+            .as_deref()
+            .filter(|bg| !film || assets.image(bg).is_ok())
+        {
             let img = assets.image(bg)?;
             let (w, h) = self.size();
             let x = (w as i32 - img.width as i32) / 2 + scene.background_offset.0;
@@ -906,10 +917,11 @@ impl Renderer {
             }
         }
         // なないろリンカネーション: the glow behind the figures.
-        if self.title == Title::Nanairo && !scene.effects.sprites.is_empty() {
+        if self.plays_films() && !scene.effects.sprites.is_empty() {
+            let nanairo = self.title == Title::Nanairo;
             self.effects
                 .draw_where(&mut canvas, &scene.effects, assets, |s| {
-                    crate::games::nanairo::figures::is_under(s)
+                    (nanairo && crate::games::nanairo::figures::is_under(s))
                         || crate::games::nanairo::video::is_background(s)
                 });
         }
@@ -1113,14 +1125,14 @@ impl Renderer {
         if !scene.effects.sprites.is_empty() {
             let k1 = self.title == Title::Kimaten1;
             let nanairo = self.title == Title::Nanairo;
+            let films = self.plays_films();
             let koto = self.title == Title::Kotonatsu;
             self.effects
                 .draw_where(&mut canvas, &scene.effects, assets, |s| {
                     !(koto && s.z < crate::games::kotonatsu::effects::CHARACTERS)
                         && !(k1 && kimaten1::fx::is_low(s))
-                        && !(nanairo
-                            && (crate::games::nanairo::figures::is_under(s)
-                                || crate::games::nanairo::video::is_background(s)))
+                        && !(nanairo && crate::games::nanairo::figures::is_under(s))
+                        && !(films && crate::games::nanairo::video::is_background(s))
                 });
         }
         if let Some(l) = &scene.koto.libretto {

@@ -295,7 +295,10 @@ impl Runtime {
             (cmd::PICTURE, 0 | 10, 1) => {
                 scene.background = c.str(0);
                 scene.town = None;
-                scene.effects.background_changed();
+                // The film that a 10 names the still of goes on.
+                if c.sub == 0 || !nanairo::video::background_up(&scene.effects) {
+                    scene.effects.background_changed();
+                }
                 scene.panels.background_changed();
                 if let Some(name) = &scene.background {
                     self.system

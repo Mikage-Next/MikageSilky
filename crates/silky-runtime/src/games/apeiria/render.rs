@@ -130,7 +130,10 @@ impl Renderer {
             } else {
                 SYSTEM_PARTS.len()
             };
-            for &(part, (x, y)) in &SYSTEM_PARTS[..parts] {
+            for (i, &(mut part, (x, y))) in SYSTEM_PARTS[..parts].iter().enumerate() {
+                if i == SYSTEM_EMBLEM {
+                    part.1 += part.3 * turning(p.system_ms, SYSTEM_STEP_MS, 4);
+                }
                 let (x, y) = ((SYSTEM_AT.0 + x) as f32, (SYSTEM_AT.1 + y) as f32);
                 let y = SYSTEM_MIDDLE + (y - SYSTEM_MIDDLE) * k;
                 let (w, h) = (part.2 as f32, part.3 as f32 * k);

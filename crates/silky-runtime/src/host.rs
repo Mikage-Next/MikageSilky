@@ -1741,7 +1741,14 @@ impl Host for Runtime {
                             &args
                         };
                     match (sub, movie_args) {
-                        (0, [Value::Str(name)]) => self.movie = Some(name.clone()),
+                        (0, [Value::Str(name)]) => {
+                            self.movie = Some(name.clone());
+                            // It plays from here on, in the background; the
+                            // scripts of some scenes go on without Movie.3.
+                            if self.assets.game().title.is_apeiria() {
+                                self.apeiria_background_movie(name);
+                            }
+                        }
                         // Movie.1(_, file): a moving background, played
                         // when the configuration has movies on. Not decoded
                         // yet: its first frame, the picture of the same
@@ -1750,6 +1757,15 @@ impl Host for Runtime {
                             if self.assets.game().title == Title::Nanairo
                                 && self.nanairo_background_movie(name) =>
                         {
+                            self.movie_unplayed = true;
+                        }
+                        // Movie.3 may wait for one that plays once.
+                        (1, [_, Value::Str(name)])
+                            if self.assets.game().title.is_apeiria()
+                                && self.apeiria_background_movie(name) =>
+                        {
+                            self.movie =
+                                (!self.movie_loops(name)).then(|| self.movie_stream_name(name));
                             self.movie_unplayed = true;
                         }
                         (1, [_, Value::Str(name)]) => {
@@ -1768,6 +1784,11 @@ impl Host for Runtime {
                             crate::games::nanairo::video::background_end(&mut self.scene.effects);
                         }
                         (3, []) if self.movie.is_some() => {
+                            if self.assets.game().title.is_apeiria() {
+                                crate::games::nanairo::video::background_end(
+                                    &mut self.scene.effects,
+                                );
+                            }
                             self.handled += 1;
                             self.pause = Some(Pause::Movie);
                             return Ok(Flow::Yield);
@@ -1782,6 +1803,20 @@ impl Host for Runtime {
                 }
                 if class == MOVIE {
                     match (sub, args.as_slice()) {
+                        // (1, name): a moving background of
+                        // ふゆから、くるる。, over and over with its sound,
+                        // until the close.
+                        (0, [Value::Int(1), Value::Str(name)])
+                            if title == Title::Fuyukuru && self.movie_playable(name) =>
+                        {
+                            crate::games::nanairo::video::background_begin(
+                                &mut self.scene.effects,
+                                name,
+                                true,
+                            );
+                            self.handled += 1;
+                            return Ok(Flow::Continue);
+                        }
                         // (0, name): set up a movie.
                         (0, [_, Value::Str(name)]) => {
                             self.movie = Some(name.clone());
@@ -1802,6 +1837,7 @@ impl Host for Runtime {
                         // Close.
                         (1, []) => {
                             self.movie = None;
+                            crate::games::nanairo::video::background_end(&mut self.scene.effects);
                             self.handled += 1;
                             return Ok(Flow::Continue);
                         }

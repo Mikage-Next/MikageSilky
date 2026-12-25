@@ -45,6 +45,8 @@ pub struct Panels {
     pub system: bool,
     /// The system window opening or closing.
     pub system_anim: Option<WindowAnim>,
+    /// Time its emblem has turned.
+    pub system_ms: u64,
     /// The strand of DNA in it (1014 subs 4 and 5).
     pub dna: Option<Dna>,
     /// The list of conclusions drawn into this background (992): cells
@@ -152,6 +154,10 @@ impl Panels {
         if let Some(a) = &mut self.system_anim {
             a.ms += ms;
             moved = true;
+        } else if self.system && self.dna.is_none() {
+            let step = self.system_ms / SYSTEM_STEP_MS;
+            self.system_ms += ms;
+            moved |= self.system_ms / SYSTEM_STEP_MS != step;
         }
         if let Some(a) = &mut self.board_anim {
             a.ms += ms;
@@ -204,6 +210,7 @@ impl Panels {
     fn settle(&mut self) {
         if self.dna.as_ref().is_some_and(Dna::gone) {
             self.dna = None;
+            self.system_ms = 0;
         }
         if let Some(a) = self.system_anim.filter(|a| a.done()) {
             if !a.opening {
@@ -388,6 +395,17 @@ pub const SYSTEM_PARTS: [((u32, u32, u32, u32), (i32, i32)); 3] = [
     ((1180, 430, 75, 87), (301, 281)),
     ((670, 760, 360, 16), (268, 368)),
 ];
+
+/// The emblem in the window, the second of [`SYSTEM_PARTS`], turns by a cell
+/// of its column of four at this step.
+pub const SYSTEM_STEP_MS: u64 = 100;
+pub const SYSTEM_EMBLEM: usize = 1;
+
+/// The cell of a picture that turns over `cells` cells, one each `step`:
+/// the first step draws the first cell once more.
+pub fn turning(ms: u64, step: u64, cells: u64) -> u32 {
+    ((ms / step).saturating_sub(1) % cells) as u32
+}
 
 /// Copies of a 512 x 512 picture, each at its spot for the count, scaled
 /// about its centre.

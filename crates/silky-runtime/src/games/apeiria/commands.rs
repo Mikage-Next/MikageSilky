@@ -443,6 +443,7 @@ impl Runtime {
                 let opening = c.sub == 1;
                 if opening {
                     scene.panels.system = true;
+                    scene.panels.system_ms = 0;
                 } else if !scene.panels.system {
                     return self.done();
                 }
@@ -1096,7 +1097,11 @@ impl Runtime {
                 }
             }
             // (count): "n new mails received".
-            (5, 1) => mail.get_or_insert_with(Mail::default).notice = Some(c.int(0)),
+            (5, 1) => {
+                let m = mail.get_or_insert_with(Mail::default);
+                m.notice = Some(c.int(0));
+                m.ms = 0;
+            }
             (6, 0) => {
                 if let Some(m) = mail {
                     m.notice = None;
@@ -1111,7 +1116,9 @@ impl Runtime {
             }
             // (mode): the panel holds the Apeiria system window.
             (7, 1) => {
-                mail.get_or_insert_with(Mail::default).system = Some(c.int(0));
+                let m = mail.get_or_insert_with(Mail::default);
+                m.system = Some(c.int(0));
+                m.ms = 0;
             }
             // (page): scrolls the open mail's text.
             (10, 1) => mail.get_or_insert_with(Mail::default).body_page = c.int(0),
