@@ -21,8 +21,6 @@ use crate::ui::{Button, Ui};
 use crate::Result;
 
 const SHEET: &str = "message_p.akb";
-/// Top left of the state rows on the sheet.
-const CELL: (u32, u32) = (480, 424);
 const TEXT_SIZE: f32 = 24.0;
 /// The glyph's baseline below the top of the label's line.
 const ASCENT: i32 = 21;
@@ -40,6 +38,10 @@ pub fn sound(title: Title) -> &'static str {
 /// What differs between the games.
 #[derive(Debug, PartialEq)]
 pub struct Bars {
+    /// Top left of the state rows on the sheet.
+    cell: (u32, u32),
+    /// Height of the message window below the choices.
+    window: i32,
     width: i32,
     height: i32,
     /// Space between two bars.
@@ -50,30 +52,51 @@ pub struct Bars {
     text_down: i32,
     /// Pixels the program counts for a full-width character of a label.
     counted: i32,
+    /// How far right of that estimate the label's letters are seen.
+    nudge: i32,
 }
 
 static APEIRIA: Bars = Bars {
+    cell: (480, 424),
+    window: 212,
     width: 537,
     height: 49,
     gap: 8,
     paged_top: 115,
     text_down: 11,
     counted: 26,
+    nudge: 0,
+};
+
+static KANOSEKA: Bars = Bars {
+    cell: (0, 450),
+    window: 225,
+    width: 690,
+    height: 70,
+    gap: 8,
+    paged_top: 56,
+    text_down: 23,
+    counted: 24,
+    nudge: 1,
 };
 
 static KOTONATSU: Bars = Bars {
+    cell: (480, 424),
+    window: 212,
     width: 780,
     height: 74,
     gap: 8,
     paged_top: 53,
     text_down: 25,
     counted: 24,
+    nudge: 0,
 };
 
 impl Bars {
     pub fn of(title: Title) -> &'static Self {
         match title {
             Title::Kotonatsu => &KOTONATSU,
+            Title::Kanoseka => &KANOSEKA,
             _ => &APEIRIA,
         }
     }
@@ -93,7 +116,7 @@ impl Bars {
         let first = if paged(count) {
             self.paged_top + self.pitch()
         } else {
-            (720 - 212 - self.pitch() * count as i32) / 2
+            (720 - self.window - self.pitch() * count as i32) / 2
         };
         let below = first + self.pitch() * range.len() as i32;
         let mut v: Vec<_> = range
@@ -130,7 +153,7 @@ impl Bars {
             .chars()
             .map(|c| if (c as u32) < 0x100 { 1 } else { 2 })
             .sum();
-        self.left() + (self.width - bytes / 2 * self.counted) / 2
+        self.left() + (self.width - bytes / 2 * self.counted) / 2 + self.nudge
     }
 
     pub fn draw(
@@ -156,7 +179,7 @@ impl Bars {
                 0
             };
             let (w, h) = (self.width as u32, self.height as u32);
-            let part = (CELL.0, CELL.1 + h * row, w, h);
+            let part = (self.cell.0, self.cell.1 + h * row, w, h);
             canvas.draw_part(&sheet, part, self.left(), top, false, alpha);
             if let Some(tr) = text {
                 let c = if on { 255 } else { 128 };
@@ -192,6 +215,7 @@ mod tests {
         let tops = |b: &Bars, n, p| b.tops(n, p).iter().map(|t| t.1).collect::<Vec<_>>();
         assert_eq!(tops(&KOTONATSU, 3, 0), [131, 213, 295]);
         assert_eq!(tops(&APEIRIA, 2, 0), [197, 254]);
+        assert_eq!(tops(&KANOSEKA, 2, 0), [169, 247]);
         // The first page of a long list has the bar below only.
         assert_eq!(tops(&KOTONATSU, 6, 0), [135, 217, 299, 381, 463]);
         assert_eq!(tops(&APEIRIA, 6, 1), [115, 172, 229]);

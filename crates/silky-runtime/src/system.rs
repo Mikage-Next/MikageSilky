@@ -251,6 +251,17 @@ impl Settings {
         } else {
             s.window_opacity = 0.6;
         }
+        if title == silky_format::game::Title::Kanoseka {
+            // 缶詰少女ノ終末世界's own defaults: a black window half
+            // transparent that stays in place, text speed 50 of 100 and
+            // the pause after stop marks.
+            s.window_color = [0.0; 3];
+            s.window_opacity = 0.5;
+            s.text_speed = 0.5;
+            s.punctuation_pause = true;
+            s.fixed_window = true;
+            s.tooltips = true;
+        }
         s
     }
 

@@ -8,7 +8,10 @@
 
 pub(crate) mod commands;
 pub mod omake;
+mod render;
 mod session;
 pub mod staff;
 pub mod tables;
 pub mod title;
+pub mod window;
+mod window_session;

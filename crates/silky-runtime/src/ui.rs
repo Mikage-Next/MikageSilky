@@ -241,8 +241,11 @@ pub struct Ui {
     /// 同級生 Remake: byte 4084 keeps the status plate up through the
     /// room's look mode.
     pub plate_keep: bool,
-    /// 景の海のアペイリア: the button ring is folded away.
+    /// 景の海のアペイリア: the button ring is folded away (and 缶詰少女ノ
+    /// 終末世界's row of buttons).
     pub ring_closed: bool,
+    /// 缶詰少女ノ終末世界: its message window.
+    pub window: crate::games::kanoseka::window::Window,
     /// 景の海のアペイリア: the button ring folds or unfolds on its own
     /// while the window fades; the window's drawing leaves it out.
     pub ring_turn: Option<crate::games::apeiria::ui::RingTurn>,
@@ -390,6 +393,10 @@ impl Ui {
 
     pub fn enabled(&self, b: Button) -> bool {
         match b {
+            // 缶詰少女ノ終末世界: a running skip leaves its own button only,
+            // and the backlog button waits for something to show.
+            Button::Bar(a) if crate::games::kanoseka::window::skip_greys(self, a) => false,
+            Button::Bar(bar::BACKLOG) if self.window.on => self.has_log,
             Button::Title(t) if self.locked_titles.contains(&t) => false,
             Button::Bar(a) if self.k1_bar.is_some() => self
                 .k1_bar
@@ -1050,6 +1057,8 @@ pub(crate) struct Ring {
     bars: &'static crate::games::apeiria::select::Bars,
     /// The balloons of its tooltips.
     help: &'static BalloonArt,
+    /// 缶詰少女ノ終末世界 has a row of buttons in place of the ring.
+    row: Option<crate::games::kanoseka::window::Buttons>,
 }
 
 impl Ring {
@@ -1069,8 +1078,16 @@ impl Ring {
     const WAIT_FRAME_MS: u64 = 200;
 
     fn load(assets: &Assets) -> Result<Self> {
+        let title = assets.game().title;
+        let row = (title == silky_format::game::Title::Kanoseka)
+            .then(|| crate::games::kanoseka::window::Buttons::load(assets))
+            .transpose()?;
         let mut buttons = Vec::new();
-        for a in area::parse(&assets.data("mes_o.area")?)? {
+        let areas = match row {
+            Some(_) => Vec::new(),
+            None => area::parse(&assets.data("mes_o.area")?)?,
+        };
+        for a in areas {
             match a.id {
                 0 => buttons.push((bar::RING, a, 0)),
                 1..=11 => buttons.push((bar_button(a.id - 1), a, a.id as u32 - 1)),
@@ -1083,12 +1100,13 @@ impl Ring {
                 _ => {}
             }
         }
-        let title = assets.game().title;
         Ok(Self {
+            row,
             buttons,
             bars: crate::games::apeiria::select::Bars::of(title),
             help: match title {
                 silky_format::game::Title::Kotonatsu => &HELP_KOTONATSU,
+                silky_format::game::Title::Kanoseka => &HELP_KANOSEKA,
                 _ => &HELP_APEIRIA,
             },
         })
@@ -1102,6 +1120,9 @@ impl Ring {
     }
 
     fn hit(&self, ui: &Ui, x: i32, y: i32) -> Option<Button> {
+        if let Some(row) = &self.row {
+            return row.hit(ui, x, y);
+        }
         self.shown(ui)
             .find(|(_, a, _)| a.contains(x, y))
             .map(|&(id, _, _)| Button::Bar(id))
@@ -1120,6 +1141,21 @@ impl Ring {
         ui: &Ui,
         text: Option<&TextRenderer>,
     ) -> Result<()> {
+        if let Some(row) = &self.row {
+            row.draw(canvas, assets, ui)?;
+            let hovered = row.hovered(ui);
+            if let (Some(tr), Some((id, area))) = (text, hovered) {
+                if let Some(line) = Self::help(id) {
+                    let sheet = assets.image("message_p.akb")?;
+                    let place = match id == bar::HIDE {
+                        true => BalloonPlace::Aside,
+                        false => BalloonPlace::Over,
+                    };
+                    draw_help_balloon(canvas, &sheet, self.help, line, area, place, tr);
+                }
+            }
+            return Ok(());
+        }
         let balls = assets.image("menu_p00.akb")?;
         let (x, y) = Self::POS;
         let n = Self::BALL;
@@ -1952,6 +1988,9 @@ struct BalloonArt {
     side_point: Option<(u32, u32, u32, u32)>,
     /// Letters 4 pixels smaller than their cells, bold, with a black edge.
     bold: bool,
+    /// Size of bold letters and how far below the usual place they sit.
+    size: f32,
+    down: f32,
 }
 
 const HELP_KIMATEN2: BalloonArt = BalloonArt {
@@ -1960,6 +1999,8 @@ const HELP_KIMATEN2: BalloonArt = BalloonArt {
     point: (140, 796, 30, 30),
     side_point: None,
     bold: false,
+    size: 12.0,
+    down: 0.0,
 };
 const HELP_FUYUKURU: BalloonArt = BalloonArt {
     sheet: (0, 744),
@@ -1967,6 +2008,8 @@ const HELP_FUYUKURU: BalloonArt = BalloonArt {
     point: (120, 804, 30, 30),
     side_point: None,
     bold: false,
+    size: 14.0,
+    down: 0.0,
 };
 const HELP_APEIRIA: BalloonArt = BalloonArt {
     sheet: (1190, 424),
@@ -1974,6 +2017,18 @@ const HELP_APEIRIA: BalloonArt = BalloonArt {
     point: (1220, 574, 30, 30),
     side_point: Some((1250, 544, 30, 30)),
     bold: true,
+    size: 14.0,
+    down: 0.0,
+};
+
+const HELP_KANOSEKA: BalloonArt = BalloonArt {
+    sheet: (690, 690),
+    step: 18,
+    point: (720, 840, 30, 30),
+    side_point: None,
+    bold: true,
+    size: 13.0,
+    down: -2.0,
 };
 
 const HELP_KOTONATSU: BalloonArt = BalloonArt {
@@ -1982,6 +2037,8 @@ const HELP_KOTONATSU: BalloonArt = BalloonArt {
     point: (1386, 470, 30, 30),
     side_point: Some((1416, 440, 30, 30)),
     bold: true,
+    size: 14.0,
+    down: 0.0,
 };
 
 const HELP_BUTTERFLY: BalloonArt = BalloonArt {
@@ -2146,8 +2203,7 @@ fn draw_help_balloon(
             let mut buf = [0; 4];
             let c1 = c.encode_utf8(&mut buf);
             if art.bold {
-                let size = (art.step - 4) as f32;
-                tr.draw_bold_outlined(canvas, c1, gx as f32, base, size, [255; 4]);
+                tr.draw_bold_outlined(canvas, c1, gx as f32, base + art.down, art.size, [255; 4]);
             } else {
                 tr.draw_outlined(
                     canvas,
@@ -2178,6 +2234,11 @@ impl Layout {
     /// selection or scene.
     pub fn jumps(&self) -> bool {
         self.kimaten2.is_some() || self.k1.is_some() || self.ring.is_some() || self.is_fuyukuru()
+    }
+
+    /// 缶詰少女ノ終末世界's row of window buttons.
+    pub(crate) fn window_row(&self) -> Option<&crate::games::kanoseka::window::Buttons> {
+        self.ring.as_ref().and_then(|r| r.row.as_ref())
     }
 
     /// Whether the window buttons are the ring of 景の海のアペイリア.
@@ -2529,7 +2590,10 @@ impl Layout {
         ui: &Ui,
     ) -> Result<()> {
         match (&self.ring, ui.ring_turn) {
-            (Some(r), Some(t)) if !ui.window_hidden => r.draw_turning(canvas, assets, ui, t),
+            (Some(r), Some(t)) if !ui.window_hidden => match &r.row {
+                Some(row) => row.draw_turning(canvas, assets, ui, t.open),
+                None => r.draw_turning(canvas, assets, ui, t),
+            },
             _ => Ok(()),
         }
     }

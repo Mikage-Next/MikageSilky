@@ -326,6 +326,7 @@ impl Session {
             k1_display: Default::default(),
         };
         s.restart()?;
+        s.kanoseka_window_sync();
         Ok(s)
     }
 
@@ -357,6 +358,7 @@ impl Session {
         self.settings_changed(old);
         self.rt.system_changed = false;
         self.k1_saves_set();
+        self.kanoseka_window_sync();
     }
 
     /// Records frames for a GPU compositor ([`crate::canvas::Op`]) instead
@@ -395,6 +397,7 @@ impl Session {
         self.rt.system_changed = true;
         self.rt.apply_volumes();
         self.renderer.window = (st.window_color, st.window_opacity);
+        self.kanoseka_window_sync();
         if let Some(language) = st.language.filter(|l| Some(*l) != old.language) {
             self.change_language(language);
         }
@@ -1163,6 +1166,11 @@ impl Session {
         if self.own_typing() {
             return crate::games::doujin::window::char_wait(st, c);
         }
+        if self.rt.assets.game().title == silky_format::game::Title::Kanoseka {
+            use crate::games::kanoseka::window;
+            let pause = st.punctuation_pause && window::pauses_after(c);
+            return window::char_ms(st.text_speed) + if pause { window::PAUSE_MS } else { 0 };
+        }
         let pause = st.punctuation_pause && is_pause_punctuation(c);
         st.char_ms() * if pause { 1 + PUNCTUATION_PAUSE } else { 1 }
     }
@@ -1442,7 +1450,7 @@ impl Session {
     /// Pointer moved to (x, y) in screen pixels.
     pub fn pointer_move(&mut self, x: i32, y: i32) {
         self.ui.pointer = (x, y);
-        if self.nanairo_pointer_move(x, y) {
+        if self.nanairo_pointer_move(x, y) || self.kanoseka_drag(y) {
             return;
         }
         // A bar of the music mode follows the pointer while held.
@@ -1625,6 +1633,7 @@ impl Session {
                 }
             }
         }
+        self.kanoseka_drag_start(x, y);
         self.press_down(x, y);
         Ok(())
     }
@@ -1824,7 +1833,8 @@ impl Session {
             }
             return Ok(());
         }
-        if std::mem::take(&mut self.press_done) {
+        if std::mem::take(&mut self.press_done) | self.kanoseka_drag_end() {
+            self.ui.pressed = None;
             return Ok(());
         }
         // Input waits for the extras' fade.
@@ -1978,6 +1988,7 @@ impl Session {
             Some(b) if !self.ui.enabled(b) => Ok(()),
             Some(b) => {
                 self.k1_press_sound(b);
+                self.kanoseka_press_sound(b);
                 self.douk_unlight(b);
                 self.press(b)
             }
@@ -1988,7 +1999,9 @@ impl Session {
                     Click::Used => return Ok(()),
                     Click::Pass => {}
                 }
-                if self.ui.auto || self.ui.skip {
+                if self.ui.auto && !self.ui.skip && self.kanoseka_click_keeps_auto() {
+                    self.advance()
+                } else if self.ui.auto || self.ui.skip {
                     self.ui.auto = false;
                     self.ui.skip = false;
                     self.skip_to_choice = false;
@@ -2817,6 +2830,9 @@ impl Session {
     pub fn arrow(&mut self, key: crate::games::apeiria::keys::Arrow) -> Result<Option<(i32, i32)>> {
         use crate::games::apeiria::keys::{self, Move};
         use crate::games::apeiria::omake;
+        if let Some(to) = self.kanoseka_arrow(key) {
+            return Ok(Some(to));
+        }
         if let Some(to) = self.k1_arrow(key) {
             return Ok(to);
         }
@@ -4284,6 +4300,7 @@ impl Session {
             }
             Button::Bar(id) if self.is_nanairo() => self.nanairo_press_bar(id)?,
             Button::Bar(bar::MENU) => self.toggle_side_menu(),
+            Button::Bar(bar::RING) if self.kanoseka_toggle_row() => {}
             Button::Bar(bar::RING) => {
                 self.ui.ring_closed = !self.ui.ring_closed;
                 if self.layout.is_kimaten1() {
@@ -4586,6 +4603,9 @@ impl Session {
         }
         if self.layout.is_kimaten2() || self.layout.is_doujin() {
             self.slide_bar(before);
+        }
+        if self.kanoseka_window_sync() {
+            self.frame = None;
         }
         self.tick_menu_anim();
         self.tick_screen_fx();

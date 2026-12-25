@@ -201,7 +201,7 @@ impl TextLayout {
             // 缶詰少女ノ終末世界: the same letters from x = 260, lines 36
             // apart.
             Title::Kanoseka => Self {
-                left: 260.0,
+                left: 261.0,
                 baseline: 553.0,
                 width: 30.0 * 28.0,
                 line: 36.0,
@@ -260,6 +260,10 @@ pub struct Renderer {
     /// なないろリンカネーション: how far its message window was dragged
     /// from its place.
     pub(crate) nanairo_shift: i32,
+    /// 缶詰少女ノ終末世界: how far its message window was dragged up.
+    pub(crate) kanoseka_shift: i32,
+    /// 缶詰少女ノ終末世界: the window's band, by colour and opacity.
+    pub(crate) kanoseka_band: Option<(([u8; 3], u32), Arc<Image>)>,
     /// Output pixels per game pixel, for text (see [`Canvas::present`]).
     pub scale: f32,
     /// Frames are recorded for a GPU compositor instead of drawn.
@@ -318,6 +322,8 @@ impl Renderer {
             tinted: HashMap::new(),
             window: ([0.0; 3], WINDOW_OPACITY as f32 / 255.0),
             nanairo_shift: 0,
+            kanoseka_shift: 0,
+            kanoseka_band: None,
             scale: 1.0,
             record: false,
             title: Title::Fuyukuru,
@@ -365,7 +371,7 @@ impl Renderer {
     }
 
     /// Body with its expression drawn on, cached.
-    fn character(
+    pub(crate) fn character(
         &mut self,
         assets: &mut Assets,
         body: &str,
@@ -454,11 +460,12 @@ impl Renderer {
         if scene.cover.is_some() {
             return;
         }
-        self.draw_text_at(canvas, scene, limit, scene.shake);
+        let (dx, dy) = scene.shake;
+        self.draw_text_at(canvas, scene, limit, (dx, dy + self.kanoseka_shift));
     }
 
     /// Draws one line of message text with the title's edge.
-    fn draw_edged(
+    pub(crate) fn draw_edged(
         &self,
         tr: &TextRenderer,
         canvas: &mut Canvas,
@@ -475,7 +482,7 @@ impl Renderer {
         }
     }
 
-    fn draw_text_at(
+    pub(crate) fn draw_text_at(
         &self,
         canvas: &mut Canvas,
         scene: &Scene,
@@ -972,6 +979,9 @@ impl Renderer {
             let (dx, top) = if self.title == Title::Kotonatsu {
                 let (dx, _) = crate::games::apeiria::characters::place(*slot, &c.body, s);
                 (dx, crate::games::kotonatsu::window::top(&c.body, s))
+            } else if self.title == Title::Kanoseka {
+                let (dx, _) = crate::games::apeiria::characters::place(*slot, &c.body, s);
+                (dx, crate::games::kanoseka::window::top(&c.body, s))
             } else if self.title.is_apeiria() {
                 crate::games::apeiria::characters::place(*slot, &c.body, s)
             } else if self.title.is_butterfly() {
@@ -1330,6 +1340,8 @@ impl Renderer {
             if let (Some((name, x, y)), Some(tr)) = (window::name_row(name), &self.text) {
                 self.draw_edged(tr, &mut canvas, name, x, y, self.text_layout.size);
             }
+        } else if scene.text.is_some() && window && self.title == Title::Kanoseka {
+            self.kanoseka_window(&mut canvas, scene, assets, text)?;
         } else if scene.text.is_some() && window {
             let parts = assets.image("message_p.akb")?;
             let (color, opacity) = self.window;
