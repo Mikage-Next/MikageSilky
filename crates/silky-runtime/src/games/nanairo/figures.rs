@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::games::apeiria::anim::{Key, Look, Sprite, Stage, Step, TICK_MS};
+use crate::games::apeiria::anim::{Key, Look, Sprite, Stage, Step};
 use crate::games::apeiria::effects::User;
 
 use super::effects::{scaled, Fx};
@@ -351,6 +351,7 @@ pub fn release(st: &mut Stage, factor: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::games::apeiria::anim::TICK_MS;
 
     #[test]
     fn hop_goes_up_by_halves_and_comes_back() {

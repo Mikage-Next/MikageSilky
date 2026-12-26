@@ -115,7 +115,7 @@ impl TextLayout {
             // バタフライシーカー: the text box of the executable (27 cells
             // of 28 pixels, lines 40 apart), bold with a black edge; not
             // compared under Wine yet.
-            Title::ButterflySeeker => Self {
+            Title::ButterflySeeker | Title::ChaosNightmare => Self {
                 left: butterflyseeker::window::TEXT_LEFT,
                 baseline: butterflyseeker::window::TEXT_BASELINE,
                 width: butterflyseeker::window::TEXT_WIDTH,
@@ -172,19 +172,45 @@ impl TextLayout {
                 edge: TextEdge::Outline,
                 cells: true,
             },
-            // Measured under Wine: glyphs about 24 pixels tall every 28.3
-            // pixels (Font.0(28, 28) sets 28-pixel cells) from x = 152
-            // (the full-width space that starts most lines ends at 180),
-            // lines 41 apart. The line length is not measured yet.
+            // Measured under Wine: glyphs about 24 pixels tall in 28-pixel
+            // cells (Font.0(28, 28)) from x = 152 (the full-width space
+            // that starts most lines ends at 180), lines 42 apart, 30 cells
+            // to a line and closing marks past that. Messages of four lines
+            // have smaller cells (see `sized`).
             Title::Apeiria | Title::Casablanca => Self {
                 left: 152.0,
-                baseline: 601.0,
-                width: 26.0 * 28.3,
-                line: 41.0,
+                baseline: 598.0,
+                width: 30.0 * 28.0,
+                line: 42.0,
                 size: 24.0,
-                wide_advance: 28.3 / 24.0,
+                wide_advance: 28.0 / 24.0,
                 edge: TextEdge::Outline,
-                cells: false,
+                cells: true,
+            },
+            // 言の葉舞い散る夏の風鈴: 景の海のアペイリア's text box with cells
+            // of 28 pixels and lines 40 apart, as its scripts set; the first
+            // line's glyphs are on rows 576..598 under Wine.
+            Title::Kotonatsu => Self {
+                left: 152.0,
+                baseline: 596.0,
+                width: 30.0 * 28.0,
+                line: 40.0,
+                size: 24.0,
+                wide_advance: 28.0 / 24.0,
+                edge: TextEdge::Outline,
+                cells: true,
+            },
+            // 缶詰少女ノ終末世界: the same letters from x = 260, lines 36
+            // apart.
+            Title::Kanoseka => Self {
+                left: 261.0,
+                baseline: 553.0,
+                width: 30.0 * 28.0,
+                line: 36.0,
+                size: 24.0,
+                wide_advance: 28.0 / 24.0,
+                edge: TextEdge::Outline,
+                cells: true,
             },
             // Measured on PC screenshots of the Chinese patch and under
             // Wine: 24 pixel glyphs every 28 pixels from x = 180, lines 36
@@ -204,6 +230,26 @@ impl TextLayout {
     }
 }
 
+impl TextLayout {
+    /// The layout with the cells and line distance a message is set in.
+    fn sized(self, cell: Option<(i32, i32)>) -> Self {
+        let Some((cell, line)) = cell else {
+            return self;
+        };
+        let usual = self.size * self.wide_advance;
+        let size = self.size * cell as f32 / usual;
+        Self {
+            baseline: self.baseline - (usual - cell as f32) * TEXT_RISE,
+            line: line as f32,
+            size,
+            ..self
+        }
+    }
+}
+
+/// How much higher the letters stand per pixel their cell is smaller.
+const TEXT_RISE: f32 = 2.4;
+
 pub struct Renderer {
     pub(crate) text: Option<TextRenderer>,
     language: Language,
@@ -216,6 +262,10 @@ pub struct Renderer {
     /// なないろリンカネーション: how far its message window was dragged
     /// from its place.
     pub(crate) nanairo_shift: i32,
+    /// 缶詰少女ノ終末世界: how far its message window was dragged up.
+    pub(crate) kanoseka_shift: i32,
+    /// 缶詰少女ノ終末世界: the window's band, by colour and opacity.
+    pub(crate) kanoseka_band: Option<(([u8; 3], u32), Arc<Image>)>,
     /// Output pixels per game pixel, for text (see [`Canvas::present`]).
     pub scale: f32,
     /// Frames are recorded for a GPU compositor instead of drawn.
@@ -246,6 +296,12 @@ pub struct Renderer {
     rules: std::collections::HashMap<(u32, i32, i32), Option<Arc<Vec<u8>>>>,
     /// Pictures with their opacity scaled, by name and opacity.
     pub(crate) faded: HashMap<(String, u8), Arc<Image>>,
+    /// 言の葉舞い散る夏の風鈴: the pages of text drawn.
+    pub(crate) libretto: crate::games::kotonatsu::libretto::Pictures,
+    /// 言の葉舞い散る夏の風鈴: the two pictures of `Game.2014`, put together.
+    pub(crate) sequence: [Option<std::sync::Arc<silky_format::akb::Image>>; 2],
+    /// 景の海のアペイリア: the shaking copy of the picture, once made.
+    pub(crate) ghost: Option<(crate::games::apeiria::shake::Ghost, Arc<Image>)>,
     /// 景の海のアペイリア: pictures its effects made.
     pub(crate) effects: crate::games::apeiria::effects::Drawn,
     /// 同級生 Remake: its bitmap fonts, loaded with the first message.
@@ -268,6 +324,8 @@ impl Renderer {
             tinted: HashMap::new(),
             window: ([0.0; 3], WINDOW_OPACITY as f32 / 255.0),
             nanairo_shift: 0,
+            kanoseka_shift: 0,
+            kanoseka_band: None,
             scale: 1.0,
             record: false,
             title: Title::Fuyukuru,
@@ -283,6 +341,9 @@ impl Renderer {
             holo: None,
             rules: std::collections::HashMap::new(),
             faded: HashMap::new(),
+            ghost: None,
+            libretto: Default::default(),
+            sequence: Default::default(),
             effects: Default::default(),
             douk_font: None,
             bs_window: None,
@@ -312,7 +373,7 @@ impl Renderer {
     }
 
     /// Body with its expression drawn on, cached.
-    fn character(
+    pub(crate) fn character(
         &mut self,
         assets: &mut Assets,
         body: &str,
@@ -345,6 +406,10 @@ impl Renderer {
         } else {
             let mut canvas = Canvas::from_rgba(body.width, body.height, body.rgba.clone());
             let faces = usize::from(face.is_some());
+            // These programs give the pixels the top's colour and keep the
+            // body's alpha: on a see-through body the face shows as faintly.
+            let keep_alpha =
+                self.title.is_apeiria() || self.title.is_butterfly() || self.title == Title::Doujin;
             for (i, top) in tops.into_iter().enumerate() {
                 let rows = (i < faces && self.title == Title::Nanairo)
                     .then(|| nanairo::stage::face_rows(assets, top))
@@ -352,7 +417,7 @@ impl Renderer {
                 let top = assets.image(top)?;
                 if let Some(rows) = rows {
                     nanairo::stage::put_face(&mut canvas.rgba, canvas.width, &top, rows);
-                } else if i >= faces && self.title == Title::Doujin {
+                } else if keep_alpha && (i >= faces || self.title != Title::Doujin) {
                     crate::games::doujin::window::overlay_keep_alpha(&mut canvas, &top);
                 } else {
                     overlay_rgba(&mut canvas, &top);
@@ -406,21 +471,29 @@ impl Renderer {
         if scene.cover.is_some() {
             return;
         }
-        self.draw_text_at(canvas, scene, limit, scene.shake);
+        let (dx, dy) = scene.shake;
+        self.draw_text_at(canvas, scene, limit, (dx, dy + self.kanoseka_shift));
     }
 
     /// Draws one line of message text with the title's edge.
-    fn draw_edged(&self, tr: &TextRenderer, canvas: &mut Canvas, line: &str, x: f32, y: f32) {
-        let l = self.text_layout;
+    pub(crate) fn draw_edged(
+        &self,
+        tr: &TextRenderer,
+        canvas: &mut Canvas,
+        line: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+    ) {
         let white = [255, 255, 255, 255];
-        match l.edge {
-            TextEdge::Soft => tr.draw_line(canvas, line, x, y, l.size, white),
-            TextEdge::Drop => tr.draw_dropped(canvas, line, x, y, l.size, white),
-            TextEdge::Outline => tr.draw_bold_outlined(canvas, line, x, y, l.size, white),
+        match self.text_layout.edge {
+            TextEdge::Soft => tr.draw_line(canvas, line, x, y, size, white),
+            TextEdge::Drop => tr.draw_dropped(canvas, line, x, y, size, white),
+            TextEdge::Outline => tr.draw_bold_outlined(canvas, line, x, y, size, white),
         }
     }
 
-    fn draw_text_at(
+    pub(crate) fn draw_text_at(
         &self,
         canvas: &mut Canvas,
         scene: &Scene,
@@ -434,7 +507,7 @@ impl Renderer {
         let (Some(text), Some(tr)) = (&scene.text, &self.text) else {
             return;
         };
-        let l = self.text_layout;
+        let l = self.text_layout.sized(scene.text_cell);
         let (plain, rubies) = silky_vm::split_ruby(text);
         let mut left = limit.unwrap_or(usize::MAX);
         // Each line with the number of plain characters before it (a line
@@ -442,8 +515,8 @@ impl Renderer {
         let mut lines = Vec::new();
         let mut at = 0;
         for para in plain.split('\n') {
-            let wrapped = if self.title == Title::ButterflySeeker {
-                butterflyseeker::window::wrap(para, |c| tr.advance(c, l.size))
+            let wrapped = if self.title.is_butterfly() || self.title.is_apeiria() {
+                butterflyseeker::window::wrap(para, l.width, |c| tr.advance(c, l.size))
             } else {
                 tr.wrap(para, l.size, l.width)
             };
@@ -463,7 +536,7 @@ impl Renderer {
             let shown: String = line.chars().take(left).collect();
             let y = l.baseline + l.line * i as f32 + shift.1 as f32;
             let x = l.left + shift.0 as f32;
-            self.draw_edged(tr, canvas, &shown, x, y);
+            self.draw_edged(tr, canvas, &shown, x, y, l.size);
             // A ruby starts above its text, at half the size, once that
             // text is shown; the script centres it with spaces.
             for (at, ruby) in &rubies {
@@ -625,6 +698,47 @@ impl Renderer {
         }
     }
 
+    /// Titles whose backgrounds may be films (`Movie.0`, `Movie.1`).
+    fn plays_films(&self) -> bool {
+        matches!(self.title, Title::Nanairo | Title::Fuyukuru) || self.title.is_apeiria()
+    }
+
+    /// Keeps the background as composed so far for the effects made from
+    /// it (缶詰少女ノ終末世界), while one is up.
+    fn keep_layer0(&mut self, canvas: &Canvas, scene: &Scene) {
+        let wanted = scene
+            .effects
+            .sprites
+            .iter()
+            .any(|s| matches!(s.look, crate::games::apeiria::anim::Look::Kano(_)));
+        if !wanted {
+            return;
+        }
+        let key = format!(
+            "{:?}{:?}{}{:?}{:?}",
+            scene.background,
+            scene.background_offset,
+            scene.background_zoom,
+            scene.overlays,
+            scene.anime
+        );
+        if self.effects.kano.key() != key {
+            let c = canvas.rasterize();
+            let image = Image {
+                width: c.width,
+                height: c.height,
+                rgba: c.rgba,
+            };
+            self.effects.kano.layer0 = Some((key, Arc::new(image)));
+        }
+    }
+
+    /// Sprite layers the script loads pictures into without showing them:
+    /// the work surfaces of 缶詰少女ノ終末世界's effects.
+    fn layer_hidden(&self, id: i32) -> bool {
+        self.title == Title::Kanoseka && (2..=7).contains(&id)
+    }
+
     /// Whether a sprite layer lies under the standing characters:
     /// なないろリンカネーション shows its backgrounds and pictures in sprite
     /// 2, below the figures.
@@ -665,6 +779,9 @@ impl Renderer {
     /// characters. Kept by the session so that an E-mote frame only
     /// redraws what lies above it.
     pub fn render_under(&mut self, scene: &Scene, assets: &mut Assets) -> Result<Canvas> {
+        if let Some(slide) = &scene.slide {
+            return self.render_slide(scene, slide, assets);
+        }
         let mut canvas = self.canvas();
         if let (None, Some(town)) = (&scene.background, &scene.town) {
             town.draw(&mut canvas, assets, self.language)?;
@@ -672,8 +789,20 @@ impl Renderer {
         // 景の海のアペイリア: a voice line's new event picture comes in over
         // the old one, drawn below.
         let (shown_bg, shown_overlays) = crate::games::apeiria::vo::picture_under(scene);
-        if let Some(bg) = shown_bg {
-            let img = assets.image(bg)?;
+        // Some films have no still among the pictures.
+        let film =
+            self.plays_films() && crate::games::nanairo::video::background_up(&scene.effects);
+        if let Some(bg) = shown_bg
+            .as_deref()
+            .filter(|bg| !film || assets.image(bg).is_ok())
+        {
+            let mut img = assets.image(bg)?;
+            // The game copies the picture without its opacity.
+            if self.title.is_apeiria() && img.rgba.chunks_exact(4).any(|p| p[3] != 255) {
+                let mut whole = (*img).clone();
+                whole.rgba.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                img = Arc::new(whole);
+            }
             let (w, h) = self.size();
             let x = (w as i32 - img.width as i32) / 2 + scene.background_offset.0;
             let y = (h as i32 - img.height as i32) / 2 + scene.background_offset.1;
@@ -784,17 +913,8 @@ impl Renderer {
                 canvas.draw_part(&sheet, part, NOTE_CELL_AT.0, NOTE_CELL_AT.1, false, 255);
                 if let Some(tr) = self.text.as_ref() {
                     tr.with_wide_advance(1.0, |tr| {
-                        let lines: Vec<String> = text
-                            .split("\\n")
-                            .flat_map(|l| {
-                                let w = tr.wrap(l, 14.0, 276.0);
-                                if w.is_empty() {
-                                    vec![String::new()]
-                                } else {
-                                    w
-                                }
-                            })
-                            .collect();
+                        let text = text.replace("\\n", "\n");
+                        let lines = crate::games::apeiria::mail::body_lines(&text, NOTE_COLUMNS);
                         let (_, vh) = NOTE_VIEW;
                         let height = 20 + 16 * lines.len() as i32;
                         let mut scroll = page.max(&0) * vh;
@@ -820,6 +940,12 @@ impl Renderer {
                 }
             }
         }
+        // 景の海のアペイリア: the mail list drawn into the background.
+        if let Some((rows, checked)) = &scene.panels.mail_rows {
+            crate::games::apeiria::mail_select::draw_list(&mut canvas, assets, rows, *checked)?;
+        }
+        // 景の海のアペイリア: the shaking copy of the picture.
+        self.draw_ghost(&mut canvas, scene, assets)?;
         // 景の海のアペイリア: what a dropped slide left in the background.
         if self.title.is_apeiria() {
             self.draw_slides(&mut canvas, &scene.panels, assets, true)?;
@@ -854,13 +980,31 @@ impl Renderer {
                 canvas.draw(&img, 0, 0, true);
             }
         }
+        // 景の海のアペイリア: the swarms and their smoke.
+        if self.title.is_apeiria() {
+            self.draw_swarm(&mut canvas, &scene.panels, assets)?;
+        }
         // なないろリンカネーション: the glow behind the figures.
-        if self.title == Title::Nanairo && !scene.effects.sprites.is_empty() {
+        if self.plays_films() && !scene.effects.sprites.is_empty() {
+            let nanairo = self.title == Title::Nanairo;
             self.effects
                 .draw_where(&mut canvas, &scene.effects, assets, |s| {
-                    crate::games::nanairo::figures::is_under(s)
+                    (nanairo && crate::games::nanairo::figures::is_under(s))
                         || crate::games::nanairo::video::is_background(s)
                 });
+        }
+        // 言の葉舞い散る夏の風鈴: speed lines and petals behind them.
+        if self.title == Title::Kotonatsu && !scene.effects.sprites.is_empty() {
+            use crate::games::kotonatsu::effects::CHARACTERS;
+            self.effects
+                .draw_where(&mut canvas, &scene.effects, assets, |s| s.z < CHARACTERS);
+        }
+        // 缶詰少女ノ終末世界: what the effects do to the background.
+        if self.title == Title::Kanoseka && !scene.effects.sprites.is_empty() {
+            use crate::games::kanoseka::effects::CHARACTERS;
+            self.keep_layer0(&canvas, scene);
+            self.effects
+                .draw_where(&mut canvas, &scene.effects, assets, |s| s.z < CHARACTERS);
         }
         let mut chars: Vec<_> = scene.characters.iter().collect();
         chars.sort_by_key(|(slot, _)| scene.figures.depth(**slot).unwrap_or(slot_layout(**slot).1));
@@ -883,17 +1027,57 @@ impl Renderer {
             };
             let s = c.scale as f32 / 100.0;
             let jolt = scene.jolts.get(slot).copied().unwrap_or_default();
-            let (dx, top) = if self.title.is_apeiria() {
+            let (dx, top) = if self.title == Title::Kotonatsu {
+                let (dx, _) = crate::games::apeiria::characters::place(*slot, &c.body, s);
+                (dx, crate::games::kotonatsu::window::top(&c.body, s))
+            } else if self.title == Title::Kanoseka {
+                let (dx, _) = crate::games::apeiria::characters::place(*slot, &c.body, s);
+                (dx, crate::games::kanoseka::window::top(&c.body, s))
+            } else if self.title.is_apeiria() {
                 crate::games::apeiria::characters::place(*slot, &c.body, s)
-            } else if self.title == Title::ButterflySeeker {
-                crate::games::butterflyseeker::figures::place(*slot, &c.body, c.scale)
+            } else if self.title.is_butterfly() {
+                let last = if self.title == Title::ButterflySeeker {
+                    b'i'
+                } else {
+                    b'j'
+                };
+                crate::games::butterflyseeker::figures::place(*slot, &c.body, c.scale, last)
             } else {
                 (slot_layout(*slot).0, 300.0 - 700.0 * s)
             };
             let x = self.size().0 as f32 / 2.0 + dx - img.width as f32 * s / 2.0
                 + (c.offset.0 + jolt.0) as f32;
             let y = top + (c.offset.1 + jolt.1) as f32;
+            if self.title == Title::Kotonatsu {
+                use crate::games::kotonatsu::effects::{lift_of, pulse_of};
+                let y = y + lift_of(scene, *slot);
+                if let Some(((sx, sy), (ax, ay))) = pulse_of(scene, *slot, &c.body) {
+                    // Scaled about a point of the canvas, from where the
+                    // unscaled canvas would be.
+                    let x0 = x - img.width as f32 / 2.0 * (1.0 - s) + ax * (1.0 - sx);
+                    let y0 = y + ay * (1.0 - sy);
+                    let (w, h) = (img.width as f32 * sx, img.height as f32 * sy);
+                    let corners = [[x0, y0], [x0 + w, y0], [x0, y0 + h]];
+                    let part = (0, 0, img.width, img.height);
+                    canvas.draw_sprite(Some(&img), part, corners, [255; 4], false);
+                } else {
+                    canvas.draw_scaled(&img, x, y, s);
+                }
+                continue;
+            }
             canvas.draw_scaled(&img, x, y, s);
+        }
+        if let Some((slot, c)) = &scene.white {
+            let img = assets.image(&c.body)?;
+            let s = c.scale as f32 / 100.0;
+            let (dx, top) = crate::games::apeiria::characters::place(*slot, &c.body, s);
+            let (w, h) = (img.width as f32 * s, img.height as f32 * s);
+            let x = self.size().0 as f32 / 2.0 + dx - w / 2.0 + c.offset.0 as f32;
+            let y = top + c.offset.1 as f32;
+            let corners = [[x, y], [x + w, y], [x, y + h]];
+            let part = (0, 0, img.width, img.height);
+            let color = [255, 255, 255, c.alpha.clamp(0, 255) as u8];
+            canvas.draw_sprite(Some(&img), part, corners, color, true);
         }
         if self.title.is_apeiria() {
             self.apeiria_vo_picture(&mut canvas, scene, assets)?;
@@ -1019,7 +1203,7 @@ impl Renderer {
         );
 
         for (id, name) in &scene.layers {
-            if self.layer_under_characters(*id) {
+            if self.layer_under_characters(*id) || self.layer_hidden(*id) {
                 continue;
             }
             draw_layer(&mut canvas, scene, assets, *id, name)?;
@@ -1031,13 +1215,20 @@ impl Renderer {
         if !scene.effects.sprites.is_empty() {
             let k1 = self.title == Title::Kimaten1;
             let nanairo = self.title == Title::Nanairo;
+            let films = self.plays_films();
+            let koto = self.title == Title::Kotonatsu;
+            let kano = self.title == Title::Kanoseka;
             self.effects
                 .draw_where(&mut canvas, &scene.effects, assets, |s| {
-                    !(k1 && kimaten1::fx::is_low(s))
-                        && !(nanairo
-                            && (crate::games::nanairo::figures::is_under(s)
-                                || crate::games::nanairo::video::is_background(s)))
+                    !(koto && s.z < crate::games::kotonatsu::effects::CHARACTERS)
+                        && !(kano && s.z < crate::games::kanoseka::effects::CHARACTERS)
+                        && !(k1 && kimaten1::fx::is_low(s))
+                        && !(nanairo && crate::games::nanairo::figures::is_under(s))
+                        && !(films && crate::games::nanairo::video::is_background(s))
                 });
+        }
+        if let Some(l) = &scene.koto.libretto {
+            self.draw_libretto(&mut canvas, l, &scene.effects, assets)?;
         }
         if scene.snow {
             self.snow
@@ -1156,14 +1347,15 @@ impl Renderer {
             kimaten1::window::draw_band(&mut canvas, &parts, rgb, alpha);
             if text {
                 self.draw_text_at(&mut canvas, scene, None, (0, 0));
-                // The speaker's name is a line of its own above the text.
-                if let (Some(name), Some(tr)) = (&scene.speaker_name, &self.text) {
-                    let l = self.text_layout;
-                    let y = l.baseline - l.line;
-                    self.draw_edged(tr, &mut canvas, name, l.left, y);
-                }
             }
-        } else if scene.text.is_some() && window && self.title == Title::ButterflySeeker {
+            // The speaker's name is a line of its own above the text; it is
+            // there before the text runs.
+            if let (Some(name), Some(tr)) = (&scene.speaker_name, &self.text) {
+                let l = self.text_layout;
+                let y = l.baseline - l.line;
+                self.draw_edged(tr, &mut canvas, name, l.left, y, l.size);
+            }
+        } else if scene.text.is_some() && window && self.title.is_butterfly() {
             use butterflyseeker::window;
             let parts = assets.image(window::SHEET)?;
             let (color, opacity) = self.window;
@@ -1194,13 +1386,15 @@ impl Renderer {
             }
             if text {
                 self.draw_text_at(&mut canvas, scene, None, (0, 0));
-                // The speaker's name is a row of its own above the speech.
-                let name = scene.speaker_name.as_deref();
-                if let (Some((name, x, y)), Some(tr)) = (window::name_row(name), &self.text) {
-                    let (dx, dy) = scene.shake;
-                    self.draw_edged(tr, &mut canvas, name, x + dx as f32, y + dy as f32);
-                }
             }
+            // The speaker's name is a row of its own above the speech; it
+            // is there before the speech runs.
+            let name = scene.speaker_name.as_deref();
+            if let (Some((name, x, y)), Some(tr)) = (window::name_row(name), &self.text) {
+                self.draw_edged(tr, &mut canvas, name, x, y, self.text_layout.size);
+            }
+        } else if scene.text.is_some() && window && self.title == Title::Kanoseka {
+            self.kanoseka_window(&mut canvas, scene, assets, text)?;
         } else if scene.text.is_some() && window {
             let parts = assets.image("message_p.akb")?;
             let (color, opacity) = self.window;
@@ -1221,14 +1415,23 @@ impl Renderer {
                         face.as_deref(),
                         scene.portrait_cheeks.as_deref(),
                     )?;
-                    let (x, y, s) = crate::games::apeiria::characters::PORTRAIT;
-                    let crop = crate::games::apeiria::characters::portrait_window(body);
+                    let ((x, y, s), crop) = if self.title == Title::Kotonatsu {
+                        use crate::games::kotonatsu::window;
+                        (window::PORTRAIT, window::portrait_window(body))
+                    } else {
+                        use crate::games::apeiria::characters;
+                        (characters::PORTRAIT, characters::portrait_window(body))
+                    };
                     let img = crate::games::apeiria::holo::cut(&img, crop, 255);
                     canvas.draw_scaled(&img, x, y, s);
                 }
                 // The plate makes room for a portrait from when one is set
                 // (Game.10 subs 6 and 13) until it goes (sub 11).
-                let plate_x = if scene.portrait.is_some() { 210 } else { 47 };
+                let plate_x = match (&scene.portrait, self.title) {
+                    (None, _) => 47,
+                    (_, Title::Kotonatsu) => crate::games::kotonatsu::window::PLATE_ASIDE,
+                    _ => 210,
+                };
                 if let Some(name) = &scene.speaker_name {
                     self.apeiria_name_plate(&mut canvas, &parts, name, rgb, alpha, plate_x);
                 }
@@ -1274,19 +1477,17 @@ impl Renderer {
             if text {
                 // Shaken with the rest below.
                 self.draw_text_at(&mut canvas, scene, None, (0, 0));
-                if let (Title::Doujin, Some(name), Some(tr)) =
-                    (self.title, &scene.speaker_name, &self.text)
-                {
-                    use crate::games::doujin::window::{NAME_BASELINE, NAME_LEFT, NAME_SIZE};
-                    let white = [255, 255, 255, 255];
-                    let (x, y, z) = (NAME_LEFT, NAME_BASELINE, NAME_SIZE);
-                    match self.text_layout.edge {
-                        TextEdge::Soft => tr.draw_line(&mut canvas, name, x, y, z, white),
-                        TextEdge::Drop => tr.draw_dropped(&mut canvas, name, x, y, z, white),
-                        TextEdge::Outline => {
-                            tr.draw_bold_outlined(&mut canvas, name, x, y, z, white)
-                        }
-                    }
+            }
+            if let (Title::Doujin, Some(name), Some(tr)) =
+                (self.title, &scene.speaker_name, &self.text)
+            {
+                use crate::games::doujin::window::{NAME_BASELINE, NAME_LEFT, NAME_SIZE};
+                let white = [255, 255, 255, 255];
+                let (x, y, z) = (NAME_LEFT, NAME_BASELINE, NAME_SIZE);
+                match self.text_layout.edge {
+                    TextEdge::Soft => tr.draw_line(&mut canvas, name, x, y, z, white),
+                    TextEdge::Drop => tr.draw_dropped(&mut canvas, name, x, y, z, white),
+                    TextEdge::Outline => tr.draw_bold_outlined(&mut canvas, name, x, y, z, white),
                 }
             }
         }
@@ -1302,8 +1503,18 @@ impl Renderer {
             let img = assets.image(name)?;
             canvas.draw(&img, 0, 0, false);
         }
+        if let Some(seq) = &scene.koto.sequence {
+            self.draw_sequence(&mut canvas, seq, &scene.effects, assets)?;
+        }
         if scene.shake != (0, 0) {
             canvas.shift(scene.shake.0, scene.shake.1);
+        }
+        // 言の葉舞い散る夏の風鈴: the staff roll is a panel over it all.
+        if let Some(roll) = &scene.ending {
+            roll.draw(&mut canvas, assets)?;
+        }
+        if let Some(roll) = &scene.kano_ending {
+            roll.draw(&mut canvas, assets)?;
         }
         Ok(canvas)
     }
@@ -1518,6 +1729,16 @@ mod tests {
         c.draw_zoomed(&Arc::new(img), 0.0, 0.0, 2.0);
         assert_eq!((c.rgba[0], c.rgba[12]), (0, 200));
         assert!(c.rgba[4] > 0 && c.rgba[4] < 200);
+    }
+
+    #[test]
+    fn a_message_of_small_cells_has_smaller_letters_closer_together() {
+        let l = TextLayout::for_title(Title::Apeiria, Language::Japanese);
+        let usual = l.sized(Some((28, 42)));
+        assert!((usual.size - 24.0).abs() < 0.01 && (usual.baseline - l.baseline).abs() < 0.01);
+        let small = l.sized(Some((26, 37)));
+        assert!((small.size * small.wide_advance - 26.0).abs() < 0.01);
+        assert!(small.line == 37.0 && small.baseline < l.baseline);
     }
 
     #[test]

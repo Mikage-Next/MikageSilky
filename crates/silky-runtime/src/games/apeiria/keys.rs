@@ -28,6 +28,8 @@ pub enum Move {
     To(i32),
     /// Music mode: scroll the list one row down.
     ScrollDown,
+    /// Music mode: put the pointer on the volume's knob.
+    Knob,
     /// A picture over the whole screen: the previous or next one.
     Picture {
         next: bool,
@@ -42,6 +44,9 @@ fn id(group: i32, k: i32) -> i32 {
 /// The move from button `at` (original ids, -1 for none). `on` says
 /// whether cell `i` holds something that can be opened.
 pub fn arrow(kind: Extras, o: &Omake, at: i32, key: Arrow, on: &dyn Fn(i32) -> bool) -> Move {
+    if let Some(own) = &o.t.look.own {
+        return (own.keys)(kind, o, at, key, on);
+    }
     if let Some(v) = &o.view {
         if v.picture.is_some() {
             return match key {
@@ -50,14 +55,50 @@ pub fn arrow(kind: Extras, o: &Omake, at: i32, key: Arrow, on: &dyn Fn(i32) -> b
                 _ => Move::Stay,
             };
         }
-        return grid(at, key, on).map_or(Move::Stay, |to| Move::To(from_view(to)));
+        // With one page of pictures there are no arrows: down from the
+        // last row goes to back.
+        let one_page = own_one_page(o);
+        return grid(at, key, on).map_or(Move::Stay, |to| {
+            let to = if one_page && key == Arrow::Down && to == 0x100 {
+                0x300
+            } else {
+                to
+            };
+            Move::To(from_view(to))
+        });
     }
+    let own = o.t.look.own_input;
     let to = match kind {
-        Extras::Gallery => cg(at, key, on, &o.t.cg.keys, true),
+        // 言の葉舞い散る夏の風鈴's CG mode goes up and down its tabs one by
+        // one and leaves a row by the first tab, as its scene mode does.
+        Extras::Gallery => cg(at, key, on, &o.t.cg.keys, !own).map(|to| match (own, at, key) {
+            (true, 0xa00..=0xa02, Arrow::Up) => (at - 1).max(0xa00),
+            (true, 0xa00..=0xa01, Arrow::Down) => at + 1,
+            _ => to,
+        }),
         Extras::Scenes => cg(at, key, on, &o.t.scene.keys, false),
+        Extras::Music if own => return own_music(at, key),
         Extras::Music => return music(at, key),
     };
     to.map_or(Move::Stay, Move::To)
+}
+
+fn own_one_page(o: &Omake) -> bool {
+    o.t.look.own_input && o.view.is_some_and(|v| omake::view_pages(o.t, v.entry) == 1)
+}
+
+/// 言の葉舞い散る夏の風鈴's music mode: the volume and the scroll thumb are
+/// reached from the down arrow.
+fn own_music(at: i32, key: Arrow) -> Move {
+    let to = Move::To;
+    match (key, at) {
+        (Arrow::Up, 0x102) => to(0x101),
+        (Arrow::Up, 0x200) => Move::Stay,
+        (Arrow::Down, 0x101) => to(0x200),
+        (Arrow::Left, 0x200) => Move::Stay,
+        (Arrow::Right, 0x300) => to(7),
+        _ => music(at, key),
+    }
 }
 
 /// CG mode and scene mode: a grid of three columns and up to four rows, the pages and arrows to its right, the tabs to its left.
@@ -183,7 +224,7 @@ fn music(at: i32, key: Arrow) -> Move {
 }
 
 /// The session's ids of a CG entry's grid, from the original's.
-fn from_view(id: i32) -> i32 {
+pub(crate) fn from_view(id: i32) -> i32 {
     match id {
         0x100 => ids::VIEW_PREVIOUS,
         0x101 => ids::VIEW_NEXT,

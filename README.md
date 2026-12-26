@@ -1,84 +1,82 @@
-> [!WARNING]
-> Work in progress. Four games run; other Silky Engine games are untested.
-
 # silky-rs
 
-English | [简体中文](README.zh-CN.md)
+[![CI](https://github.com/itsCheney/silky-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/itsCheney/silky-rs/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/itsCheney/silky-rs)](https://github.com/itsCheney/silky-rs/releases/latest)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
-This is MikageSilky, the fork of [silky-rs](https://github.com/itsCheney/silky-rs) used by Mikage. On top of upstream it reads fan translation folders (`kimaten2_chs`: GBK scripts and redrawn name plates, chosen as a language) and adds `crates/silky-mobile`, the C interface for the iOS app; the `mikage` branch follows upstream `main`.
+**English** | [简体中文](README.zh-CN.md)
 
-A cross-platform reimplementation of the Silky's engine (the "Silky Engine" used by SILKY'S PLUS and elf titles from 2014 on), written in Rust. It reads the original game files; you need your own copy of the game. Engine behaviour is taken from the game files and, where needed, from the engine executable, which the runtime itself never loads.
+This is MikageSilky, the fork of [silky-rs](https://github.com/itsCheney/silky-rs) used by Mikage. On top of upstream it reads fan translation folders (`kimaten2_chs`: GBK scripts and redrawn name plates, chosen as a language), plays E-mote with MikageMotion, and adds `crates/mikage-silky`, the C interface for the iOS app; the `mikage` branch follows upstream `main`.
 
-## Status
+A cross-platform reimplementation, in Rust, of the Silky's engine (the "Silky Engine" used by SILKY'S PLUS and elf titles from 2014 on).
 
-| Game | What works | Main gaps |
-| --- | --- | --- |
-| ふゆから、くるる。 (2026 international build 1.0.1.0) | All scripts and images decode; every route plays to its ending in English and both Chinese; title, message window, selections, saves, backlog, settings, extras, movies and the effects read from the executable | English text metrics and selection placement not compared with the game; a few effect timings are approximate |
-| きまぐれテンプテーション (Japanese build with the official update 1.04) | Title, message window and button bar, action menu, investigation, evidence and option lists, map, notebook, notices, E-mote models (companion, standing, CG and voice-timed), effects, CG, scene and music modes, Anne viewer, staff roll | Effects of `Game.1001` and `1002` are not compared with the original; a few details of the screens are guessed (see the page); headless, `K1_ROUTE` reaches every ending |
-| きまぐれテンプテーション2 (2024 Japanese build, patch 1.02) | Story text, interface, action menu and map, costume screen, notebook and collection, extras, E-mote models, H mode (compared with the game, censor mosaic included) | Investigations need the right answers at selections when run headless |
-| 先輩が私の妄想にドージンする (Japanese build 1.0.1.0) | Story text to an ending headless; movies with the optional `ffmpeg` feature ([docs/running.md](docs/running.md#movies-in-asf-files-optional)) | Interface, own commands and the opening scene's movie not yet |
-| 景の海のアペイリア (Japanese build with the official update) | All scripts decode and the story runs to its end; title, message window, selections, ruby, the in-game screens (αMAIL, DNA PC, battle gauges), attack and spell effects, the animations of the pictures over the scene, the mail forward screen, CG, scene and music modes; the routes traced against the game match its engine calls to their endings | Only one effect compared frame by frame with the game; the others follow the executable's code |
-| 景の海のアペイリア ～カサブランカの騎士～ (Japanese build 1.0.0.0) | Both routes and the last chapter run to the ending; the Apeiria screens and effects, the new wipes and attack kind 18, CG, scene and music modes; the opening's engine calls match the game's, apart from a name and voice call it repeats | A few screens still differ from the game (deduction board wipe, CG page on return); effects not compared frame by frame |
-| なないろリンカネーション (2014 Japanese build) | Title to ending: title menu with its unlocks, message window with its buttons, keys and window menu, standing characters, face window, event pictures and effects, calendar, movies, CG, scene and music modes, ending overlay, staff roll | Layer movie pictures and some effect layers follow the executable and are not compared with the game; no route traced to its end; window menu not tried on Windows or macOS |
-| バタフライシーカー (Japanese build with the official update 1.0.1.0) | Title screen, opening movie and the story through chapter 1: backgrounds, event pictures, standing characters, portraits, name plates and text | Search select screens (the run stops at the first), puzzles, staff roll and several overlays not yet; message text and portrait positions not measured; not checked under Wine |
-| 同級生 Remake (Steam, English and Chinese) | Title, the hero's room, the hours dial, the walking maps with map jump and place labels, conversations and selections, the flag list with its jump, the menu's slide, name entry with keys and paste, character picker, save and load with comments, hint bars in the GDI font, backlog, settings, the extras (album, memory reel, music, comments) | Other place screens; marked selection options, the settings screen's fade-in and the new keyboard input not yet compared with the game; the GDI font is the frontend's TrueType face standing in for SimHei |
-| Other Silky Engine games | Not tested; they run on the shared engine and the common commands | Each game adds its own engine commands, which are reported until added (see [docs/adding-a-game.md](docs/adding-a-game.md)) |
+**Status:** work in progress. Twelve games run, some more completely than others; see [docs/games.md](docs/games.md). Other Silky Engine games are untested.
 
-Desktop: Windows first; macOS and Linux build and pass the tests in CI. Android and iOS apps are built too; Android was tried in an emulator, neither on real devices yet ([docs/mobile.md](docs/mobile.md)). Details per game are in [docs/games.md](docs/games.md), shared engine features in [docs/features.md](docs/features.md).
+## Screenshots
 
-## Getting started
+<table>
+  <tr><th colspan="2">ふゆから、くるる。</th></tr>
+  <tr><td><img src="docs/screenshots/fuyukuru-title.webp" width="400" alt="Title screen (English)"></td><td><img src="docs/screenshots/fuyukuru-scene.webp" width="400" alt="A line of the story (English)"></td></tr>
+  <tr><td align="center">Title screen (English)</td><td align="center">A line of the story (English)</td></tr>
+  <tr><th colspan="2">バタフライシーカー</th></tr>
+  <tr><td><img src="docs/screenshots/butterflyseeker-title.webp" width="400" alt="Title screen"></td><td><img src="docs/screenshots/butterflyseeker-scene.webp" width="400" alt="Two characters and text"></td></tr>
+  <tr><td align="center">Title screen</td><td align="center">Two characters and text</td></tr>
+  <tr><th colspan="2">言の葉舞い散る夏の風鈴</th></tr>
+  <tr><td><img src="docs/screenshots/kotonatsu-title.webp" width="400" alt="Title screen"></td><td><img src="docs/screenshots/kotonatsu-scene.webp" width="400" alt="Message window and button ring"></td></tr>
+  <tr><td align="center">Title screen</td><td align="center">Message window and button ring</td></tr>
+  <tr><th colspan="2">景の海のアペイリア</th></tr>
+  <tr><td><img src="docs/screenshots/apeiria-title.webp" width="400" alt="Title screen"></td><td><img src="docs/screenshots/apeiria-mail.webp" width="400" alt="The αMAIL screen"></td></tr>
+  <tr><td align="center">Title screen</td><td align="center">The αMAIL screen</td></tr>
+</table>
 
-Builds for Windows, macOS, Linux, Android and iOS are on the [releases page](https://github.com/itsCheney/silky-rs/releases). To build from source you need Rust 1.85 or newer.
+The games belong to their makers and are not part of this repository.
+
+## Play
+
+You need your own copy of the game. Get silky-rs from the [releases](https://github.com/itsCheney/silky-rs/releases).
+
+- **Windows, macOS, Linux:** run `silky-player <game folder>`. A disc image (`.iso`) opens directly too. `--lang zh-hans` picks Simplified Chinese where the game has it.
+- **Android 8.0+ (arm64):** install the APK and add your game in the app.
+- **iOS and iPadOS 15+:** the IPA is unsigned; install it with AltStore, Sideloadly, TrollStore or your own developer account.
+
+The mobile apps have not been tried on real devices yet; see [docs/mobile.md](docs/mobile.md).
+
+| Key | Action |
+| --- | --- |
+| Click, Enter, Space | Go on |
+| Hold Ctrl | Skip |
+| Right click | Hide the message window, or close a screen |
+| Mouse wheel up | Backlog |
+| Escape | Close a screen or end a movie |
+
+## Build
+
+Rust 1.88 or newer. Linux also needs the ALSA headers (`libasound2-dev`).
 
 ```sh
-cargo build --release
+git clone --recursive https://github.com/itsCheney/silky-rs
+cd silky-rs
 cargo run --release -p silky-player -- <game folder>
-cargo run --release -p silky-player -- <game folder> --lang zh-hans
 ```
 
-Click, Enter or Space goes on, right click hides the message window, the mouse wheel opens the backlog, Escape closes a screen. Fonts, saves and other options are in [docs/running.md](docs/running.md); the inspection tool and headless runner in [docs/cli.md](docs/cli.md).
+Run `cargo test --workspace` before committing.
 
 ## Docs
 
-- [Games](docs/games.md): how far each game runs and what is left.
-- [Engine](docs/engine.md): what the games share and what each adds, and how sure each part is.
-- [Engine builds](docs/builds/README.md): the program builds checked and how their engines differ.
-- [Game commands](docs/game-commands.md): each game's own engine commands.
-- [Features](docs/features.md): file formats, VM, renderer and engine screens shared by all games.
-- [Adding a game](docs/adding-a-game.md).
-- [Running](docs/running.md): the desktop player, fonts, saves and the GPU or software renderer.
-- [Android and iOS](docs/mobile.md): installing the apps, adding games, touch, building.
-- [Command line](docs/cli.md): `silky-tool` and `silky-run`.
-- [Traces](docs/trace.md): engine calls of a run, compared with the original program or another run.
-- [Third-party references](THIRD_PARTY.md).
+- [Games](docs/games.md), [running](docs/running.md), [Android and iOS](docs/mobile.md)
+- [Engine](docs/engine.md), [engine builds](docs/builds/README.md), [game commands](docs/game-commands.md)
+- [Adding a game](docs/adding-a-game.md), [command line tools](docs/cli.md), [traces](docs/trace.md)
 
-## Layout
+## Rules
 
-| Crate | What it is |
-| --- | --- |
-| `silky-format` | File formats. No platform code. |
-| `silky-vm` | Byte code interpreter. Engine functions are handed to a host. |
-| `silky-runtime` | Engine functions on a scene model, the renderer and the engine screens; each game's own part in `games/`. No platform code. `Session` takes input and gives frames. |
-| `silky-tool` | Command line tool to inspect a game folder. |
-| `silky-run` | Headless runner: logs engine calls, or saves frames as PNG; writes and compares traces. |
-| `silky-trace` | Trace files of engine calls and the diff of two traces. Nothing in the runtime depends on it. |
-| `silky-player` | Desktop player (winit, wgpu); its window is also a library for the mobile app. |
-| `silky-mobile` | Android and iOS app: a game list, then the player, driven by touch. |
+- Game data never goes into the repository: no scripts, sound, programs or dumps, and no pictures other than the screenshots in `docs/screenshots/`. Tests use small files built in code.
+- The runtime never runs the game's program. It only reads it as data, for the few games that keep text or tables there. Copy protection is out of scope.
+- Unknown opcodes and engine functions are reported with their arguments, never treated as success.
 
-Before committing, run `cargo test --workspace`.
-
-## Rules for this project
-
-- Game data never goes into the repository: no images, scripts, sound, executables or dumps. Tests use small files built in code.
-- The runtime never needs or loads the executable, and copy protection is out of scope.
-- Unknown opcodes and engine functions are reported with their arguments. They are never treated as success just to keep a script going.
-
-## Credits
+## Credits and licence
 
 The archive, LZSS, AKB and VSD layouts follow [GARbro](https://github.com/morkt/GARbro) (MIT). The script opcode table started from TesterTesterov's [mesScriptAsseAndDisassembler](https://github.com/TesterTesterov/mesScriptAsseAndDisassembler). See [THIRD_PARTY.md](THIRD_PARTY.md).
 
-## License
-
 GPL-3.0-or-later. See [LICENSE](LICENSE). E-mote is played by [MikageMotion](https://github.com/Mikage-Next/MikageMotion), also GPL-3.0-or-later. `crates/silky-runtime/src/emote/draws.rs` (adapted from [siglus_rs](https://github.com/xmoezzz/siglus_rs)) is MPL-2.0.
 
-The license gives no rights to the original games, their programs, pictures, sound or scripts.
+The licence gives no rights to the original games, their programs, pictures, sound or scripts.

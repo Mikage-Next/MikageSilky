@@ -12,6 +12,7 @@ use silky_format::akb::Image;
 use super::gdi;
 use crate::assets::Assets;
 use crate::render::Canvas;
+use crate::text::Face;
 use crate::Result;
 
 /// Top of the window: the band and the frame are each 350 rows of the sheet
@@ -246,16 +247,16 @@ pub struct Font {
 
 /// The TrueType faces the frontend gave, for characters missing from
 /// `font_zen.map`.
-static FALLBACK: OnceLock<Vec<fontdue::Font>> = OnceLock::new();
+static FALLBACK: OnceLock<Vec<Arc<Face>>> = OnceLock::new();
 
 /// The faces the frontend gave, if any.
-pub(super) fn faces() -> Option<&'static [fontdue::Font]> {
+pub(super) fn faces() -> Option<&'static [Arc<Face>]> {
     FALLBACK.get().map(Vec::as_slice)
 }
 
 /// Sets the faces used for characters the bitmap font lacks (the first
 /// call wins). Without it such characters are skipped.
-pub fn set_fallback(fonts: &[fontdue::Font]) {
+pub fn set_fallback(fonts: &[Arc<Face>]) {
     if !fonts.is_empty() {
         let _ = FALLBACK.set(fonts.to_vec());
     }
@@ -320,7 +321,7 @@ impl Font {
         cache
             .entry(c)
             .or_insert_with(|| {
-                let face = faces.iter().find(|f| f.lookup_glyph_index(c) != 0)?;
+                let face = faces.iter().find(|f| f.has(c))?;
                 let (m, mask) = face.rasterize(c, FALLBACK_SIZE);
                 let n = GLYPH_H as i32;
                 let mut cells = [0u8, 0xff, 0x80].map(|v| Image {
@@ -558,9 +559,8 @@ mod tests {
         let Ok(data) = std::fs::read(path) else {
             return;
         };
-        let face =
-            fontdue::Font::from_bytes(data.as_slice(), fontdue::FontSettings::default()).unwrap();
-        set_fallback(&[face]);
+        let face = Face::read(&data).unwrap();
+        set_fallback(&[Arc::new(face)]);
         let sheet = || {
             Sheet::new(
                 Arc::new(Image {

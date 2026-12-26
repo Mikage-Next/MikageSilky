@@ -187,9 +187,14 @@ pub enum Look {
     /// `source` scrolled up by `rows` pixel rows, the rows leaving at the
     /// top coming back in at the bottom.
     Roll { source: Box<Look>, rows: i32 },
+    /// The shape (alpha) of `source` in one colour.
+    Painted { source: Box<Look>, colour: [u8; 3] },
     /// `source` in blocks of `block` pixels, each the average of its
     /// pixels, from the top left.
     Mosaic { source: Box<Look>, block: u32 },
+    /// A picture of 缶詰少女ノ終末世界's effects (see
+    /// [`crate::games::kanoseka::looks`]).
+    Kano(Box<crate::games::kanoseka::looks::KanoLook>),
     /// White (RGB) bars (left, top, width, height) on nothing, a screen
     /// big.
     Bars { bars: Vec<[i32; 4]> },

@@ -1,7 +1,7 @@
 //! ふゆから、くるる。's own `Game` commands and the engine calls it makes
 //! that need nothing here. Each is described in `docs/game-commands.md`.
 
-use silky_vm::{Flow, Vm};
+use silky_vm::Flow;
 
 use crate::games::Call;
 use crate::host::{FollowUp, Runtime};
@@ -37,11 +37,7 @@ const UI: i32 = 26;
 impl Runtime {
     /// ふゆから、くるる。's own `Game` commands. `None` for the others,
     /// which go on to the common set.
-    pub(crate) fn fuyukuru_game(
-        &mut self,
-        vm: &mut Vm,
-        c: &Call,
-    ) -> Option<silky_vm::Result<Flow>> {
+    pub(crate) fn fuyukuru_game(&mut self, c: &Call) -> Option<silky_vm::Result<Flow>> {
         let scene = &mut self.scene;
         match (c.command, c.sub, c.args.len()) {
             (cmd::RULE_FADE_OUT, rule, 2) => {
@@ -122,6 +118,14 @@ impl Runtime {
                 self.then = Some(FollowUp::EndFlash { frames: 6, rule: 0 });
                 return Some(Ok(self.transition(4, Some(0))));
             }
+            // Scene start marker and scene end: they end a running jump of
+            // the bar's jump button.
+            (crate::games::cmd::PORTRAIT, 4 | 5, 0) => {
+                if self.jump_scene_skip {
+                    self.jump_scene_skip = false;
+                    self.jump_stopped = true;
+                }
+            }
             // "char_swing" (time, pixels, across, slot): the character
             // swings out by the pixels (sideways if `across` is 1, else up
             // and down) over the time in frames, to the other side over
@@ -148,17 +152,12 @@ impl Runtime {
                 ));
             }
             // Nothing to do here:
-            // - 10.4 ends the scene when the original's "skip scenes"
-            //   setting is on, and 10.5 turns that setting off; the
-            //   setting is not offered.
             // - 12.7 and 961.1 reset engine tables at the start.
             // - 116 shows a picture again after a save is loaded (this
             //   runtime keeps the scene in the save); 1 takes it away.
             // - 1003 sets up the original's message window text.
-            // - 1006.11 clears a list of animations no script adds to;
-            //   it returns 0.
-            (10, 4 | 5, 0) | (12, 7, 0) | (961, 1, 1) | (116, 1, 0) | (1003, _, _) => {}
-            (1006, 11, 0) => vm.push(0),
+            // - 1006.11 clears a list of animations no script adds to.
+            (12, 7, 0) | (961, 1, 1) | (116, 1, 0) | (1003, _, _) | (1006, 11, 0) => {}
             _ => return None,
         }
         self.done()

@@ -19,7 +19,8 @@ use silky_format::area::{self, Area};
 
 use crate::assets::Assets;
 use crate::render::Canvas;
-use crate::ui::{bar, Button, Ui};
+use crate::text::TextRenderer;
+use crate::ui::{bar, bar_active, bar_button, bar_help, draw_bar_balloon, Button, Ui};
 use crate::Result;
 
 /// Sheet of the window and its buttons.
@@ -143,7 +144,7 @@ const WAIT_ORIGIN: [(u32, u32); 2] = [(1300, 207), (1370, 207)];
 
 /// Button cells: 55 x 48, four state rows from y = 551 (normal, hover,
 /// pressed, disabled). Buttons 0 to 10 sit in a row from x = 720; the
-/// title button (11) and the window move handle (12) are the last two
+/// notebook button (11) and the window move handle (12) are the last two
 /// columns, in that order. The hide cross (13) is a 31 x 32 cell from
 /// (1435, 551), rows 32 apart.
 const CELL: (u32, u32) = (55, 48);
@@ -161,11 +162,11 @@ fn column(id: i32) -> u32 {
     }
 }
 
-/// Length of the title icon's blink (5 steps of 400 ms) in milliseconds.
+/// Length of the notebook icon's blink (5 steps of 400 ms) in milliseconds.
 pub const BLINK_MS: u64 = 2000;
 const BLINK_STEP_MS: u64 = 400;
 
-/// The look of the title icon `elapsed` milliseconds into the blink of
+/// The look of the notebook icon `elapsed` milliseconds into the blink of
 /// `Game.10.15`: pressed (2) for the first step, then normal (0) and
 /// pressed again, five steps in all; `None` after that.
 pub fn blink_state(elapsed: u64) -> Option<u32> {
@@ -182,6 +183,14 @@ pub fn blink_state(elapsed: u64) -> Option<u32> {
 pub struct Bar {
     /// (bar id, click area on screen).
     buttons: Vec<(i32, Area)>,
+}
+
+/// The button with area id `id`: some do other things than elsewhere.
+fn button(id: i32) -> i32 {
+    match id {
+        11 => bar::NOTEBOOK,
+        id => bar_button(id),
+    }
 }
 
 impl Bar {
@@ -206,19 +215,21 @@ impl Bar {
         self.buttons
             .iter()
             .find(|(id, a)| *id != 12 && a.contains(x, y))
-            .map(|&(id, _)| Button::Bar(id))
+            .map(|&(id, _)| Button::Bar(button(id)))
     }
 
-    pub fn draw(&self, canvas: &mut Canvas, assets: &mut Assets, ui: &Ui) -> Result<()> {
+    /// `help` draws the tooltips, where they are on.
+    pub fn draw(
+        &self,
+        canvas: &mut Canvas,
+        assets: &mut Assets,
+        ui: &Ui,
+        help: Option<&TextRenderer>,
+    ) -> Result<()> {
         let sheet = assets.image(SHEET)?;
         for &(id, a) in &self.buttons {
-            let b = Button::Bar(id);
-            let active = match id {
-                bar::AUTO => ui.auto,
-                bar::SKIP => ui.skip,
-                bar::VOICE => ui.loop_voice,
-                _ => false,
-            };
+            let b = Button::Bar(button(id));
+            let active = bar_active(ui, button(id));
             let mut state = ui.state(b, ui.enabled(b), active) as u32;
             if let (11, Some(t)) = (id, ui.bs_blink) {
                 if let Some(blink) = blink_state(ui.clock.saturating_sub(t)) {
@@ -235,6 +246,15 @@ impl Bar {
         }
         if ui.waiting {
             draw_wait(canvas, &sheet, ui);
+        }
+        let hover = self
+            .buttons
+            .iter()
+            .find(|(id, _)| *id != 12 && ui.hover == Some(Button::Bar(button(*id))));
+        if let (Some(tr), Some(&(id, area))) = (help, hover) {
+            if let Some(line) = bar_help(button(id)) {
+                draw_bar_balloon(canvas, &sheet, line, area, id == 13, tr);
+            }
         }
         Ok(())
     }
@@ -257,13 +277,14 @@ fn draw_wait(canvas: &mut Canvas, sheet: &Arc<Image>, ui: &Ui) {
 /// Breaks a paragraph into lines the way the executable does: a character
 /// is set while the pen is short of the right edge of the box; a closing
 /// mark may still hang past it, two at the most, and any other character
-/// starts the next line. `advance` is the width of one character.
-pub fn wrap(para: &str, advance: impl Fn(char) -> f32) -> Vec<String> {
+/// starts the next line. `width` is that of the box, `advance` the width of
+/// one character.
+pub fn wrap(para: &str, width: f32, advance: impl Fn(char) -> f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
     let (mut pen, mut hung) = (0.0, 0);
     for c in para.chars() {
-        if pen >= TEXT_WIDTH - 0.01 {
+        if pen >= width - 0.01 {
             if hung < HANGING_MAX && HANGING.contains(c) {
                 hung += 1;
             } else {
@@ -294,17 +315,17 @@ mod tests {
     #[test]
     fn a_line_holds_27_cells_and_two_hanging_marks() {
         let text: String = "あ".repeat(27) + "。」" + "い";
-        let lines = wrap(&text, cell);
+        let lines = wrap(&text, TEXT_WIDTH, cell);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].chars().count(), 29);
         assert_eq!(lines[1], "い");
         // A third mark, or any other character, starts the next line.
-        let lines = wrap(&("あ".repeat(27) + "。。。"), cell);
+        let lines = wrap(&("あ".repeat(27) + "。。。"), TEXT_WIDTH, cell);
         assert_eq!(lines[1], "。");
-        let lines = wrap(&("あ".repeat(28)), cell);
+        let lines = wrap(&("あ".repeat(28)), TEXT_WIDTH, cell);
         assert_eq!(lines[1], "あ");
         // Half-width letters take half a cell.
-        let lines = wrap(&("a".repeat(54) + "b"), cell);
+        let lines = wrap(&("a".repeat(54) + "b"), TEXT_WIDTH, cell);
         assert_eq!(lines[0].len(), 54);
     }
 

@@ -159,6 +159,29 @@ pub struct Emote {
 }
 
 impl Scene {
+    /// 景の海のアペイリア: the background picture is filled with a colour.
+    /// The pictures laid into it go with it; a new background brings the
+    /// picture back.
+    pub fn blank_background(&mut self, colour: u32) {
+        self.panels
+            .paint(crate::games::apeiria::panels::Paint::Fill(colour));
+        self.overlays.clear();
+    }
+
+    /// 景の海のアペイリア: keeps a copy of the background as it is now.
+    pub fn set_screen_aside(&mut self) {
+        self.panels.set_aside = Some((self.panels.painted.clone(), self.overlays.clone()));
+    }
+
+    /// 景の海のアペイリア: the background as it was set aside, unless a new
+    /// one came since.
+    pub fn put_screen_back(&mut self) {
+        if let Some((painted, overlays)) = self.panels.set_aside.take() {
+            self.panels.painted = painted;
+            self.overlays = overlays;
+        }
+    }
+
     /// The corner of the picture in sprite layer `layer` that is drawn at
     /// the screen's top left.
     pub fn layer_offset(&self, layer: i32) -> (i32, i32) {
@@ -230,6 +253,12 @@ pub struct Scene {
     pub speaker_hero: bool,
     /// Music playing, by channel, so a loaded save can start it again.
     pub music: BTreeMap<i32, String>,
+    /// 言の葉舞い散る夏の風鈴: the staff roll, while it runs.
+    #[serde(skip)]
+    pub ending: Option<crate::games::kotonatsu::staff::Roll>,
+    /// 缶詰少女ノ終末世界: its staff roll, while it runs.
+    #[serde(skip)]
+    pub kano_ending: Option<crate::games::kanoseka::staff::Roll>,
     /// Screen covered by a colour (0xRRGGBB) after a fade out.
     pub cover: Option<u32>,
     /// Colour (0xRRGGBB) and opacity laid over the pictures by sprite 6,
@@ -325,10 +354,29 @@ pub struct Scene {
     /// [`crate::games::kimaten1::effects`]). Not saved.
     #[serde(skip)]
     pub k1fx: crate::games::kimaten1::effects::Fx,
+    /// 景の海のアペイリア: characters sliding in or out of the side slots
+    /// (see [`crate::games::apeiria::slide`]). Not saved.
+    #[serde(skip)]
+    pub slide: Option<crate::games::apeiria::slide::Slide>,
+    /// 景の海のアペイリア: the white picture over a character that comes or
+    /// goes, added to what lies below, by slot. Not saved.
+    #[serde(skip)]
+    pub white: Option<(i32, Character)>,
+    /// 言の葉舞い散る夏の風鈴: the effects and the pages of text that stay
+    /// up.
+    #[serde(default)]
+    pub koto: crate::games::kotonatsu::effects::Kept,
+    /// 缶詰少女ノ終末世界: the effects that stay up.
+    #[serde(default)]
+    pub kano: crate::games::kanoseka::effects::Kept,
     /// Screen shake offset in pixels.
     pub shake: (i32, i32),
     /// Current message text.
     pub text: Option<String>,
+    /// Cell size and line distance of the message, where the script sets
+    /// them (景の海のアペイリア).
+    #[serde(default)]
+    pub text_cell: Option<(i32, i32)>,
     /// Characters jumping or shaking now: pixels by slot (command 13,
     /// sub 7). Not saved.
     #[serde(skip)]
@@ -345,10 +393,17 @@ pub struct Scene {
     /// (ふゆから、くるる。, command 993).
     #[serde(default)]
     pub quake: Option<i32>,
-    /// Screen shaking through these offsets, a step a frame, until stopped
-    /// (景の海のアペイリア, command 993).
+    /// The copy of [`Scene::quake_ghost`] going through these offsets, a
+    /// step a frame, until stopped (景の海のアペイリア, command 993).
     #[serde(default)]
     pub quake_steps: Option<Vec<(i32, i32)>>,
+    /// 景の海のアペイリア: the copy of the picture that shakes over it
+    /// while [`Scene::quake_steps`] runs (command 993, sub 2).
+    #[serde(default)]
+    pub quake_ghost: Option<crate::games::apeiria::shake::Ghost>,
+    /// Where that copy is now. Not saved.
+    #[serde(skip)]
+    pub quake_at: (i32, i32),
     /// 景の海のアペイリア: the pictures of a voice line coming in over the
     /// old ones (command 1007). Not saved.
     #[serde(skip)]

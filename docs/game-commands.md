@@ -6,7 +6,7 @@ The commands of native class 29 (`Game`) that silky-rs carries out. A call is wr
 
 ## Common set
 
-Commands of ふゆから、くるる。 general enough to try on a game not known yet (`games/mod.rs`). きまぐれテンプテーション2 uses 11, 12, 20, 30 to 32 and 110 from it.
+Commands of ふゆから、くるる。 general enough to try on a game not known yet (`games/mod.rs`). きまぐれテンプテーション2 uses 11, 12, 20, 30 to 32 and 110 from it, きまぐれテンプテーション 11, 12 and 13.
 
 | Call | Returns | Does | Source |
 | --- | --- | --- | --- |
@@ -125,7 +125,7 @@ Commands of ふゆから、くるる。 general enough to try on a game not know
 | `51(mode)` | 0, 1, 2 | Costume screen; mode 1 adds 次へ (answers 2) | Read |
 | `42` | button, or -1 | Action menu from bytes 0 to 6 | Compared |
 | `43(voice set, back, which map)` | place | Map | Compared |
-| `49` | | H mode screen | Read |
+| `49` | | Interactive scene screen | Read |
 
 ## なないろリンカネーション
 
@@ -238,3 +238,77 @@ Accepted with nothing to do: `13.18`, `993` apart from `993.1`, `1003`, `961.1`,
 | `10008` | | Redraw: nothing to do, the runtime draws every frame | Read |
 
 Engine calls with their own meaning here: `Save.2`, `Save.4`, `Save.5` and `Save.6` keep and give back records of the script's string variables (see [games/butterflyseeker.md](games/butterflyseeker.md)). `BackLog.0` to `BackLog.2`, `MesWnd.1`, `Font.0`, `Font.1`, `OneMes.0`, `OneMes.2` and `Ui.2` to `Ui.4` do nothing, and so does `MesWnd.3` when no line is waiting.
+
+### バタフライシーカー ～カオスナイトメア～
+
+The fan disc uses the commands above and adds these (`games/butterflyseeker/commands.rs`, only for this game). See [games/chaosnightmare.md](games/chaosnightmare.md).
+
+| Call | Returns | Does | Source |
+| --- | --- | --- | --- |
+| `20.6`, `20.8` | | Third kind of search select: create, destroy. Nothing to do | Read |
+| `20.7(question)` | 6 when the key is complete, 7 skip, else the option picked | Judges each pick at once | Read |
+| `21.3(a, b, c)`, `21.5` | | Swap puzzle c: set up, destroy | Read |
+| `21.4(n)` | 1 right or 解決, 0 wrong, 2 skip | The sentence is filled already; keywords are dragged onto brackets to swap, 確定 checks them all | Read |
+| `21.6(a, b, c)`, `21.8` | | Find puzzle c: set up, destroy | Read |
+| `21.7(n)` | The number of the word found, 4 解決, 5 skip | Words hidden in the text are clicked | Read |
+| `25(n)` | | Tutorial screen n, 0 to 5 here | Read |
+| `990(n)` | As above | The disc's own pictures and one strip, 149 s; n is not used | Read |
+| `1002.3` | | `bg20c.akb`, then `bg20.akb`, slide across at twice their size, 640 frames; waits | Read |
+| `1002.4(direction, name)` | | One picture slides, to the right (0) or to the left; 640 frames; waits | Read |
+
+## 景の海のアペイリア
+
+Its commands (`games/apeiria/commands.rs`) are described with the screens that use them on [its page](games/apeiria.md). The disc [～カサブランカの騎士～](games/casablanca.md) runs on the same module, and its page lists what differs.
+
+## 同級生 Remake
+
+This game numbers its commands its own way (`games/doukyuusei/commands.rs`), so it takes only `12` from the common set. They are described with the screens that use them on [its page](games/doukyuusei.md).
+
+## 言の葉舞い散る夏の風鈴
+
+This game runs 景の海のアペイリア's commands (`games/apeiria/commands.rs`, described on [its page](games/apeiria.md)). The ones below are its own or differ (`games/kotonatsu/`, and `games/apeiria/commands.rs` for `961` and `993`). See [games/kotonatsu.md](games/kotonatsu.md).
+
+| Call | Returns | Does | Source |
+| --- | --- | --- | --- |
+| `10.14` | | Takes the portrait away at once | Read |
+| `30` to `32` | As Apeiria's | CG, scene and music modes, with this game's places | Read |
+| `40.0(entry, book)`, `40.1` | | Pages of vertical text over the scene: open, drop. The texts are read from the program | Read |
+| `40.2`, `40.3` | | Fade the pages in, out, 12 frames; waits | Read |
+| `40.4(n)`, `40.5(n)` | | Move on by n lines (255: only mark the current one), turning the page when it is full; set the line | Read |
+| `110(page)` | 1 new game, 7 夏の卒業式, 257 to 259 CG, scene, music | Title menu | Read |
+| `961.3`, `961.4(channel)` | | Stop all long voices; fade one out | Read, fade time a guess |
+| `990(ending)` | 0 when the roll runs to its end, 1 when cut | Staff roll, 102 s, ending 0 to 3 | Read |
+| `993` | | Screen shake with this game's steps | Read |
+| `1001.0(kind)`, `1001.1` | | Speed lines (0) or the character in slot 0 pulsing (1, 2); stop | Read |
+| `1002.1(frames, to, from)` | | Mosaic to black, or back from black; waits | Read |
+| `2010.0`, `2010.1` | | The character in slot 0 moves up 600 pixels, or down 100, over 128 frames; waits | Read |
+| `2011.0(n)`, `2011.1`, `2011.2(n)` | | Coloured glows: set, remove, add | Read |
+| `2012.0(n)`, `2012.1`, `2012.2(n)` | | Cherry petals: start, remove, change mode | Read |
+| `2013.0`, `2013.1` | | Flash of `cg8000.akb`, short or with a longer fade; waits | Read |
+| `2014.0`, `2014.1` | | Timed sequence of pictures, lines and voices; waits. Drop it | Read |
+
+With the scene-skip setting on, `993` (but for `993.1`), `1001`, `1002`, `2010` to `2013` and `2014.0` do nothing.
+
+## 缶詰少女ノ終末世界
+
+This game runs 景の海のアペイリア's commands (`games/apeiria/commands.rs`, described on [its page](games/apeiria.md)). The ones below are its own or differ (`games/kanoseka/`, and `games/apeiria/commands.rs` for `961` and `993`). See [games/kanoseka.md](games/kanoseka.md).
+
+| Call | Returns | Does | Source |
+| --- | --- | --- | --- |
+| `10.10` | | Clears the window's text. No script uses it | Read |
+| `12.12` | | A layer of the picture, as `12.1` | Read |
+| `30` to `32` | As Apeiria's | CG, scene and music modes, with this game's screens | Read |
+| `33.0`, `33.1(...)`, `33.2`, `33.3` | | Handwriting: an empty sheet, write a line through a rule (waits), fade it away, wipe it away | Read |
+| `110(page)` | 1 new game, 257 to 259 CG, scene, music | Title menu | Read |
+| `961.3`, `961.4(channel)` | | Stop all long voices; fade one out | Read, fade time a guess |
+| `989.0` to `989.2` | | Spiral twist of the background; waits | Read |
+| `990(ending)` | 0 when the roll runs to its end, 1 when cut | Staff roll, 90 s, ending 0 to 3 | Read |
+| `993` | | Screen shake with the steps of 言の葉舞い散る夏の風鈴 | Read |
+| `1001.0(kind)`, `1001.1`, `1001.2` | | Effect over the background, kind 0 to 16; stop; let the cycle finish, then stop | Read |
+| `1002.0(kind)` | | Text written out, kind 0 to 2; waits | Read |
+| `1002.1`, `1002.2` | | The screen goes off like a television; the turning picture of `1001.0(0)` settles; waits | Read |
+| `1002.3(from, to, frames)` | | Mosaic; waits | Read |
+| `1002.4` to `1002.8` | | Loading picture, glitch, random backgrounds, ripples, titles over four pictures; waits | Read |
+| `1005.0`, `1005.1` | | Zoom and white flash, as Apeiria's; with 1 the white stays | Read |
+
+With the scene-skip setting on, `33`, `989`, `1001` and `1002` do nothing.

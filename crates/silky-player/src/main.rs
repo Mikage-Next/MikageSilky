@@ -16,7 +16,7 @@ use winit::event_loop::EventLoop;
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
-    /// Game folder (with Patch.xml or the archives).
+    /// Game folder (with Patch.xml or the archives), or a disc image (.iso).
     game: PathBuf,
     /// Text language: en, zh-hans, zh-hant or ja (0, 1, 2 also work).
     /// Default: the game's first language.
@@ -57,7 +57,15 @@ fn default_save_dir(game: &std::path::Path) -> Option<PathBuf> {
     };
     let name = std::fs::canonicalize(game)
         .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_owned()))
+        // A disc image without its extension.
+        .and_then(|p| {
+            let name = if p.is_file() {
+                p.file_stem()
+            } else {
+                p.file_name()
+            };
+            name.map(|n| n.to_owned())
+        })
         .unwrap_or_else(|| "game".into());
     Some(base.join("silky-rs").join(name))
 }

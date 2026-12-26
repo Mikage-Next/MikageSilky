@@ -108,7 +108,7 @@ pub struct Session {
     /// Shown messages, oldest first.
     pub(crate) log: Vec<LogEntry>,
     /// Marked voices still to play from the backlog.
-    voice_queue: VecDeque<String>,
+    pub(crate) voice_queue: VecDeque<String>,
     pub(crate) menus: Menus,
     /// きまぐれテンプテーション2's notebook, collection and costume screens.
     archive: Archive,
@@ -120,9 +120,6 @@ pub struct Session {
     /// Messages shown since the start or the last load (the backlog
     /// keeps only the last [`LOG_MAX`]).
     pub(crate) logged: usize,
-    /// Places to go back to with "previous choice": [`Session::logged`]
-    /// and the state of the message before each selection.
-    choice_points: Vec<(usize, SaveState)>,
     /// Skip and auto modes as they were when the last selection came up.
     modes_at_choice: (bool, bool),
     /// Skip runs to the next selection, through unread text too.
@@ -141,9 +138,16 @@ pub struct Session {
     /// `.vo` pictures still to come: clock time and picture.
     pub(crate) vo_steps: Vec<(u64, crate::games::fuyukuru::vo::Step)>,
     /// Thumbnail of the game as it was when a screen opened.
-    thumb: Option<Image>,
+    pub(crate) thumb: Option<Image>,
+    /// The larger picture taken with it ([`Saves::with_cover`]).
+    cover: Option<Image>,
     /// The backlog plays the marked voices one after another.
-    playing_marked: bool,
+    pub(crate) playing_marked: bool,
+    /// バタフライシーカー: the notebook is up by its button, not the script.
+    pub(crate) notebook_by_hand: bool,
+    /// The control of its system screens pressed last; it stays pressed under
+    /// the question it opened.
+    pub(crate) strip_held: Option<i32>,
     /// きまぐれテンプテーション2's H mode, over the game.
     pub(crate) hmode: Option<crate::games::kimaten2::hmode::HMode>,
     /// 同級生 Remake's walking map: the input held and the time towards
@@ -160,6 +164,8 @@ pub struct Session {
     save_comment: String,
     /// 同級生 Remake's system menu screens.
     pub(crate) douk_system: Option<crate::games::doukyuusei::system::System>,
+    /// The system screens of 景の海のアペイリア's family.
+    pub(crate) ap_system: Option<crate::games::apeiria::system::System>,
     /// きまぐれテンプテーション's display mode and the requests for the
     /// player's window.
     pub(crate) k1_display: crate::games::kimaten1::display::DisplayState,
@@ -189,6 +195,8 @@ pub(crate) struct Busy {
     /// A blocking animation wait: skip mode does not end it, and a click
     /// ends it only when it is a key wait.
     hold: bool,
+    /// A click, a key or the skip mode ended the wait early.
+    cut: bool,
 }
 
 impl Busy {
@@ -255,6 +263,7 @@ impl Session {
         let douk_system = (assets.game().title == silky_format::game::Title::Doukyuusei)
             .then(|| crate::games::doukyuusei::system::System::load(&assets, config.language).ok())
             .flatten();
+        let ap_system = crate::games::apeiria::system::System::load(&assets);
         let mut renderer = Renderer::new(text, config.language);
         renderer.set_title(assets.game().title);
         let rt = Runtime::new(assets, config);
@@ -288,13 +297,13 @@ impl Session {
             log: Vec::new(),
             voice_queue: VecDeque::new(),
             thumb: None,
+            cover: None,
             playing_marked: false,
             menus,
             archive,
             movie: None,
             movie_behind: None,
             logged: 0,
-            choice_points: Vec::new(),
             modes_at_choice: (false, false),
             skip_to_choice: false,
             ctrl_held: false,
@@ -304,6 +313,8 @@ impl Session {
             jolts: Vec::new(),
             vo_steps: Vec::new(),
             hmode: None,
+            notebook_by_hand: false,
+            strip_held: None,
             town_input: Default::default(),
             town_pointer_down: false,
             press_done: false,
@@ -311,9 +322,11 @@ impl Session {
             clicked: None,
             save_comment: String::new(),
             douk_system,
+            ap_system,
             k1_display: Default::default(),
         };
         s.restart()?;
+        s.kanoseka_window_sync();
         Ok(s)
     }
 
@@ -345,6 +358,7 @@ impl Session {
         self.settings_changed(old);
         self.rt.system_changed = false;
         self.k1_saves_set();
+        self.kanoseka_window_sync();
     }
 
     /// Records frames for a GPU compositor ([`crate::canvas::Op`]) instead
@@ -383,6 +397,7 @@ impl Session {
         self.rt.system_changed = true;
         self.rt.apply_volumes();
         self.renderer.window = (st.window_color, st.window_opacity);
+        self.kanoseka_window_sync();
         if let Some(language) = st.language.filter(|l| Some(*l) != old.language) {
             self.change_language(language);
         }
@@ -438,10 +453,13 @@ impl Session {
             Some(t) => Some(t.clone()),
             None => self.scene_thumb().ok(),
         };
-        if slot == save::QUICK && (self.layout.is_kimaten1() || self.is_nanairo()) {
+        let keeps_quick =
+            self.layout.is_kimaten1() || self.is_nanairo() || self.ap_system.is_some();
+        if slot == save::QUICK && keeps_quick {
             saves.push_quick();
         }
         saves.write_with_comment(slot, state, thumb.as_ref(), comment)?;
+        self.keep_cover(&saves);
         self.k1_saved(slot);
         self.ui.has_saves = true;
         self.ui.has_quick |= slot == save::QUICK;
@@ -450,29 +468,43 @@ impl Session {
 
     /// The game screen without the interface (but with a selection screen
     /// of きまぐれテンプテーション), as a save thumbnail.
-    fn scene_thumb(&mut self) -> Result<Image> {
+    pub(crate) fn scene_thumb(&mut self) -> Result<Image> {
         // きまぐれテンプテーション's selection screens are in the picture,
         // with the bar and the window as they show.
-        let canvas = if self.k1_selection_up() {
-            self.game_frame()?
+        // The family's saves made from the game show all of the screen; those
+        // made after another page only the picture.
+        let family = self.ap_system.is_some();
+        let canvas = if self.k1_selection_up() || (family && self.screen.is_none()) {
+            // Without the pointer's button, so no tooltip is in the picture.
+            let hover = self.ui.hover.take();
+            let frame = self.game_frame();
+            self.ui.hover = hover;
+            frame?
         } else {
-            self.renderer.render_scene(
-                &self.rt.scene,
-                &mut self.rt.assets,
-                !self.ui.window_hidden && self.state != State::Title,
-            )?
+            let window = !family && !self.ui.window_hidden && self.state != State::Title;
+            self.renderer
+                .render_scene(&self.rt.scene, &mut self.rt.assets, window)?
         };
         let canvas = canvas.rasterize();
-        let size = match self.douk_system {
-            Some(_) => crate::games::doukyuusei::system::THUMB,
-            None => save::THUMB_SIZE,
+        let size = match (&self.douk_system, &self.ap_system) {
+            (Some(_), _) => crate::games::doukyuusei::system::THUMB,
+            (_, Some(s)) => s.tables.thumb(),
+            _ => save::THUMB_SIZE,
         };
-        Ok(save::thumbnail_sized(
-            &canvas.rgba,
-            canvas.width,
-            canvas.height,
-            size,
-        ))
+        let sized = |size| save::thumbnail_sized(&canvas.rgba, canvas.width, canvas.height, size);
+        let cover = self.saves.as_ref().and_then(|s| s.cover_size());
+        self.cover = cover.map(sized);
+        Ok(sized(size))
+    }
+
+    /// Writes the picture taken with the last thumbnail next to the save
+    /// it was made for, where the frontend asked for one.
+    pub(crate) fn keep_cover(&self, saves: &Saves) {
+        if let Some(c) = &self.cover {
+            if let Err(e) = saves.write_cover(c) {
+                eprintln!("{e}");
+            }
+        }
     }
 
     /// Writes an auto save of the last message (when a selection comes
@@ -487,6 +519,7 @@ impl Session {
             .write(&saves.next_auto_slot(), state, thumb.as_ref())
             .is_ok()
         {
+            self.keep_cover(&saves);
             self.ui.has_saves = true;
         }
     }
@@ -502,7 +535,6 @@ impl Session {
         let file = saves.read(slot)?;
         self.log.clear();
         self.logged = 0;
-        self.choice_points.clear();
         self.restore(file.state)
     }
 
@@ -549,7 +581,7 @@ impl Session {
         self.vo_steps.clear();
         self.base = None;
         self.frame = None;
-        self.update_previous_choice();
+        self.refresh_jump_button();
         if kept_at_panel {
             // Back on the walking map: the walk input waits again.
             self.ui.panel = self.rt.panel.clone();
@@ -620,7 +652,6 @@ impl Session {
         self.dialog = None;
         self.log.clear();
         self.logged = 0;
-        self.choice_points.clear();
         self.voice_queue.clear();
         self.movie = None;
         self.jolts.clear();
@@ -761,6 +792,8 @@ impl Session {
                             .map(|&(entry, _)| entry)
                             .collect();
                         self.k1_sync_continue();
+                        self.koto_title_opened();
+                        self.kano_title_opened();
                         self.ui.auto = false;
                         self.ui.skip = false;
                         break;
@@ -779,8 +812,14 @@ impl Session {
                         if let (true, Some(intro)) = (t.live, &mut self.rt.scene.intro) {
                             intro.progress(0, t.ms);
                         }
+                        if self.rt.scene.ending.is_some() || self.rt.scene.kano_ending.is_some() {
+                            self.base = None;
+                        }
                         if let (true, Some(pan)) = (t.live, &mut self.rt.scene.pan) {
                             pan.progress(0, t.ms);
+                        }
+                        if let (true, Some(slide)) = (t.live, &mut self.rt.scene.slide) {
+                            slide.progress(0, t.ms);
                         }
                         let from = self.base.take().filter(|_| !t.live);
                         let rule = t.rule.and_then(|n| self.rule(n));
@@ -801,6 +840,7 @@ impl Session {
                             ui_fade,
                             key_wait: std::mem::take(&mut self.rt.k1_keywait),
                             hold: std::mem::take(&mut self.rt.k1_hold),
+                            cut: false,
                         });
                         self.state = State::Busy;
                         break;
@@ -816,6 +856,7 @@ impl Session {
                             ui_fade: None,
                             key_wait: false,
                             hold: false,
+                            cut: false,
                         });
                         self.state = State::Busy;
                         break;
@@ -825,11 +866,6 @@ impl Session {
                             && !self.nanairo_no_auto_save_at_choice()
                         {
                             self.auto_save();
-                        }
-                        let len = self.logged;
-                        self.choice_points.retain(|p| p.0 < len);
-                        if let Some(e) = self.log.last() {
-                            self.choice_points.push((len, e.state.clone()));
                         }
                         // The mail forward screen has no bars: it takes
                         // clicks on its own rows.
@@ -993,7 +1029,7 @@ impl Session {
         );
         self.base = None;
         self.frame = None;
-        self.update_previous_choice();
+        self.refresh_jump_button();
         self.nanairo_after_run()
     }
 
@@ -1001,6 +1037,7 @@ impl Session {
     /// (8 frames a cycle: down, up, then six still).
     fn play_effects(&mut self) {
         let clock = self.ui.clock;
+        self.rt.sequence_voices();
         if self.menus.is_apeiria() {
             self.apeiria_play_vo(clock);
         } else if self.vo_steps.first().is_some_and(|(at, _)| *at <= clock) {
@@ -1024,26 +1061,30 @@ impl Session {
             }
         }
         let step = (clock * 60 / 1000) as usize;
-        let shake = if let Some(a) = self.rt.scene.quake {
-            Some((
+        let shake = self.rt.scene.quake.map(|a| {
+            (
                 0,
                 match step % 8 {
                     0 => a,
                     1 => -a,
                     _ => 0,
                 },
-            ))
-        } else {
-            self.rt
-                .scene
-                .quake_steps
-                .as_ref()
-                .filter(|s| !s.is_empty())
-                .map(|s| s[step % s.len()])
-        };
+            )
+        });
         if let Some(o) = shake {
             if self.rt.scene.shake != o {
                 self.rt.scene.shake = o;
+                self.frame = None;
+            }
+        }
+        // 景の海のアペイリア's shake moves a copy of the picture that lies
+        // under the characters.
+        let steps = self.rt.scene.quake_steps.as_ref();
+        if let Some(s) = steps.filter(|s| !s.is_empty()) {
+            let o = s[step % s.len()];
+            if self.rt.scene.quake_at != o {
+                self.rt.scene.quake_at = o;
+                self.base = None;
                 self.frame = None;
             }
         }
@@ -1073,35 +1114,17 @@ impl Session {
         }
     }
 
-    /// きまぐれテンプテーション2's jump button is grey while the message
+    /// The jump button of きまぐれテンプテーション2 and
+    /// ふゆから、くるる。 is grey while the message
     /// is unread, while a skip or jump runs, and in a scene replay
-    /// (variable H 69).
+    /// (variable H 69). So is the one of 景の海のアペイリア.
     fn refresh_jump_button(&mut self) {
-        let off = self.layout.is_kimaten2()
+        let off = self.layout.greys_jump()
             && (!self.rt.read_before || self.ui.skip || self.vm.var_h(69).int() != 0);
         if off != self.ui.jump_off {
             self.ui.jump_off = off;
             self.frame = None;
         }
-    }
-
-    fn update_previous_choice(&mut self) {
-        self.refresh_jump_button();
-        let len = self.logged;
-        self.ui.previous_choice = self.choice_points.iter().any(|p| p.0 < len)
-            && matches!(self.state, State::Text | State::Choice);
-    }
-
-    /// Goes back to the message before the last selection (before the one
-    /// that is up, at a selection).
-    fn previous_choice(&mut self) -> Result<()> {
-        let len = self.logged;
-        self.choice_points.retain(|p| p.0 < len);
-        let Some((n, state)) = self.choice_points.last().cloned() else {
-            return Ok(());
-        };
-        self.truncate_log(self.log.len() - (len - n).min(self.log.len()));
-        self.restore(state)
     }
 
     /// Keeps the first `keep` backlog entries.
@@ -1142,6 +1165,11 @@ impl Session {
         let st = &self.rt.system.settings;
         if self.own_typing() {
             return crate::games::doujin::window::char_wait(st, c);
+        }
+        if self.rt.assets.game().title == silky_format::game::Title::Kanoseka {
+            use crate::games::kanoseka::window;
+            let pause = st.punctuation_pause && window::pauses_after(c);
+            return window::char_ms(st.text_speed) + if pause { window::PAUSE_MS } else { 0 };
         }
         let pause = st.punctuation_pause && is_pause_punctuation(c);
         st.char_ms() * if pause { 1 + PUNCTUATION_PAUSE } else { 1 }
@@ -1190,6 +1218,9 @@ impl Session {
                 self.base = None;
             }
         }
+        if self.rt.scene.slide.take().is_some() {
+            self.base = None;
+        }
         // The pan stops at its end position as the script runs on.
         if self.rt.scene.pan.take().is_some() {
             self.base = None;
@@ -1204,10 +1235,28 @@ impl Session {
         if busy.is_some() && self.state == State::Busy {
             // Effects the script waited for end with the wait.
             self.rt.scene.effects.settle();
+            if busy.is_some_and(|b| b.cut) {
+                self.finish_panels();
+            }
             self.take_painted();
             self.run()?;
         }
         Ok(())
+    }
+
+    /// The hologram's, the panels' and the mail panel's changes, cut short
+    /// with the wait for them, stand at their ends.
+    fn finish_panels(&mut self) {
+        let scene = &mut self.rt.scene;
+        if let Some(holo) = &mut scene.holo {
+            holo.finish();
+        }
+        scene.panels.finish_waited();
+        if scene.mail.as_mut().is_some_and(|m| m.finish()) {
+            scene.mail = None;
+        }
+        self.base = None;
+        self.frame = None;
     }
 
     /// Moves what the effects drew into the background to the scene.
@@ -1327,9 +1376,12 @@ impl Session {
     pub fn text_input(&mut self, text: &str) {
         use crate::games::doukyuusei::savenote;
         let english = self.rt.config.language == Language::English;
+        let family = self.ap_system.as_ref().map(|s| s.tables.memo_bytes());
         if let Some(d) = self.dialog.as_mut().filter(|d| d.commenting) {
             d.preedit.clear();
-            if english {
+            if let Some(max) = family {
+                crate::games::apeiria::system::savenote::type_text(&mut d.comment, text, max);
+            } else if english {
                 savenote::type_ascii(&mut d.comment, text);
             } else {
                 savenote::commit(&mut d.comment, text);
@@ -1374,8 +1426,14 @@ impl Session {
     /// goes in as the program does.
     pub fn paste(&mut self, text: &str) {
         use crate::games::doukyuusei::savenote;
+        let family = self.ap_system.as_ref().map(|s| s.tables.memo_bytes());
         if let Some(d) = self.dialog.as_mut().filter(|d| d.commenting) {
-            savenote::paste(&mut d.comment, text);
+            if let Some(max) = family {
+                // Pasted text goes to the end, like typed text.
+                crate::games::apeiria::system::savenote::type_text(&mut d.comment, text, max);
+            } else {
+                savenote::paste(&mut d.comment, text);
+            }
             self.frame = None;
             return;
         }
@@ -1392,7 +1450,7 @@ impl Session {
     /// Pointer moved to (x, y) in screen pixels.
     pub fn pointer_move(&mut self, x: i32, y: i32) {
         self.ui.pointer = (x, y);
-        if self.nanairo_pointer_move(x, y) {
+        if self.nanairo_pointer_move(x, y) || self.kanoseka_drag(y) {
             return;
         }
         // A bar of the music mode follows the pointer while held.
@@ -1405,6 +1463,9 @@ impl Session {
         }
         if let Some(h) = &mut self.hmode {
             h.pointer_move(x, y);
+            return;
+        }
+        if self.family_drag(x, y) {
             return;
         }
         if let Some(Screen::Settings(SettingsScreen {
@@ -1461,7 +1522,8 @@ impl Session {
         }
         let hover = self.hit(x, y);
         if hover != self.ui.hover {
-            self.ui.hover = hover;
+            let from = std::mem::replace(&mut self.ui.hover, hover);
+            self.douk_hover_changed(from, x, y);
             self.frame = None;
             self.apeiria_preview();
             if let Some(DoukPanel::Name(n)) = &mut self.ui.panel {
@@ -1571,6 +1633,7 @@ impl Session {
                 }
             }
         }
+        self.kanoseka_drag_start(x, y);
         self.press_down(x, y);
         Ok(())
     }
@@ -1664,6 +1727,11 @@ impl Session {
                 m.dragging = true;
                 self.drag_music_volume(x);
                 return;
+            }
+        }
+        if let Some(Button::Screen(id)) = self.ui.pressed {
+            if self.dialog.is_none() {
+                self.family_grab(id, x, y);
             }
         }
         if let (Some(Screen::Settings(s)), Some(Button::Screen(id))) =
@@ -1765,7 +1833,8 @@ impl Session {
             }
             return Ok(());
         }
-        if std::mem::take(&mut self.press_done) {
+        if std::mem::take(&mut self.press_done) | self.kanoseka_drag_end() {
+            self.ui.pressed = None;
             return Ok(());
         }
         // Input waits for the extras' fade.
@@ -1787,6 +1856,9 @@ impl Session {
             if std::mem::take(&mut m.dragging) {
                 return Ok(());
             }
+        }
+        if self.dialog.is_none() && self.family_release() {
+            return Ok(());
         }
         if let Some(Screen::Settings(s)) = &mut self.screen {
             if s.dragging.take().is_some() {
@@ -1894,6 +1966,7 @@ impl Session {
                     && !self.rt.roll_locked
                     && !self.rt.rolling()
                 {
+                    b.cut |= b.elapsed < b.ms;
                     b.elapsed = b.ms;
                 }
             }
@@ -1915,6 +1988,8 @@ impl Session {
             Some(b) if !self.ui.enabled(b) => Ok(()),
             Some(b) => {
                 self.k1_press_sound(b);
+                self.kanoseka_press_sound(b);
+                self.douk_unlight(b);
                 self.press(b)
             }
             None if self.state == State::Text && self.is_nanairo() => self.nanairo_text_click(),
@@ -1924,7 +1999,9 @@ impl Session {
                     Click::Used => return Ok(()),
                     Click::Pass => {}
                 }
-                if self.ui.auto || self.ui.skip {
+                if self.ui.auto && !self.ui.skip && self.kanoseka_click_keeps_auto() {
+                    self.advance()
+                } else if self.ui.auto || self.ui.skip {
                     self.ui.auto = false;
                     self.ui.skip = false;
                     self.skip_to_choice = false;
@@ -1945,9 +2022,15 @@ impl Session {
         if self.state != State::Busy || !self.rt.rolling() {
             return false;
         }
-        if !self.rt.roll_locked {
+        // 言の葉舞い散る夏の風鈴: not once the last card comes in.
+        let late = match (&self.rt.scene.ending, &self.busy) {
+            (Some(r), Some(b)) => !r.may_skip(u64::from(b.elapsed)),
+            _ => false,
+        };
+        if !self.rt.roll_locked && !late {
             if let Some(b) = &mut self.busy {
                 self.rt.cut_roll(b.elapsed);
+                b.cut |= b.elapsed < b.ms;
                 b.elapsed = b.ms;
             }
         }
@@ -2403,6 +2486,11 @@ impl Session {
         self.ui.choice_status.clear();
         self.frame = None;
         self.base = None;
+        // The player had opened it over a message, which is still there.
+        if std::mem::take(&mut self.notebook_by_hand) {
+            self.state = State::Text;
+            return Ok(());
+        }
         self.run()
     }
 
@@ -2459,6 +2547,12 @@ impl Session {
         screen.ap = crate::games::apeiria::omake::Omake::new(crate::games::apeiria::omake::tables(
             self.rt.assets.game().title,
         ));
+        // 言の葉舞い散る夏の風鈴 comes back to the page of the scene it
+        // played.
+        if kind == crate::host::Extras::Scenes {
+            screen.page = self.ui.koto.as_ref().map_or(0, |k| k.scene_page)
+                + self.ui.kano.as_ref().map_or(0, |k| k.scene_page);
+        }
         self.screen = Some(Screen::Extras(screen));
         self.state = State::Extras;
         if self.menus.is_apeiria() {
@@ -2494,6 +2588,9 @@ impl Session {
         }
         if self.dialog.take().is_some() {
             self.frame = None;
+            return Ok(true);
+        }
+        if self.koto_title_cancel() || self.kano_title_cancel() {
             return Ok(true);
         }
         if let Some(Screen::DoukFlag(s)) = &mut self.screen {
@@ -2634,11 +2731,18 @@ impl Session {
                 self.rt.stop_music();
                 self.frame = None;
             }
-            Some(Screen::Extras(_)) => self.leave_extras(-1)?,
+            Some(Screen::Extras(e)) => {
+                if e.ap.t.look.own_input {
+                    self.koto_left_extras();
+                    self.kano_scene_page(0);
+                }
+                self.leave_extras(-1)?
+            }
             // From アンネの部屋 a secondary click is もどる.
             Some(Screen::Costume(c)) if c.script => {
                 self.press_archive(archive::costume_ids::BACK, 0, 0)?
             }
+            Some(Screen::FamilyMenu(_)) => self.family_close(),
             Some(_) => self.close_screen(),
             None => return Ok(false),
         }
@@ -2651,10 +2755,9 @@ impl Session {
         if let Some(play) = self.movie.take() {
             let layer = self.apeiria_movie_ended(&play.movie);
             self.nanairo_movie_ended(&play.movie);
-            // 景の海のアペイリア's movies answer whether they were cut short.
             let title = self.rt.assets.game().title;
             let answer = match title {
-                silky_format::game::Title::Apeiria => skipped,
+                _ if self.rt.movie_answers_skip() => skipped,
                 _ => !layer && (skipped || title != silky_format::game::Title::Doujin),
             };
             self.rt.answer_movie(&mut self.vm, answer);
@@ -2704,6 +2807,10 @@ impl Session {
             self.open_douk_settings(crate::games::doukyuusei::config::Page::System1);
             return;
         }
+        if self.ap_system.is_some() {
+            self.family_settings();
+            return;
+        }
         self.screen = Some(Screen::Settings(SettingsScreen {
             opened: self.ui.clock,
             ..SettingsScreen::new()
@@ -2723,7 +2830,16 @@ impl Session {
     pub fn arrow(&mut self, key: crate::games::apeiria::keys::Arrow) -> Result<Option<(i32, i32)>> {
         use crate::games::apeiria::keys::{self, Move};
         use crate::games::apeiria::omake;
+        if let Some(to) = self.kanoseka_arrow(key) {
+            return Ok(Some(to));
+        }
         if let Some(to) = self.k1_arrow(key) {
+            return Ok(to);
+        }
+        if let Some(to) = self.koto_title_arrow(key) {
+            return Ok(to);
+        }
+        if let Some(to) = self.kano_title_arrow(key) {
             return Ok(to);
         }
         if let Some(to) = self.nanairo_arrow(key) {
@@ -2773,6 +2889,16 @@ impl Session {
                 }
             }
             Move::ScrollDown => self.wheel(false)?,
+            Move::Knob => {
+                // The knob's middle at the volume now.
+                let m = &e.ap.t.look.music;
+                let (_, _, (w, h), (x, y)) = m.knob;
+                let volume = self.rt.system.settings.music;
+                let along = (volume.clamp(0.0, 1.0) * m.width).round() as i32;
+                let (x, y) = (x + along + w as i32 / 2, y + h as i32 / 2);
+                self.pointer_move(x, y);
+                return Ok(Some((x, y)));
+            }
             Move::Picture { next } => self.wheel(!next)?,
             Move::Stay => {}
         }
@@ -2809,6 +2935,7 @@ impl Session {
         }
         let d = if up { -1 } else { 1 };
         match &mut self.screen {
+            Some(Screen::FamilyMenu(_) | Screen::FamilyLog(_)) => return self.family_wheel(up),
             Some(Screen::SaveLoad(s)) => s.scroll_by(d),
             Some(Screen::Settings(s)) => {
                 let max = self.menus.max_scroll(&mut self.rt.assets, s.page);
@@ -2869,6 +2996,15 @@ impl Session {
         {
             return;
         }
+        if self.ap_system.is_some() {
+            use crate::games::apeiria::system::session::page_of;
+            // The picture of a save shows the game, not an open page.
+            if self.screen.is_none() {
+                self.thumb = None;
+            }
+            self.family_open(page_of(mode));
+            return;
+        }
         let can_save = self.can_save_here() && self.saves.is_some();
         if mode == Mode::Save && !can_save {
             return;
@@ -2911,6 +3047,10 @@ impl Session {
         if self.douk_system.is_some()
             && self.open_after_fade(crate::games::doukyuusei::menu::Next::Backlog)
         {
+            return;
+        }
+        if self.ap_system.is_some() {
+            self.family_backlog(self.rt.system.settings.window_log);
             return;
         }
         // 同級生 Remake opens it at its room and map screens too.
@@ -3094,7 +3234,7 @@ impl Session {
             self.ui.side_menu = opening;
             return;
         }
-        let n = slide_passes(self.rt.system.settings.effect_scale());
+        let n = slide_passes(self.douk_effect_scale());
         self.ui.side_menu = true;
         self.ui.menu_anim = Some(MenuAnim {
             opening,
@@ -3222,6 +3362,7 @@ impl Session {
             self.frame = None;
         }
         if d.commenting {
+            // Both kinds of save note blink every 300 ms.
             let on = crate::games::doukyuusei::savenote::caret_on(clock - d.opened.min(clock));
             if on != d.caret {
                 d.caret = on;
@@ -3256,6 +3397,11 @@ impl Session {
             }
             _ => {}
         }
+        // The family's pages slide out and fade first.
+        if matches!(self.screen, Some(Screen::FamilyMenu(_))) {
+            self.family_close();
+            return;
+        }
         // The original's screens fade out before they are gone.
         if self.screen_fades() {
             if !self.ui.screen_fx.is_some_and(|f| f.out) {
@@ -3273,7 +3419,7 @@ impl Session {
         self.finish_close();
     }
 
-    fn finish_close(&mut self) {
+    pub(crate) fn finish_close(&mut self) {
         self.screen = None;
         self.thumb = None;
         self.voice_queue.clear();
@@ -3283,6 +3429,7 @@ impl Session {
     }
 
     pub(crate) fn refresh_screen(&mut self) {
+        self.family_refresh();
         if let (Some(Screen::SaveLoad(s)), Some(saves)) = (&mut self.screen, &self.saves) {
             s.refresh(saves);
         }
@@ -3310,7 +3457,8 @@ impl Session {
             _ => false,
         };
         let douk = self.douk_system.is_some();
-        let commenting = douk && matches!(action, Action::Save(_));
+        let commenting = (douk || self.ap_system.is_some())
+            && matches!(action, Action::Save(_) | Action::SaveNew(_));
         // Overwriting starts with the old comment.
         let comment = match (&action, &self.saves) {
             (Action::Save(Some(slot)), Some(saves)) if commenting && !fresh => {
@@ -3319,7 +3467,7 @@ impl Session {
             _ => String::new(),
         };
         let fade = if douk {
-            crate::games::doukyuusei::menu::slide_passes(self.rt.system.settings.effect_scale())
+            crate::games::doukyuusei::menu::slide_passes(self.douk_effect_scale())
         } else {
             0
         };
@@ -3417,6 +3565,11 @@ impl Session {
                 }
                 self.refresh_screen();
             }
+            Action::SaveNew(slot) => {
+                let comment = std::mem::take(&mut self.save_comment);
+                self.save_with_comment(&slot, comment)?;
+                self.refresh_screen();
+            }
             Action::Load(slot) => {
                 self.thumb = None;
                 self.load(&slot)?;
@@ -3484,6 +3637,7 @@ impl Session {
     fn press_screen(&mut self, id: i32, x: i32, y: i32) -> Result<()> {
         self.frame = None;
         match &self.screen {
+            Some(Screen::FamilyMenu(_) | Screen::FamilyLog(_)) => return self.family_press(id),
             Some(Screen::Settings(_)) => return self.press_settings(id, x, y),
             Some(Screen::Extras(_)) => return self.press_extras(id, x, y),
             Some(Screen::Archive(_) | Screen::Costume(_)) => return self.press_archive(id, x, y),
@@ -3613,7 +3767,13 @@ impl Session {
                     _ => {}
                 }
             }
-            Some(Screen::Settings(_) | Screen::Extras(_)) | None => {}
+            Some(
+                Screen::Settings(_)
+                | Screen::Extras(_)
+                | Screen::FamilyMenu(_)
+                | Screen::FamilyLog(_),
+            )
+            | None => {}
             Some(
                 Screen::Archive(_)
                 | Screen::Costume(_)
@@ -3824,7 +3984,8 @@ impl Session {
     fn drag_omake_volume(&mut self, x: i32) {
         let old = self.rt.system.settings.clone();
         self.rt.system.settings.music = if self.menus.is_apeiria() {
-            crate::games::apeiria::omake::volume_at(x)
+            let t = crate::games::apeiria::omake::tables(self.rt.assets.game().title);
+            crate::games::apeiria::omake::volume_at(t, x)
         } else if self.menus.is_kimaten2() {
             crate::games::kimaten2::omake::volume_at(x)
         } else {
@@ -3875,9 +4036,12 @@ impl Session {
             self.pointer_down(x, y)?;
             return self.pointer_up(x, y);
         }
-        // 景の海のアペイリア's extras: Enter clicks where the arrow keys
-        // put the pointer.
-        if self.menus.is_apeiria() && matches!(self.screen, Some(Screen::Extras(_))) {
+        // 景の海のアペイリア's extras (and 言の葉舞い散る夏の風鈴's title):
+        // Enter clicks where the arrow keys put the pointer.
+        if (self.menus.is_apeiria() && matches!(self.screen, Some(Screen::Extras(_))))
+            || self.koto_title_up()
+            || self.kano_title_up()
+        {
             let (x, y) = self.ui.pointer;
             self.pointer_down(x, y)?;
             return self.pointer_up(x, y);
@@ -3897,6 +4061,7 @@ impl Session {
         // Enter, Ctrl and the left button alike).
         if self.state == State::Busy {
             if let Some(b) = self.busy.as_mut().filter(|b| b.key_wait) {
+                b.cut |= b.elapsed < b.ms;
                 b.elapsed = b.ms;
                 return Ok(());
             }
@@ -3925,6 +4090,11 @@ impl Session {
         if b != Button::Bar(bar::MENU) && !keeps {
             self.ui.side_menu = false;
         }
+        if let Button::Title(i) = b {
+            if self.koto_title_press(i) || self.kano_title_press(i) {
+                return Ok(());
+            }
+        }
         match b {
             Button::Title(i) => match i {
                 title::EXTRAS => {
@@ -3932,8 +4102,10 @@ impl Session {
                     self.ui.title_shown = self.ui.clock;
                 }
                 title::SETTINGS => self.open_settings(),
+                title::CONTINUE if self.ui.kano.is_some() => self.load(save::QUICK)?,
                 title::CONTINUE => self.load_latest()?,
                 title::LOAD => self.open_save_load(Mode::Load),
+                title::QUICK_LOAD => self.load(save::QUICK)?,
                 title::BACK => {
                     self.ui.title = Some(false);
                     self.ui.title_shown = self.ui.clock;
@@ -4106,12 +4278,15 @@ impl Session {
             }
             Button::Choice(i) => {
                 // バタフライシーカー: a click on a bar plays the OK sound.
-                if self.rt.assets.game().title == silky_format::game::Title::ButterflySeeker
+                if (self.rt.assets.game().title.is_butterfly() || self.menus.is_apeiria())
                     && !self.ui.choices.is_empty()
                 {
-                    let _ = self
-                        .rt
-                        .play_sound(crate::games::butterflyseeker::select::SOUND);
+                    let title = self.rt.assets.game().title;
+                    let _ = self.rt.play_sound(if title.is_butterfly() {
+                        crate::games::butterflyseeker::select::SOUND
+                    } else {
+                        crate::games::apeiria::select::sound(title)
+                    });
                 }
                 self.ui.choices.clear();
                 self.ui.choice_status.clear();
@@ -4125,6 +4300,7 @@ impl Session {
             }
             Button::Bar(id) if self.is_nanairo() => self.nanairo_press_bar(id)?,
             Button::Bar(bar::MENU) => self.toggle_side_menu(),
+            Button::Bar(bar::RING) if self.kanoseka_toggle_row() => {}
             Button::Bar(bar::RING) => {
                 self.ui.ring_closed = !self.ui.ring_closed;
                 if self.layout.is_kimaten1() {
@@ -4162,7 +4338,6 @@ impl Session {
                     self.ui.auto = false;
                     self.rt.jump_scene_skip = self.jump_running();
                 }
-                bar::PREVIOUS_CHOICE => self.previous_choice()?,
                 bar::CONFIG => self.room_system(room::Sys::Settings),
                 bar::K1_SYSTEM | bar::K1_SOUND => self.k1_open_settings(id == bar::K1_SOUND),
                 bar::COSTUME => self.open_costume(),
@@ -4171,6 +4346,9 @@ impl Session {
                     st.menu_lock = !st.menu_lock;
                     self.ui.menu_lock = st.menu_lock;
                     self.flush_system();
+                }
+                bar::NOTEBOOK if self.rt.assets.game().title.is_butterfly() => {
+                    self.family_notebook()
                 }
                 bar::NOTEBOOK => self.open_archive(Book::Notebook),
                 bar::K1_NOTEBOOK => self.open_k1_notebook(),
@@ -4213,6 +4391,7 @@ impl Session {
             return self.screens.hit_dialog(d, x, y);
         }
         match &self.screen {
+            Some(Screen::FamilyMenu(_) | Screen::FamilyLog(_)) => return self.family_hit(x, y),
             Some(Screen::SaveLoad(s)) => return self.screens.hit_save_load(s, x, y),
             Some(Screen::Backlog(b)) => return self.screens.hit_backlog(b, &self.log, x, y),
             Some(Screen::Settings(s)) => return self.menus.hit_settings(s, x, y).map(|h| h.0),
@@ -4257,16 +4436,14 @@ impl Session {
     /// きまぐれテンプテーション2 is on, which the original's script sees as
     /// the scene skip setting.
     fn jump_running(&self) -> bool {
-        (self.layout.is_kimaten1() || self.layout.is_kimaten2())
-            && self.ui.skip
-            && self.skip_to_choice
+        self.layout.jumps() && self.ui.skip && self.skip_to_choice
     }
 
     pub fn tick(&mut self, ms: u64) -> Result<bool> {
         let before = self.ui.clock;
         self.ui.clock += ms;
         self.rt.jump_scene_skip = self.jump_running();
-        if self.layout.is_kimaten2() {
+        if self.layout.greys_jump() {
             self.refresh_jump_button();
         }
         let voice = self.rt.voice_playing();
@@ -4386,6 +4563,13 @@ impl Session {
                 self.rt.restart_lip();
             }
         }
+        if self.rt.assets.game().title.is_butterfly() {
+            let on = self.family_gate(false).notebook;
+            if on != self.ui.notebook {
+                self.ui.notebook = on;
+                self.frame = None;
+            }
+        }
         if self.layout.is_kimaten1() {
             let on = self.vm.var_b(899) != 0;
             if on != self.ui.notebook {
@@ -4402,10 +4586,13 @@ impl Session {
                 .var_h(crate::games::kimaten1::session::LOCK_VAR)
                 .int()
                 != 0;
-            self.ui.k1_no_quick = !self.ui.has_quick;
+            self.ui.no_quick = !self.ui.has_quick;
             if self.k1_grey_bars() | self.k1_refresh_bar() {
                 self.frame = None;
             }
+        }
+        if self.layout.is_fuyukuru() || self.layout.has_ring() {
+            self.ui.no_quick = !self.ui.has_quick;
         }
         if self.layout.is_kimaten2() {
             self.refresh_archive_flags();
@@ -4417,6 +4604,9 @@ impl Session {
         if self.layout.is_kimaten2() || self.layout.is_doujin() {
             self.slide_bar(before);
         }
+        if self.kanoseka_window_sync() {
+            self.frame = None;
+        }
         self.tick_menu_anim();
         self.tick_screen_fx();
         self.tick_window_fx();
@@ -4424,6 +4614,7 @@ impl Session {
         self.tick_room_fx()?;
         self.room_return();
         self.tick_dialog();
+        self.family_tick(before)?;
         // The game's own pointer swaps its two frames every 300 ms.
         self.sync_cursor();
         if self.rt.cursor.shown()
@@ -4574,6 +4765,9 @@ impl Session {
                 self.frame = None;
             }
         }
+        self.koto_title_tick(before);
+        self.kano_title_tick();
+        let heard = self.kano_track_heard();
         if let Some(Screen::Extras(e)) = &mut self.screen {
             if let Some((scene, _)) = e.ap.preview {
                 if crate::games::apeiria::omake::animates(e.ap.t, scene)
@@ -4583,7 +4777,7 @@ impl Session {
                 }
             }
             if e.playing.is_some() && before / 250 != self.ui.clock / 250 {
-                if !self.rt.audio.is_playing(Bus::Music, 0) {
+                if !heard {
                     e.playing = None;
                 }
                 self.frame = None;
@@ -4629,7 +4823,7 @@ impl Session {
             .scene
             .fill_blank
             .as_ref()
-            .is_some_and(|f| f.shown && f.busy())
+            .is_some_and(|f| f.shown && (f.busy() || f.blinks()))
         {
             self.base = None;
             self.frame = None;
@@ -4660,11 +4854,22 @@ impl Session {
                     && !self.rt.roll_locked
                     && !self.rt.rolling()
                 {
+                    b.cut |= b.elapsed < b.ms;
                     b.elapsed = b.ms;
                 }
                 let step = left.min(b.ms - b.elapsed.min(b.ms));
                 b.elapsed += step;
                 left -= step;
+                if let Some(roll) = &mut self.rt.scene.ending {
+                    roll.ms = u64::from(b.elapsed);
+                    self.base = None;
+                    self.frame = None;
+                }
+                if let Some(roll) = &mut self.rt.scene.kano_ending {
+                    roll.ms = u64::from(b.elapsed);
+                    self.base = None;
+                    self.frame = None;
+                }
                 if let Some(train) = &mut self.rt.scene.train {
                     if train.frame.is_some() {
                         train.progress(b.elapsed, b.ms);
@@ -4677,6 +4882,10 @@ impl Session {
                 }
                 if let Some(pan) = &mut self.rt.scene.pan {
                     pan.progress(b.elapsed, b.ms);
+                    self.base = None;
+                }
+                if let Some(slide) = &mut self.rt.scene.slide {
+                    slide.progress(b.elapsed, b.ms);
                     self.base = None;
                 }
                 if b.elapsed < b.ms {
@@ -4707,11 +4916,10 @@ impl Session {
         }
         let st = &self.rt.system.settings;
         // Where unread text stops skipping: always for the jump button of
-        // both きまぐれテンプテーション (to the next unread text or
-        // selection), never for skipping to the next selection of
-        // ふゆから、くるる。, else as the settings say.
+        // both きまぐれテンプテーション and ふゆから、くるる。 (to the next
+        // unread text or selection), else as the settings say.
         let stops_at_unread = if self.skip_to_choice {
-            self.layout.is_kimaten1() || self.layout.is_kimaten2()
+            self.layout.jumps()
         } else {
             !self.ui.skip_all && (st.skip_read_only || self.layout.is_kimaten1())
         };
@@ -4730,8 +4938,7 @@ impl Session {
             // The jump of both きまぐれテンプテーション shows no read
             // message: it goes on at once (the skip picture covers the
             // screen).
-            let jump =
-                (self.layout.is_kimaten1() || self.layout.is_kimaten2()) && self.skip_to_choice;
+            let jump = self.layout.jumps() && self.skip_to_choice;
             let due = if self.ui.skip && jump {
                 Some(0)
             } else if self.ui.skip || self.nanairo_forced() || self.ctrl_skips() {
@@ -4758,7 +4965,7 @@ impl Session {
             return Ok(true);
         }
         if self.ui.title.is_some()
-            && self.layout.is_kimaten2()
+            && (self.layout.is_kimaten2() || self.layout.is_fuyukuru())
             && before < self.ui.title_shown + crate::ui::TITLE_JUMP_MS
         {
             self.frame = None;
@@ -4800,8 +5007,30 @@ impl Session {
     /// The current frame at output size (see
     /// [`Session::set_output_height`]), RGBA.
     pub fn frame(&mut self) -> Result<&Canvas> {
+        match self.draw_frame() {
+            // A game whose own save, log or settings screen is not done
+            // has none of the shared one's pictures: that closes again
+            // and the game goes on.
+            Err(crate::Error::Missing(name))
+                if matches!(
+                    self.screen,
+                    Some(Screen::SaveLoad(_) | Screen::Backlog(_) | Screen::Settings(_))
+                ) =>
+            {
+                eprintln!("this screen is not done for this game: {name} is missing");
+                self.close_screen();
+                self.draw_frame()?;
+            }
+            other => other?,
+        }
+        Ok(self.frame.as_ref().unwrap())
+    }
+
+    /// Draws the current frame, unless it is there already.
+    fn draw_frame(&mut self) -> Result<()> {
         if self.frame.is_none() {
             let mut frame = match &self.screen {
+                Some(Screen::FamilyMenu(_) | Screen::FamilyLog(_)) => self.family_frame()?,
                 Some(screen) => {
                     // The settings screen's window sample shows the game
                     // screen through it.
@@ -4827,6 +5056,8 @@ impl Session {
                     let text = self.renderer.text();
                     let assets = &mut self.rt.assets;
                     match screen {
+                        // Drawn above.
+                        Screen::FamilyMenu(_) | Screen::FamilyLog(_) => {}
                         Screen::SaveLoad(s) => self.screens.draw_save_load(
                             &mut c,
                             assets,
@@ -4949,8 +5180,15 @@ impl Session {
                     .douk_system
                     .as_ref()
                     .and_then(|s| s.font(&mut self.rt.assets));
-                self.screens
-                    .draw_dialog(&mut frame, &mut self.rt.assets, &self.ui, d, font)?;
+                let text = self.renderer.text();
+                self.screens.draw_dialog(
+                    &mut frame,
+                    &mut self.rt.assets,
+                    &self.ui,
+                    d,
+                    font,
+                    text,
+                )?;
             }
             self.nanairo_draw_panel(&mut frame);
             // The game's own pointer is above everything.
@@ -4976,7 +5214,7 @@ impl Session {
                 frame.present()
             });
         }
-        Ok(self.frame.as_ref().unwrap())
+        Ok(())
     }
 
     /// The game while its message window fades away or back in.
@@ -5000,7 +5238,7 @@ impl Session {
     }
 
     /// The game with its interface.
-    fn game_frame(&mut self) -> Result<Canvas> {
+    pub(crate) fn game_frame(&mut self) -> Result<Canvas> {
         {
             // The action menu takes the message window away.
             let window = !self.ui.window_hidden
@@ -5015,7 +5253,7 @@ impl Session {
                 && !(!self.ui.choices.is_empty()
                     && self.rt.assets.game().title == silky_format::game::Title::Doukyuusei);
             // A system screen opened from a message has taken the window away.
-            let window = window && !self.ui.win_off;
+            let window = window && !self.ui.win_off && !self.notebook_by_hand;
             let moved = std::mem::take(&mut self.emote_moved) || self.base_window != window;
             self.base_window = window;
             if self.base.is_none() || (moved && self.under.is_none()) {
@@ -5089,7 +5327,8 @@ impl Session {
             }
             let text_shown = matches!(self.state, State::Text | State::Choice)
                 && self.rt.scene.text.is_some()
-                && !self.ui.win_off;
+                && !self.ui.win_off
+                && !self.notebook_by_hand;
             // 同級生 Remake: the status plate is part of the covered screen,
             // so it goes dark and comes back with the fade.
             let ui_alpha = match (&self.busy, self.ui.plate.is_some()) {
@@ -5224,6 +5463,7 @@ mod k1_wait_tests {
             ui_fade: None,
             key_wait,
             hold,
+            cut: false,
         }
     }
 

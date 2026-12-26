@@ -147,6 +147,24 @@ impl Assets {
         self.image(plain)
     }
 
+    /// An image with every pixel that shows at all made opaque: its colours
+    /// as they are.
+    pub(crate) fn solid_image(&mut self, name: &str) -> Result<Arc<Image>> {
+        let key = format!("solid:{}", with_ext(name).to_ascii_lowercase());
+        if let Some(img) = self.images.get(&key) {
+            return Ok(img.clone());
+        }
+        let mut solid = Image::clone(&*self.image(name)?);
+        for p in solid.rgba.chunks_exact_mut(4) {
+            if p[3] != 0 {
+                p[3] = 255;
+            }
+        }
+        let solid = Arc::new(solid);
+        self.images.insert(key, solid.clone());
+        Ok(solid)
+    }
+
     /// Decoded image, with `AKB+` difference images applied to their base.
     pub fn image(&mut self, name: &str) -> Result<Arc<Image>> {
         let name = with_ext(name);

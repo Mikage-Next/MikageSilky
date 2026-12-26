@@ -15,8 +15,6 @@
 //! one string for each; that run of comparisons is how the table is
 //! found.
 
-use std::path::Path;
-
 /// The game's name, for a window title when the program cannot be read.
 pub const FALLBACK_TITLE: &str = "なないろリンカネーション";
 
@@ -76,30 +74,12 @@ pub struct Program {
 }
 
 impl Program {
-    /// Reads the program file; an empty [`Program`] when it is missing or
-    /// not a program.
-    pub fn read(path: &Path) -> Self {
-        std::fs::read(path)
-            .ok()
+    /// The program of a game (`nanairo.exe`); an empty [`Program`] when it
+    /// is missing or not a program.
+    pub fn of_game(game: &silky_format::game::Game) -> Self {
+        game.file("nanairo.exe")
             .and_then(|d| Pe::parse(&d).map(|pe| Self::from_pe(&pe)))
             .unwrap_or_default()
-    }
-
-    /// The program of a game folder (`nanairo.exe`, any case).
-    pub fn of_folder(root: &Path) -> Self {
-        let exact = root.join("nanairo.exe");
-        let path = if exact.is_file() {
-            Some(exact)
-        } else {
-            std::fs::read_dir(root).ok().and_then(|dir| {
-                dir.flatten().map(|e| e.path()).find(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.eq_ignore_ascii_case("nanairo.exe"))
-                })
-            })
-        };
-        path.map(|p| Self::read(&p)).unwrap_or_default()
     }
 
     fn from_pe(pe: &Pe) -> Self {
@@ -209,11 +189,11 @@ impl Program {
 const RT_DIALOG: u16 = 5;
 
 /// The parts of a PE file this needs: its sections and resources.
-struct Pe<'a> {
+pub(crate) struct Pe<'a> {
     data: &'a [u8],
-    base: u64,
+    pub(crate) base: u64,
     /// Virtual address, virtual size, file offset, file size, flags.
-    sections: Vec<(u32, u32, u32, u32, u32)>,
+    pub(crate) sections: Vec<(u32, u32, u32, u32, u32)>,
     resources: u32,
 }
 
@@ -226,7 +206,7 @@ fn u32_at(d: &[u8], o: usize) -> Option<u32> {
 }
 
 impl<'a> Pe<'a> {
-    fn parse(data: &'a [u8]) -> Option<Self> {
+    pub(crate) fn parse(data: &'a [u8]) -> Option<Self> {
         if data.get(..2)? != b"MZ" {
             return None;
         }
@@ -267,7 +247,7 @@ impl<'a> Pe<'a> {
     }
 
     /// The file offset of a relative virtual address.
-    fn offset(&self, rva: u32) -> Option<usize> {
+    pub(crate) fn offset(&self, rva: u32) -> Option<usize> {
         self.sections
             .iter()
             .find_map(|&(va, vsize, raw, rsize, _)| {
@@ -670,7 +650,7 @@ mod tests {
 
     #[test]
     fn missing_program_is_empty() {
-        let p = Program::read(Path::new("/nonexistent/nanairo.exe"));
+        let p = Program::default();
         assert!(p.menu.is_none() && p.tips.is_none());
         assert_eq!(p.window_title(), FALLBACK_TITLE);
     }
@@ -683,7 +663,7 @@ mod tests {
         let Ok(folder) = std::env::var("SILKY_NANAIRO") else {
             return;
         };
-        let p = Program::of_folder(Path::new(&folder));
+        let p = Program::of_game(&silky_format::game::Game::open(folder).unwrap());
         let menu = p.menu.as_ref().expect("menu 105");
         assert_eq!(menu.len(), 4);
         let mut ids = Vec::new();

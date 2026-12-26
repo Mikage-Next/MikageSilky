@@ -268,8 +268,27 @@ impl Vm {
     pub fn trace_take(&mut self) -> Vec<Call> {
         self.trace
             .as_mut()
-            .map(|t| std::mem::take(&mut t.calls))
+            .map(|t| {
+                t.open = None;
+                std::mem::take(&mut t.calls)
+            })
             .unwrap_or_default()
+    }
+
+    /// The calls recorded so far.
+    pub fn trace_calls(&self) -> &[Call] {
+        self.trace.as_ref().map_or(&[], |t| &t.calls)
+    }
+
+    /// A value left where the statement of call `i` was is its result.
+    fn trace_result(&mut self, i: usize, base: usize) {
+        if self.stack.len() != base + 1 {
+            return;
+        }
+        let result = Arg::from(&self.stack[base]);
+        if let Some(c) = self.trace.as_mut().and_then(|t| t.calls.get_mut(i)) {
+            c.result = Some(result);
+        }
     }
 
     /// Takes over the trace of `old`, for a host that replaces its
@@ -588,6 +607,9 @@ impl Vm {
     /// Runs until a host callback yields, options are ready, the script
     /// ends, or `budget` instructions have run.
     pub fn run(&mut self, host: &mut dyn Host, budget: u64) -> Result<Stop> {
+        if let Some((i, base)) = self.trace.as_mut().and_then(|t| t.open.take()) {
+            self.trace_result(i, base);
+        }
         for _ in 0..budget {
             let offset = self.pc;
             match self.step(host) {
@@ -726,13 +748,11 @@ impl Vm {
                 };
                 self.text_base = None;
                 let flow = host.native(self, class)?;
-                // A value left where the statement was is the call's result.
                 if let Some((i, base)) = traced {
-                    if self.stack.len() == base + 1 {
-                        let result = Arg::from(&self.stack[base]);
-                        if let Some(t) = &mut self.trace {
-                            t.calls[i].result = Some(result);
-                        }
+                    self.trace_result(i, base);
+                    // A host that yields may answer before the next run.
+                    if let (Flow::Yield, Some(t)) = (flow, &mut self.trace) {
+                        t.open = Some((i, base));
                     }
                 }
                 if flow == Flow::Yield {
@@ -1218,6 +1238,24 @@ mod tests {
         assert_eq!(calls[1].args, [Arg::Int(3), Arg::Str("BG".into())]);
         assert_eq!(calls[1].result, None);
         assert_eq!(calls.len(), 2);
+
+        // A host that yields and answers later: the answer is the result.
+        struct Later;
+        impl Host for Later {
+            fn native(&mut self, vm: &mut Vm, _: i32) -> Result<Flow> {
+                vm.pop_statement();
+                Ok(Flow::Yield)
+            }
+        }
+        let s = Asm(Vec::new()).push(24).push(29).op(0x18).op(0x00).script();
+        let mut vm = Vm::new(Profile::default());
+        vm.jump_script("T.MES", s);
+        vm.trace_start();
+        assert_eq!(vm.run(&mut Later, 100).unwrap(), Stop::Yield);
+        assert_eq!(vm.trace_calls()[0].result, None);
+        vm.push(9);
+        assert_eq!(vm.run(&mut Later, 100).unwrap(), Stop::Ended);
+        assert_eq!(vm.trace_take()[0].result, Some(Arg::Int(9)));
 
         // message 5, the options, the host's choice, then Shake.
         let (code, _) = option_code();

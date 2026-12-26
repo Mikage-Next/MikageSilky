@@ -36,6 +36,8 @@ pub const TABLES: Tables = Tables {
     tracks: 32,
     track_files: &TRACK_FILES,
     track_bytes: &TRACK_BYTES,
+    look: &super::omake::APEIRIA_LOOK,
+    cg_close_gaps: false,
     extras_music: "casablanca_shortinst.wav",
     scroll_tenths: 240,
 };

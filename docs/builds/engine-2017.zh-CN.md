@@ -2,7 +2,7 @@
 
 [English](engine-2017.md) | 简体中文
 
-五个程序所用的引擎，都用 Visual Studio 2013 链接。除特别标注外，均从可执行文件读出。
+八个程序所用的引擎，都用 Visual Studio 2013 链接。除特别标注外，均从可执行文件读出。
 
 | 程序 | 版本 | 链接时间（UTC） | SHA-256 |
 | --- | --- | --- | --- |
@@ -12,8 +12,12 @@
 | `nanairo.exe`（なないろリンカネーション） | 1.0.0.2 | 2014-09-09 19:27:20 | 尚未记录 |
 | `ButterflySeeker.exe`（バタフライシーカー，更新 1.0.1.0） | 1.0.1.0 | 2018-03-27 03:54:10 | `4eb6b44c84917f37e7e50bf1892ff71b5d91213d8a108bc1851e49929786790a` |
 | `ButterflySeeker.exe`（购买者特典剧本补丁） | 1.0.2.0 | 2018-04-23 10:30:16 | `455c7ae5f9e335d1e7b27ccba1f55c05f701fc7fe6cfb8919c8d0c048e080956` |
+| `ChaosNightmare.exe`（バタフライシーカー ～カオスナイトメア～） | 1.0.0.0 | 2018-08-19 22:52:54 | `89f911d627195c7d9a395adfb786cac439c4861c7fa03cdb7f7cdc08a15a600a` |
+| `kotonatsu.exe`（言の葉舞い散る夏の風鈴，盒装版光盘） | 1.0.0.0 | 2018-12-09 23:04:52 | `f573c3ad5ac4e9424b7cd993e40f67b7ad7346acaa5f7bd8b22cba352e749247` |
+| `kotonatsu.exe`（更新 1.0.1.0） | 1.0.1.0 | 2018-12-11 04:48:07 | `16ceb65bcb5e04f63d9d9f83a79234a25c4aab7c6f15b6394db7f2670c7a4cfc` |
+| `kanoseka.exe`（缶詰少女ノ終末世界） | 1.0.0.0 | 2019-04-14 20:41:37 | `326974a0ae9d52dc1ff624d0ffeb36f6dccd7ee34932b1c306fb9007bd5b41ff` |
 
-`casablanca.exe` 大小为 1,559,040 字节。它的引擎代码和 `apeiria.exe` 相同，所以下面的差异对两者都成立。trace 探针地址只给出 `apeiria.exe`、`casablanca.exe`、`nanairo.exe`、`kimaten.exe` 和 `ButterflySeeker.exe` 1.0.1.0 的。
+`casablanca.exe` 大小为 1,559,040 字节。它的引擎代码和 `apeiria.exe` 相同，所以下面的差异对两者都成立。trace 探针地址只给出 `apeiria.exe`、`casablanca.exe`、`nanairo.exe`、`kimaten.exe`、`ButterflySeeker.exe` 1.0.1.0、`ChaosNightmare.exe`、`kotonatsu.exe` 1.0.1.0 和 `kanoseka.exe` 的。
 
 `kimaten.exe` 大小为 2,039,808 字节。在检查过的几处（图层 5 上的 `Sprite.1`、`BackLog`、`Movie.3`、`HEffect`），它的引擎调用与下表一致；它的 `Game` 命令见 [kimaten1.zh-CN.md](../games/kimaten1.zh-CN.md)。
 
@@ -28,6 +32,12 @@
 
 它的 `Game` 命令见 [butterflyseeker.zh-CN.md](../games/butterflyseeker.zh-CN.md)。
 
+它的 Fan Disc `ChaosNightmare.exe` 大小为 3,503,104 字节，引擎调用相同，也有同样的四处不同。它的 `Game` 命令新增的部分见 [chaosnightmare.zh-CN.md](../games/chaosnightmare.zh-CN.md)。
+
+`kotonatsu.exe`（言の葉舞い散る夏の風鈴）的程序几乎和 `apeiria.exe` 出自同一份代码。盒装版大小为 1,913,344 字节，1.0.1.0 为 1,912,320 字节。在整个游戏中，它的引擎调用与 silky-rs 按本引擎配置给出的一致；它的 `Game` 命令见 [kotonatsu.zh-CN.md](../games/kotonatsu.zh-CN.md)。
+
+`kanoseka.exe`（缶詰少女ノ終末世界）大小为 1,885,184 字节，约 83 % 的函数与 `kotonatsu.exe` 相同。在全部剧情中，它的引擎调用与 silky-rs 按本引擎配置给出的一致，只有 [kanoseka.zh-CN.md](../games/kanoseka.zh-CN.md#与原版的对照) 列出的几处不同；它的 `Game` 命令也见该页。
+
 ## 与 engine-2026 的不同
 
 | 调用 | 本版本 | engine-2026 |
@@ -36,7 +46,7 @@
 | 无参数的 `BackLog.3` | 结束该条目的语音标记 | 不这样调用 |
 | `Movie.2` | 关闭影片，不返回值（脚本在每次换场后调用） | 播放影片，返回是否播放 |
 | `Movie.3` | 返回值 | 不返回值 |
-| `Movie.1` | (_, 文件)：开启影片时的动态背景（来自脚本）。运行时尚未解码它，暂时显示同名图片 | 不调用 |
+| `Movie.1` | (_, 文件)：开启影片时的动态背景。`.mov` 文件给出流的名字，并说明是否循环 | 不调用 |
 | `BackLog.4` 到 `BackLog.7` | 返回值 | 不返回值 |
 | `OneMes.5` | 返回值 | 不返回值 |
 | `Save.3`、`Save.8` | 返回值 | 不返回值 |
@@ -52,6 +62,8 @@
 | `native` 处理函数；弹出类号，再按 类号 − 1 分派 | 0x49e0a0 |
 | 断点：类号已弹出，语句的值仍在栈上 | 0x49e103（`eax` = 类号，`esi` = 脚本对象，开头就是它的值栈 vector） |
 | 弹出值：复制栈顶的值，每个 0x20 字节；+0 为种类（0 数字，1 字符串），+4 为数字，+8 为 `std::string` | 0x4b2e90 |
+| 脚本自身循环的返回地址，在断点处从 `[[ebp]+4]` 读取。一行显示之后，引擎会从别处（返回地址 0x4b78dd）把它的 `Voice.5` 和 `Game.11` 再执行一次，这并不是脚本发出的调用 | 0x4b741a |
+| `native` 处理函数刚返回之处，用来读返回值；这里同一循环的返回地址在 `[ebp+4]` | 0x4b2bfb（`edi` = 值栈） |
 | `message` 处理函数（在这里下断点可标出每条消息） | 0x4b2c00 |
 
 这个版本的 spec 见英文页面。
@@ -120,6 +132,7 @@
 ```json
 {
   "name": "kimaten 1.0.4.0 (2017)",
+  "sha256": "36148a0286bd9d31ceaec4323f4be987319bd759e68b5961c59c992b07b54700",
   "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
   "breakpoints": [
     {"at": "0x4a8673", "stack": true, "call": {"read": "eax", "names": {
@@ -149,6 +162,7 @@
 ```json
 {
   "name": "butterflyseeker 1.0.1.0 (2018)",
+  "sha256": "4eb6b44c84917f37e7e50bf1892ff71b5d91213d8a108bc1851e49929786790a",
   "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
   "breakpoints": [
     {"at": "0x49b073", "stack": true, "call": {"read": "eax", "names": {
@@ -161,14 +175,112 @@
 }
 ```
 
+### ChaosNightmare.exe
+
+`ChaosNightmare.exe` 1.0.0.0 链接后的地址（映像基址 0x400000），已在 Wine 下用全部剧情检查。值栈与 `ButterflySeeker.exe` 相同。
+
+| 内容 | 位置 |
+| --- | --- |
+| 脚本操作码 switch | 0x4b8035（字节表 0x4b83d4） |
+| `native` 处理函数 | 0x4a3620 |
+| 断点：类号已弹出，语句仍在栈上 | 0x4a3683（`eax` = 类号，`esi` = 执行对象） |
+| 脚本自身循环的返回地址，在断点处从 `[[ebp]+4]` 读取；引擎自己的重复调用来自 0x4bcf1d | 0x4bca5a |
+| `native` 处理函数刚返回之后，用来读结果 | 0x4b819b（`edi` = 值栈） |
+| `message` 处理函数（在此下断点可标记每条消息） | 0x4a57e0 |
+
+这个版本的 spec：
+
+```json
+{
+  "name": "chaosnightmare 1.0.0.0 (2018)",
+  "sha256": "89f911d627195c7d9a395adfb786cac439c4861c7fa03cdb7f7cdc08a15a600a",
+  "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
+  "breakpoints": [
+    {"at": "0x4a3683", "stack": true, "only": {"read": "[[ebp]+4]", "is": ["0x4bca5a"]},
+     "call": {"read": "eax", "names": {
+      "1": "Select", "2": "MesWnd", "3": "Shake", "10": "Font", "11": "Value", "12": "Mouse",
+      "13": "Anime", "14": "Flag", "15": "Music", "16": "Effect", "17": "HEffect", "18": "Voice",
+      "19": "Sprite", "20": "Screen", "21": "Script", "22": "BackLog", "23": "Movie", "24": "OneMes",
+      "25": "Xml", "26": "Ui", "27": "Save", "28": "Wait", "29": "Game"}}},
+    {"at": "0x4b819b", "result": true, "vector": "edi", "only": {"read": "[ebp+4]", "is": ["0x4bca5a"]}},
+    {"at": "0x4a57e0", "call": "message"}
+  ]
+}
+```
+
+### kotonatsu.exe
+
+按链接地址（映像基址 0x400000）给出的 `kotonatsu.exe` 1.0.1.0 中的地址，在 Wine 下用一条完整路线核对过。值栈与 `ButterflySeeker.exe` 相同。
+
+| 内容 | 位置 |
+| --- | --- |
+| `native` 处理函数中的断点：类别已弹出，语句仍在栈上 | 0x485973（`eax` = 类别，`esi` = 执行对象） |
+| 脚本自身循环的返回地址，在断点处从 `[[ebp]+4]` 读取 | 0x49f2da |
+| `native` 处理函数刚返回处，用于读取返回值 | 0x49aafb（`edi` = 值栈） |
+| `message` 处理函数（在这里下断点可标记每条消息） | 0x487ad0 |
+
+本版本的 spec：
+
+```json
+{
+  "name": "kotonatsu 1.0.1.0 (2018)",
+  "sha256": "16ceb65bcb5e04f63d9d9f83a79234a25c4aab7c6f15b6394db7f2670c7a4cfc",
+  "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
+  "breakpoints": [
+    {"at": "0x485973", "stack": true, "only": {"read": "[[ebp]+4]", "is": ["0x49f2da"]},
+     "call": {"read": "eax", "names": {
+      "1": "Select", "2": "MesWnd", "3": "Shake", "10": "Font", "11": "Value", "12": "Mouse",
+      "13": "Anime", "14": "Flag", "15": "Music", "16": "Effect", "17": "HEffect", "18": "Voice",
+      "19": "Sprite", "20": "Screen", "21": "Script", "22": "BackLog", "23": "Movie", "24": "OneMes",
+      "25": "Xml", "26": "Ui", "27": "Save", "28": "Wait", "29": "Game"}}},
+    {"at": "0x49aafb", "result": true, "vector": "edi", "only": {"read": "[ebp+4]", "is": ["0x49f2da"]}},
+    {"at": "0x487ad0", "call": "message"}
+  ]
+}
+```
+
+### kanoseka.exe
+
+按链接地址（映像基址 0x400000）给出的 `kanoseka.exe` 1.0.0.0 中的地址，在 Wine 下用全部剧情核对过。值栈与 `ButterflySeeker.exe` 相同。
+
+| 内容 | 位置 |
+| --- | --- |
+| `native` 处理函数中的断点：类别已弹出，语句仍在栈上 | 0x482e13（`eax` = 类别，`esi` = 执行对象） |
+| 脚本自身循环的返回地址，在断点处从 `[[ebp]+4]` 读取 | 0x49c90a |
+| `native` 处理函数刚返回处，用于读取返回值 | 0x4980fb（`edi` = 值栈） |
+| `message` 处理函数（在这里下断点可标记每条消息） | 0x484f50 |
+
+本版本的 spec：
+
+```json
+{
+  "name": "kanoseka 1.0.0.0 (2019)",
+  "sha256": "326974a0ae9d52dc1ff624d0ffeb36f6dccd7ee34932b1c306fb9007bd5b41ff",
+  "stack": {"vector": "esi", "size": 32, "kind": 0, "int": 4, "str": 8, "kinds": {"0": "int", "1": "str"}},
+  "breakpoints": [
+    {"at": "0x482e13", "stack": true, "only": {"read": "[[ebp]+4]", "is": ["0x49c90a"]},
+     "call": {"read": "eax", "names": {
+      "1": "Select", "2": "MesWnd", "3": "Shake", "10": "Font", "11": "Value", "12": "Mouse",
+      "13": "Anime", "14": "Flag", "15": "Music", "16": "Effect", "17": "HEffect", "18": "Voice",
+      "19": "Sprite", "20": "Screen", "21": "Script", "22": "BackLog", "23": "Movie", "24": "OneMes",
+      "25": "Xml", "26": "Ui", "27": "Save", "28": "Wait", "29": "Game"}}},
+    {"at": "0x4980fb", "result": true, "vector": "edi", "only": {"read": "[ebp+4]", "is": ["0x49c90a"]}},
+    {"at": "0x484f50", "call": "message"}
+  ]
+}
+```
+
 ## 安装文件和存档
 
-`apeiria.exe` 从 `AppData\Roaming\SilkysPlus\apeiria` 读取 `apeiria_inst.xml`，其中 `InstallPath` 没有设置时立即停止；存档和设置在它旁边的 `Save` 文件夹中。`casablanca.exe` 同样从 `AppData\Roaming\SilkysPlus\casablanca` 读取 `casablanca_inst.xml`，它的设置和存档也在旁边的 `Save` 文件夹中（设置文件 `Save\casablanca.xml`）。把那里 `onemes.dat` 的每一位都设为 1 后，按住 Ctrl 就能把剧情快进到要记录的地方。
+`apeiria.exe` 从 `AppData\Roaming\SilkysPlus\apeiria` 读取 `apeiria_inst.xml`，其中 `InstallPath` 没有设置时立即停止；存档和设置在它旁边的 `Save` 文件夹中。`casablanca.exe` 同样从 `AppData\Roaming\SilkysPlus\casablanca` 读取 `casablanca_inst.xml`，它的设置和存档也在旁边的 `Save` 文件夹中（设置文件 `Save\casablanca.xml`）。`kotonatsu.exe` 从 `AppData\Roaming\SilkysPlus\kotonatsu` 读取 `kotonatsu_inst.xml`，存档和设置在旁边的 `Save` 文件夹中；`kanoseka.exe` 同样使用 `AppData\Roaming\SilkysPlus\kanoseka` 中的 `kanoseka_inst.xml`。把那里 `onemes.dat` 的每一位都设为 1 后，按住 Ctrl 就能把剧情快进到要记录的地方。
 
 ## 游戏
 
 - [景の海のアペイリア](../games/apeiria.zh-CN.md)
 - [景の海のアペイリア ～カサブランカの騎士～](../games/casablanca.zh-CN.md)
+- [言の葉舞い散る夏の風鈴](../games/kotonatsu.zh-CN.md)
+- [缶詰少女ノ終末世界](../games/kanoseka.zh-CN.md)
 - [きまぐれテンプテーション](../games/kimaten1.zh-CN.md)
 - [なないろリンカネーション](../games/nanairo.zh-CN.md)
 - [バタフライシーカー](../games/butterflyseeker.zh-CN.md)
+- [バタフライシーカー ～カオスナイトメア～](../games/chaosnightmare.zh-CN.md)

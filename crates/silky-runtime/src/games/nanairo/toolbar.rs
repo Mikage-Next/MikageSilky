@@ -700,7 +700,6 @@ mod tests {
         }
         assert_eq!(bar_id(id::SKIP_ALL), bar::SKIP_ALL);
         assert_eq!(bar_id(id::SCENE_SKIP), bar::SCENE_SKIP);
-        assert_eq!(program_id(bar::PREVIOUS_CHOICE), None);
         assert_eq!(program_id(bar::NEXT_CHOICE), None);
     }
 

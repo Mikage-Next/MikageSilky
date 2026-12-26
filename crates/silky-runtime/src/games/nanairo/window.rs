@@ -227,7 +227,7 @@ impl Bar {
             buttons,
             mark: std::cell::Cell::new(None),
             shift: std::cell::Cell::new(0),
-            program: Program::of_folder(&assets.game().root),
+            program: Program::of_game(assets.game()),
         })
     }
 

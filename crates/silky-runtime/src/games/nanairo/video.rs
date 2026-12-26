@@ -92,16 +92,22 @@ pub fn is_background(s: &Sprite) -> bool {
 }
 
 /// Puts the moving background up: the movie plays over the whole screen
-/// for ever, at once, until the background changes.
-pub fn background_begin(st: &mut Stage, name: &str) {
+/// at once, until the background changes: for ever, or once and then its last
+/// picture stays.
+pub fn background_begin(st: &mut Stage, name: &str, looped: bool) {
     clear(st, BACKGROUND);
     let mut fx = Fx::new(st, BACKGROUND);
-    let id = fx.sprite(0, video(name, OPAQUE, WHITE), Z_BACKGROUND);
+    let id = fx.sprite(0, video_with(name, OPAQUE, WHITE, looped), Z_BACKGROUND);
     if let Some(Step::Add(s)) = fx.steps.last_mut() {
         s.shown = true;
     }
     fx.run();
     st.until_background.push(id);
+}
+
+/// Whether a moving background is up.
+pub fn background_up(st: &Stage) -> bool {
+    st.sprites.iter().any(is_background)
 }
 
 /// `Movie.2`: the moving background is closed and the stage's picture
@@ -258,7 +264,9 @@ fn sound_channel(id: u32) -> i32 {
 impl Runtime {
     /// Times the layer movies by their sound (see [`LayerAudio`]).
     pub(crate) fn nanairo_movie_clocks(&mut self) {
-        if self.assets.game().title != silky_format::game::Title::Nanairo {
+        use silky_format::game::Title;
+        // The films of 景の海のアペイリア have no sound.
+        if !matches!(self.assets.game().title, Title::Nanairo | Title::Fuyukuru) {
             return;
         }
         let assets = &self.assets;
@@ -298,8 +306,25 @@ impl Runtime {
         // The movie takes the place of the picture the scene had put up,
         // as the still of the script's other branch does.
         self.scene.layers.remove(&super::stage::OVERLAY_SPRITE);
-        background_begin(&mut self.scene.effects, name);
+        background_begin(&mut self.scene.effects, name, true);
         true
+    }
+
+    /// The same for `Movie.0` and `Movie.1` of 景の海のアペイリア, whose
+    /// descriptors say which movies play over and over.
+    pub(crate) fn apeiria_background_movie(&mut self, name: &str) -> bool {
+        if !self.movie_playable(name) {
+            return false;
+        }
+        let looped = self.movie_loops(name);
+        background_begin(&mut self.scene.effects, name, looped);
+        true
+    }
+
+    /// The stream of the movie a script names.
+    pub(crate) fn movie_stream_name(&self, name: &str) -> String {
+        let descriptor = self.assets.read(Kind::Movie, name).unwrap_or_default();
+        stream_name(&descriptor, name)
     }
 
     /// Starts the sound of a scene movie.
@@ -357,7 +382,7 @@ mod tests {
     #[test]
     fn the_background_movie_goes_with_the_background() {
         let mut st = Stage::default();
-        background_begin(&mut st, "BG020002.mov");
+        background_begin(&mut st, "BG020002.mov", true);
         let s = st.sprites.iter().find(|s| is_background(s)).unwrap();
         assert!(s.shown);
         assert!(matches!(&s.look, Look::Video { looped: true, .. }));
@@ -433,7 +458,7 @@ mod tests {
     fn a_movie_on_the_stage_keeps_the_screen_changing() {
         let mut st = Stage::default();
         assert!(!st.advance(16));
-        background_begin(&mut st, "BG020002.mov");
+        background_begin(&mut st, "BG020002.mov", true);
         assert!(st.advance(16));
         assert_eq!(st.video_ms, 16);
         st.clear(BACKGROUND);
@@ -523,7 +548,7 @@ mod tests {
 
     fn layer_stage() -> Stage {
         let mut st = Stage::default();
-        background_begin(&mut st, "BG.mov");
+        background_begin(&mut st, "BG.mov", true);
         st
     }
 

@@ -216,9 +216,9 @@ CG, scene and music modes (`Game.30` to `Game.32`) are tabs of one screen: a pre
 
 ## Compared with the original
 
-Frames of the first action menu and the first map (second chapter) were compared with screenshots of the original at the same pointer positions (menu: look, move; map: rooms 101 and 102; plus the frame right after pressing Move). The backgrounds differ (the reference save loads a different scene), so only the interface pixels were measured: over the pixels the interface draws opaquely the map matches to an RMSE of about 3 to 5 (floors, cards, crown and wings, locked card, title, back button, information line), and the menu buttons, heart marker, pressed state and title match as well. One difference was found and fixed: the menu wrote a help line when a large button was hovered, the original does not. The history button is grey in the reference only because that save has no backlog. A right click on the map did not cancel in the reference run; the exe's handler answers 100 when the back button is on, so that is taken to be a test artefact (the click may have been missed) and was not copied.
+Frames of the first action menu and the first map (second chapter) were compared with screenshots of the original at the same pointer positions (menu: look, move; map: rooms 101 and 102; plus the frame right after pressing Move). The backgrounds differ (the reference save loads a different scene), so only the interface pixels were measured: over the pixels the interface draws opaquely the map matches to an RMSE of about 3 to 5 (floors, cards, crown and wings, locked card, title, back button, information line), and the menu buttons, heart marker, pressed state and title match as well. As in the original, the menu writes no help line when a large button is hovered. The history button is grey in the reference only because that save has no backlog. A right click on the map did not cancel in the reference run; the exe's handler answers 100 when the back button is on, so that is taken to be a test artefact (the click may have been missed) and was not copied.
 
-The notebook (opened from the action menu's bar, six entries new, the rest locked) was compared with frames of the original in the chrome areas: the list column, the new and locked markers, both page pills and arrows, the title area and the lower bar match to an RMSE of about 1 (top) and 4 (the whole bottom strip, which keeps an edge-blur difference on the bar's frames in the reference that the pixels of our sheet do not reproduce). Fixed from that: the notebook's own button is lit instead of grey, history and load grey as on the bar, the help line's place, size and black edge, and the key focus (the same four keys, Right then Left then Down give the original's help lines and outlined first row). Opening takes the same 12 frame fade.
+The notebook (opened from the action menu's bar, six entries new, the rest locked) was compared with frames of the original in the chrome areas: the list column, the new and locked markers, both page pills and arrows, the title area and the lower bar match to an RMSE of about 1 (top) and 4 (the whole bottom strip, which keeps an edge-blur difference on the bar's frames in the reference that the pixels of our sheet do not reproduce). As in the original, the notebook's own button is lit instead of grey, history and load grey as on the bar, the help line's place, size and black edge, and the key focus (the same four keys, Right then Left then Down give the original's help lines and outlined first row). Opening takes the same 12 frame fade.
 
 The effects were compared under Wine by overall and cell luminance curves (the original ran 11 to 35 frames a second, depending on load): types 0, 1, 2, 3, 4 and `1002` sub 1 match. `1002` sub 3 is too short for the capture to resolve. Types 5 to 8 and subs 2, 4, 5 and 6 were not captured, so they are not compared.
 
@@ -228,16 +228,16 @@ The notice strips, the notebook's help line and the Anne viewer's rows and help 
 
 Ours draws these screens the same way: the font is fitted so that its Windows ascent plus descent fill the cell less two, at a whole number of pixels per em as GDI does, with the baseline at its scaled Windows ascent (a font without those tables takes the height as its em), the glyph is smeared one pixel to the right for the bold (fonts without a bold face are emboldened that way), the edge is the same smeared glyph eight times around, and the colour glyph starts at (1, 1). The width the exe asks for is not followed; ours keeps the glyph's own proportions. The word that selects bold (bit 0), the edge (bit 1), another draw mode (bit 2) and a shadow (bit 3) is script global 29: the engine's globals are a table of 32 byte values, and the text routine reads global 29's value. `START.mes` sets bits 0 and 1 and nothing else, and no other script writes it, so the text is bold and edged, as ours draws it (confirmed under Wine). The other edged text (message window, option lists, balloons) still has its own measured sizes.
 
-Ink of the help lines and the motion rows, original under Wine against ours (ink is the colour glyph with its dark edge; measured from hovered minus unhovered frames; ours with the IPAGothic test font, before and after the cell height rule):
+Ink of the help lines and the motion rows, original under Wine against ours (ink is the colour glyph with its dark edge; measured from hovered minus unhovered frames; ours with the IPAGothic test font):
 
-| Text | Original | Ours before | Ours now |
-| --- | --- | --- | --- |
-| Notebook help, 16 px at (668, 695), 【アンネリーゼ】を閲覧します: ink | x 674 to 888, rows +1 to +14 | x 677 to 891, +0 to +15 | x 677 to 890, +0 to +14 |
-| Anne viewer help, 16 px at (648, 696), アクションモーションを再生します: ink | rows +1 to +14 | +0 to +14 | +0 to +13 |
-| The same: colour | x 651 to 898, rows +2 to +13 | x 651 to 901, +2 to +13 | x 651 to 900, +2 to +12 |
-| Motion row 0, 24 px at (1005, 162), アクション001: colour | x 1008 to 1156, rows +3 to +17 | x 1009 to 1157, +3 to +20 | x 1009 to 1156, +4 to +18 |
+| Text | Original | Ours |
+| --- | --- | --- |
+| Notebook help, 16 px at (668, 695), 【アンネリーゼ】を閲覧します: ink | x 674 to 888, rows +1 to +14 | x 677 to 890, +0 to +14 |
+| Anne viewer help, 16 px at (648, 696), アクションモーションを再生します: ink | rows +1 to +14 | +0 to +13 |
+| The same: colour | x 651 to 898, rows +2 to +13 | x 651 to 900, +2 to +12 |
+| Motion row 0, 24 px at (1005, 162), アクション001: colour | x 1008 to 1156, rows +3 to +17 | x 1009 to 1156, +4 to +18 |
 
-The Wine prefix has no MS Gothic, so the original most likely drew with IPAGothic too, whose Windows descent (401 in 2048) is deeper than its em leaves, which is why the 24 pixel rows were three rows too tall before. What is left is a row here and there and the notebook line's three pixels to the left: the font's rasterization and the narrower width the exe asks for, not the sizing. With MS Gothic the rule gives the em the old sizing used.
+The Wine prefix has no MS Gothic, so the original most likely drew with IPAGothic too, whose Windows descent (401 in 2048) is deeper than its em leaves. What is left is a row here and there and the notebook line's three pixels to the left: the font's rasterization and the narrower width the exe asks for, not the sizing. With MS Gothic the em equals the cell height.
 
 ## Quick slots and the replay question
 
@@ -253,7 +253,7 @@ The Wine prefix has no MS Gothic, so the original most likely drew with IPAGothi
 
 ## Notices and blink compared
 
-The notice strip (geometry, rows 32 to 66, width, pitch, removal order bottom up, text place) and the notebook button's blink (rhythm and target) were compared with frames of the original under Wine. Fixed from that: the strip showed seams (the pieces were blended over each other), the text was thin and without the black edge, and the bar had no tooltip balloon (the original shows it above the notebook button while it blinks). Not matched: the original's frame rate varied during the run, so slide times differ by tens of milliseconds.
+The notice strip (geometry, rows 32 to 66, width, pitch, removal order bottom up, text place) and the notebook button's blink (rhythm and target) were compared with frames of the original under Wine. Not matched: the original's frame rate varied during the run, so slide times differ by tens of milliseconds.
 
 ## Headless routes
 
@@ -270,8 +270,6 @@ Routes for `sel=`:
 | ed00, 06_2 | 耐える,ここではイチャイチャしない,振り払う,実はまだ……,参考になります,漫画の好みを聞いてみる,知っていると答える,可愛いおじさん,あまり読まない,これ以上は近づかない,その場に腰を下ろす,声をかけつづける |
 | true | 抱きしめる,ここではイチャイチャしない,振り払う,これ以上は近づかない,その場に腰を下ろす,声をかけつづける |
 | bad3 | 抱きしめる,イチャイチャしていく,振り払う,実はまだ……,参考になります,漫画の好みを聞いてみる,知っていると答える,可愛いおじさん,あまり読まない,これ以上は近づかない,その場に腰を下ろす,声をかけつづける |
-
-The earlier `03_03_c-3` loop was the picker, not the port.
 
 ## Where things are in the executable
 

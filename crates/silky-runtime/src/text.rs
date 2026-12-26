@@ -15,11 +15,88 @@ use crate::canvas::Glyph;
 use crate::render::Canvas;
 use crate::{Error, Result};
 
+pub use fontdue::{LineMetrics, Metrics, OutlineBounds};
+
+/// A font the system draws with, for fonts whose shapes fontdue cannot
+/// read. Metrics and masks mean what fontdue's do.
+pub trait SystemFace: Send + Sync {
+    /// Whether the font has a glyph for `c`.
+    fn has(&self, c: char) -> bool;
+    fn metrics(&self, c: char, size: f32) -> Metrics;
+    /// The coverage mask of `c`, top row first.
+    fn rasterize(&self, c: char, size: f32) -> (Metrics, Vec<u8>);
+    fn line_metrics(&self, size: f32) -> Option<LineMetrics>;
+    fn win_metrics(&self) -> Option<WinMetrics>;
+}
+
+enum Source {
+    File(Font),
+    System(Box<dyn SystemFace>),
+}
+
+/// A font read for drawing. A CJK font file takes a second or more to
+/// read and hundreds of megabytes, so renderers can share one.
+pub struct Face {
+    source: Source,
+    /// The Windows line metrics, as a GDI font of a given cell height
+    /// uses them.
+    win: Option<WinMetrics>,
+}
+
+impl Face {
+    /// Reads a font file. A `.ttc` gives its first face.
+    pub fn read(data: &[u8]) -> Result<Self> {
+        let font = Font::from_bytes(data, FontSettings::default())
+            .map_err(|e| Error::Font(e.to_string()))?;
+        let win = WinMetrics::read(data);
+        Ok(Self {
+            source: Source::File(font),
+            win,
+        })
+    }
+
+    /// A font the system draws with.
+    pub fn system(face: Box<dyn SystemFace>) -> Self {
+        let win = face.win_metrics();
+        Self {
+            source: Source::System(face),
+            win,
+        }
+    }
+
+    /// Whether the font has a glyph for `c`.
+    pub fn has(&self, c: char) -> bool {
+        match &self.source {
+            Source::File(f) => f.lookup_glyph_index(c) != 0,
+            Source::System(f) => f.has(c),
+        }
+    }
+
+    pub fn metrics(&self, c: char, size: f32) -> Metrics {
+        match &self.source {
+            Source::File(f) => f.metrics(c, size),
+            Source::System(f) => f.metrics(c, size),
+        }
+    }
+
+    /// The coverage mask of `c` at `size` pixels, top row first.
+    pub fn rasterize(&self, c: char, size: f32) -> (Metrics, Vec<u8>) {
+        match &self.source {
+            Source::File(f) => f.rasterize(c, size),
+            Source::System(f) => f.rasterize(c, size),
+        }
+    }
+
+    pub fn horizontal_line_metrics(&self, size: f32) -> Option<LineMetrics> {
+        match &self.source {
+            Source::File(f) => f.horizontal_line_metrics(size),
+            Source::System(f) => f.line_metrics(size),
+        }
+    }
+}
+
 pub struct TextRenderer {
-    fonts: Vec<Font>,
-    /// The Windows line metrics of each face, as a GDI font of a given
-    /// cell height uses them.
-    win: Vec<Option<WinMetrics>>,
+    fonts: Vec<Arc<Face>>,
     /// Pen advance of CJK characters (and the punctuation used with them),
     /// as a multiple of the text size. `None` uses the font's own advance;
     /// set it for Chinese text only. A screen with its own spacing changes
@@ -39,20 +116,20 @@ impl TextRenderer {
     /// Loads fonts from file contents, in fallback order. A `.ttc` uses its
     /// first face.
     pub fn new(files: &[Vec<u8>]) -> Result<Self> {
-        let fonts = files
+        let faces = files
             .iter()
-            .map(|data| {
-                Font::from_bytes(data.as_slice(), FontSettings::default())
-                    .map_err(|e| Error::Font(e.to_string()))
-            })
+            .map(|data| Face::read(data).map(Arc::new))
             .collect::<Result<Vec<_>>>()?;
+        Self::with_faces(faces)
+    }
+
+    /// Draws with fonts read before, in fallback order.
+    pub fn with_faces(fonts: Vec<Arc<Face>>) -> Result<Self> {
         if fonts.is_empty() {
             return Err(Error::Font("no font given".into()));
         }
-        let win = files.iter().map(|d| WinMetrics::read(d)).collect();
         Ok(Self {
             fonts,
-            win,
             wide_advance: Default::default(),
             half_cells: std::cell::Cell::new(false),
             glyphs: Default::default(),
@@ -60,14 +137,14 @@ impl TextRenderer {
     }
 
     /// The faces, in fallback order.
-    pub fn faces(&self) -> &[Font] {
+    pub fn faces(&self) -> &[Arc<Face>] {
         &self.fonts
     }
 
     /// The Windows line metrics of the first face, if its tables have
     /// them.
     pub fn win_metrics(&self) -> Option<WinMetrics> {
-        self.win.first().copied().flatten()
+        self.fonts[0].win
     }
 
     pub fn set_wide_advance(&mut self, k: Option<f32>) {
@@ -112,15 +189,12 @@ impl TextRenderer {
         r
     }
 
-    fn font_for(&self, c: char) -> &Font {
+    fn font_for(&self, c: char) -> &Face {
         &self.fonts[self.font_index(c)]
     }
 
     fn font_index(&self, c: char) -> usize {
-        self.fonts
-            .iter()
-            .position(|f| f.lookup_glyph_index(c) != 0)
-            .unwrap_or(0)
+        self.fonts.iter().position(|f| f.has(c)).unwrap_or(0)
     }
 
     /// The coverage mask of `c` at `size` pixels, kept for later frames.
@@ -410,10 +484,18 @@ fn is_wide(c: char) -> bool {
     )
 }
 
-/// Characters that take a full cell in CJK text, including the quotes and
-/// dashes that Latin fonts draw narrow.
+/// Characters that take a full cell in CJK text: the two-byte ones of the
+/// games' code pages, including the quotes, dashes, signs and shapes that
+/// Latin fonts draw narrow.
 fn takes_cell(c: char) -> bool {
-    is_wide(c) || matches!(c, '“' | '”' | '‘' | '’' | '…' | '—')
+    is_wide(c)
+        || matches!(
+            c,
+            '“' | '”' | '‘' | '’' | '…' | '‥' | '—' | '―' | '×' | '÷' | '±' | '°' | '§' | '¶'
+        )
+        // Greek and Cyrillic; then the per mille sign and primes up to the
+        // musical notes: arrows, signs, frames and shapes.
+        || matches!(c as u32, 0x370..=0x4ff | 0x2030..=0x2bff)
 }
 
 /// Words with their following space kept as separate items; each CJK
@@ -438,7 +520,65 @@ fn split_words(text: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::split_words;
+    use std::sync::Arc;
+
+    use fontdue::{LineMetrics, Metrics};
+
+    use super::{split_words, Face, SystemFace, TextRenderer, WinMetrics};
+    use crate::render::Canvas;
+
+    /// Draws every character but `lacks` as a solid square.
+    struct Square {
+        lacks: Option<char>,
+        side: usize,
+    }
+
+    impl SystemFace for Square {
+        fn has(&self, c: char) -> bool {
+            Some(c) != self.lacks
+        }
+
+        fn metrics(&self, _: char, _: f32) -> Metrics {
+            Metrics {
+                width: self.side,
+                height: self.side,
+                advance_width: 10.0,
+                ..Default::default()
+            }
+        }
+
+        fn rasterize(&self, c: char, size: f32) -> (Metrics, Vec<u8>) {
+            (self.metrics(c, size), vec![255; self.side * self.side])
+        }
+
+        fn line_metrics(&self, _: f32) -> Option<LineMetrics> {
+            None
+        }
+
+        fn win_metrics(&self) -> Option<WinMetrics> {
+            None
+        }
+    }
+
+    #[test]
+    fn system_faces_draw_and_fall_back() {
+        let face = |lacks, side| Arc::new(Face::system(Box::new(Square { lacks, side })));
+        let tr = TextRenderer::with_faces(vec![face(Some('b'), 2), face(None, 4)]).unwrap();
+        let painted = |c: &str| {
+            let mut canvas = Canvas::new(20, 20);
+            tr.draw_plain(&mut canvas, c, 5.0, 10.0, 8.0, [255; 4]);
+            canvas.rgba.chunks_exact(4).filter(|p| p[0] == 255).count()
+        };
+        assert_eq!(painted("a"), 4);
+        assert_eq!(painted("b"), 16);
+        assert_eq!(tr.width("ab", 8.0), 20.0);
+    }
+
+    #[test]
+    fn two_byte_signs_take_a_cell() {
+        assert!("―×★♪→─Ωあ。".chars().all(super::takes_cell));
+        assert!("a-é–ｱ".chars().all(|c| !super::takes_cell(c)));
+    }
 
     #[test]
     fn words_and_cjk() {

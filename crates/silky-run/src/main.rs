@@ -12,6 +12,8 @@ use silky_format::map::MapFile;
 use silky_format::mes::{Profile, Script};
 use silky_vm::native::{self, script, GAME, SCRIPT};
 
+mod play;
+
 /// Native class of the backlog.
 const BACKLOG: i32 = 22;
 use silky_vm::{Flow, Host, Stop, Value, Vm};
@@ -27,7 +29,7 @@ struct Cli {
 enum Command {
     /// Run the game's scripts headless and print every engine call.
     Trace {
-        /// Game folder (with Patch.xml or the archives).
+        /// Game folder (with Patch.xml or the archives), or a disc image (.iso).
         game: PathBuf,
         /// Script to start with.
         #[arg(long, default_value = "start.mes")]
@@ -62,7 +64,7 @@ enum Command {
     /// Run the game headless with the runtime and save frames as PNG: the
     /// title screen and the chosen message lines.
     Snap {
-        /// Game folder (with Patch.xml or the archives).
+        /// Game folder (with Patch.xml or the archives), or a disc image (.iso).
         game: PathBuf,
         /// Folder for the PNG files.
         #[arg(long, default_value = "snaps")]
@@ -138,6 +140,57 @@ enum Command {
         renderer: String,
         /// Write the engine calls of the run to this trace file (see
         /// docs/trace.md).
+        #[arg(long)]
+        trace: Option<PathBuf>,
+        /// Play the story as this trace of the original did: selections,
+        /// rooms, maps and menus are answered with the results it
+        /// recorded. The run stops where the trace gives no answer, or
+        /// where the two part.
+        #[arg(long)]
+        replay: Option<PathBuf>,
+    },
+    /// Play a plan of clicks, keys, waits and screenshots, the same the
+    /// agent plays on the original program (see docs/trace.md).
+    Play {
+        /// Game folder (with Patch.xml or the archives), or a disc image (.iso).
+        game: PathBuf,
+        /// The plan.
+        #[arg(long)]
+        plan: PathBuf,
+        /// The plan's seed, for one that plays at random.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Hold Ctrl from the start.
+        #[arg(long)]
+        ctrl: bool,
+        /// Size of the window the plan's places are in, `1600x1200`. The
+        /// picture lies in it as large as it fits. Default: the game's
+        /// screen.
+        #[arg(long, value_parser = parse_size)]
+        client: Option<(u32, u32)>,
+        /// End the run after this much game time, in seconds.
+        #[arg(long, default_value_t = 600)]
+        seconds: u64,
+        /// Folder for the plan's screenshots.
+        #[arg(long, default_value = "shots")]
+        shots: PathBuf,
+        /// Height of the screenshots in pixels.
+        #[arg(long, default_value_t = 1080)]
+        height: u32,
+        /// Folder with the saves to start from; without one there are none
+        /// and nothing is kept.
+        #[arg(long)]
+        saves: Option<PathBuf>,
+        /// Preset value of the original's configuration, as for `snap`.
+        #[arg(long = "xml", value_name = "PATH=VALUE", value_parser = parse_xml)]
+        xml: Vec<(String, i32)>,
+        /// Text language, as for `snap`.
+        #[arg(long)]
+        lang: Option<String>,
+        /// Font file for the message text; repeat for fallbacks.
+        #[arg(long)]
+        font: Vec<PathBuf>,
+        /// Write the engine calls of the run to this trace file.
         #[arg(long)]
         trace: Option<PathBuf>,
     },
@@ -240,6 +293,7 @@ fn main() -> Result<()> {
             xml,
             renderer,
             trace,
+            replay,
         } => {
             let game = Game::open(&game)
                 .with_context(|| format!("cannot open game folder {}", game.display()))?;
@@ -255,9 +309,11 @@ fn main() -> Result<()> {
                 settle,
                 wait_frames,
                 xml,
+                replay: replay.map(|p| Replay::read(&p)).transpose()?,
             };
             let mut vm = Vm::new(Profile::default());
-            if trace.is_some() {
+            // A replay finds its place by the calls made.
+            if trace.is_some() || picks.replay.is_some() {
                 vm.trace_start();
             }
             let title = game.title;
@@ -268,6 +324,59 @@ fn main() -> Result<()> {
                 write_trace(&mut vm, "silky-run snap", title, &path)?;
             }
             result
+        }
+        Command::Play {
+            game,
+            plan,
+            seed,
+            ctrl,
+            client,
+            seconds,
+            shots,
+            height,
+            saves,
+            xml,
+            lang,
+            font,
+            trace,
+        } => {
+            let text = std::fs::read_to_string(&plan)
+                .with_context(|| format!("reading {}", plan.display()))?;
+            let mut plan: serde_json::Value = serde_json::from_str(&text)
+                .with_context(|| format!("reading {}", plan.display()))?;
+            if let Some(seed) = seed {
+                plan["seed"] = seed.into();
+            }
+            let mut plan = silky_trace::plan::Plan::parse(&plan).map_err(anyhow::Error::msg)?;
+            if ctrl {
+                let ctrl = silky_trace::plan::parse_action("down ctrl").unwrap();
+                plan.start.insert(0, ctrl);
+            }
+            let game = Game::open(&game)
+                .with_context(|| format!("cannot open game folder {}", game.display()))?;
+            let title = game.title;
+            let config = silky_runtime::Config {
+                language: pick_language(&silky_runtime::assets::languages(&game), lang)?,
+                ..Default::default()
+            };
+            std::fs::create_dir_all(&shots)?;
+            let mut session =
+                silky_runtime::session::Session::new(game, config, load_font(&font)?, "start.mes")?;
+            session.set_output_height(height);
+            if let Some(dir) = saves {
+                session.set_saves(silky_runtime::save::Saves::new(dir));
+            }
+            for (path, value) in &xml {
+                session.rt.set_xml(path, *value);
+            }
+            let mut play = play::Play::new(session, plan, client, &shots)?;
+            let end = play.run(seconds);
+            // As with `snap`, the trace is written even after an error.
+            if let Some(path) = trace {
+                write_trace(&mut play.session_mut().vm, "silky-run play", title, &path)?;
+            }
+            println!("ended: {}", end?);
+            Ok(())
         }
         Command::Diff {
             expected,
@@ -318,6 +427,27 @@ fn parse_xml(s: &str) -> std::result::Result<(String, i32), String> {
         .ok_or_else(|| format!("{s}: expected PATH=VALUE"))?;
     let value = value.parse().map_err(|e| format!("{s}: bad value ({e})"))?;
     Ok((path.to_string(), value))
+}
+
+/// `1600x1200`.
+fn parse_size(s: &str) -> std::result::Result<(u32, u32), String> {
+    s.split_once('x')
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .filter(|&(w, h)| w > 0 && h > 0)
+        .ok_or_else(|| format!("{s}: expected WIDTHxHEIGHT"))
+}
+
+/// The font files given, or none when frames go without message text.
+fn load_font(fonts: &[PathBuf]) -> Result<Option<silky_runtime::text::TextRenderer>> {
+    if fonts.is_empty() {
+        println!("no --font given: frames are saved without message text");
+        return Ok(None);
+    }
+    let files = fonts
+        .iter()
+        .map(|f| std::fs::read(f).with_context(|| format!("reading {}", f.display())))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some(silky_runtime::text::TextRenderer::new(&files)?))
 }
 
 /// Writes the calls `vm` recorded to a trace file. The command line goes
@@ -381,6 +511,9 @@ fn settled(scene: &silky_runtime::Scene, ms: u64) -> silky_runtime::Scene {
         } else {
             comic.advance(ms);
         }
+    }
+    if let Some(roll) = &mut scene.kano_ending {
+        roll.ms = ms;
     }
     let mut left = ms;
     while left > 0 {
@@ -465,6 +598,77 @@ impl K1Route {
     }
 }
 
+/// What the original's player did, from a trace with results: the calls
+/// that ask the player something, by name and in order.
+struct Replay {
+    calls: std::collections::HashMap<String, Vec<silky_trace::Call>>,
+}
+
+impl Replay {
+    fn read(path: &std::path::Path) -> Result<Self> {
+        let trace = silky_trace::Trace::read(path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        if trace.calls.iter().all(|c| c.result.is_none()) {
+            anyhow::bail!("{} has no results to replay", path.display());
+        }
+        let mut calls = std::collections::HashMap::<String, Vec<_>>::new();
+        for c in trace.calls {
+            calls.entry(c.call.clone()).or_default().push(c);
+        }
+        Ok(Self { calls })
+    }
+
+    /// Whether the player's answer at this pause comes from the trace. The
+    /// other screens return nothing, or are answered as without a replay.
+    fn answers(pause: &silky_runtime::Pause, rt: &silky_runtime::Runtime) -> bool {
+        use silky_runtime::{games::doukyuusei::Panel, Pause};
+        match pause {
+            Pause::Choice => {
+                !(rt.tutorial_up()
+                    || rt.notebook_up()
+                    || rt.case_allocation_up()
+                    || rt.fill_blank_up()
+                    || rt.search_select_up())
+                    && !rt.scene.mail_select.as_ref().is_some_and(|m| m.shown)
+            }
+            Pause::Actions | Pause::Map => true,
+            Pause::Panel => !matches!(
+                rt.panel,
+                Some(Panel::Name(_) | Panel::Notice(_) | Panel::Unlocked(_))
+            ),
+            _ => false,
+        }
+    }
+
+    /// The original's answer to the last of the calls made so far: the
+    /// result of its call of that name at the same place in their order.
+    /// `Game.20`, the walking map, is counted per command: how often the
+    /// map's timer commands run depends on where the hero stands, and a
+    /// replay does not walk him.
+    fn answer(&self, made: &[silky_trace::Call]) -> Result<i32, String> {
+        let last = made.last().ok_or("no call yet")?;
+        let same = |c: &&silky_trace::Call| {
+            c.call == last.call && (c.call != "Game.20" || c.args.last() == last.args.last())
+        };
+        let n = made.iter().filter(same).count();
+        let theirs = self.calls.get(&last.call);
+        let theirs = theirs.and_then(|c| c.iter().filter(same).nth(n - 1));
+        let place = format!("{} number {n}", last.call);
+        let theirs = theirs.ok_or(format!("the trace has no {place}"))?;
+        if !theirs.args.ends_with(&last.args) {
+            return Err(format!(
+                "{place} is {} in the trace, {} here",
+                silky_trace::show(theirs),
+                silky_trace::show(last)
+            ));
+        }
+        match theirs.result {
+            Some(silky_trace::Arg::Int(v)) => Ok(v),
+            _ => Err(format!("the trace has no answer to {place}")),
+        }
+    }
+}
+
 /// Playthroughs of きまぐれテンプテーション a `snap` without --path makes.
 const K1_PLAYS: usize = 30;
 
@@ -487,9 +691,13 @@ struct Picks {
     wait_frames: u64,
     /// Configuration values preset with `--xml`.
     xml: Vec<(String, i32)>,
+    /// A trace of the original to take the player's answers from.
+    replay: Option<Replay>,
 }
 
 #[allow(clippy::too_many_arguments)]
+use silky_runtime::games::kotonatsu::title::Title;
+
 fn snap(
     vm: &mut Vm,
     game: Game,
@@ -502,33 +710,19 @@ fn snap(
 ) -> Result<()> {
     let (choose, path) = (picks.choose, &picks.path);
     let mut route = K1Route::from_env();
+    let mut replayed = 0;
+    let mut title_replayed = false;
     use silky_runtime::render::Renderer;
-    use silky_runtime::text::TextRenderer;
     use silky_runtime::ui::{Layout, Ui};
     use silky_runtime::{Assets, Config, Pause, Runtime};
 
     std::fs::create_dir_all(out)?;
-    let text = if fonts.is_empty() {
-        println!("no --font given: frames are saved without message text");
-        None
-    } else {
-        let files = fonts
-            .iter()
-            .map(|f| std::fs::read(f).with_context(|| format!("reading {}", f.display())))
-            .collect::<Result<Vec<_>>>()?;
-        Some(TextRenderer::new(&files)?)
-    };
+    let text = load_font(fonts)?;
     // The screens of きまぐれテンプテーション write their own labels and
     // help lines, so they get a renderer of their own.
-    let k1_text = match (&text, fonts.is_empty()) {
-        (Some(_), false) => {
-            let files = fonts
-                .iter()
-                .map(|f| std::fs::read(f).with_context(|| format!("reading {}", f.display())))
-                .collect::<Result<Vec<_>>>()?;
-            Some(TextRenderer::new(&files)?)
-        }
-        _ => None,
+    let k1_text = match text {
+        Some(_) => load_font(fonts)?,
+        None => None,
     };
     let mut renderer = Renderer::new(text, language);
     match picks.renderer.as_str() {
@@ -549,11 +743,12 @@ fn snap(
         ..Config::default()
     };
     renderer.set_title(game.title);
+    let game_title = game.title;
     renderer.scale = (height as f32 / renderer.size().1 as f32).max(1.0);
     let st = silky_runtime::system::Settings::for_title(game.title);
     renderer.window = (st.window_color, st.window_opacity);
     let k1_game = game.title == silky_format::game::Title::Kimaten1;
-    let bs_game = game.title == silky_format::game::Title::ButterflySeeker && picks.title.is_none();
+    let bs_game = game.title.is_butterfly() && picks.title.is_none();
     let mut extras_after = false;
     let assets = Assets::new(game);
     let layout = Layout::load(&assets, language)?;
@@ -568,6 +763,7 @@ fn snap(
     let mut selections = 0usize;
     let mut asked = std::collections::HashSet::<(String, usize)>::new();
     let mut bs_selects = 0;
+    let mut bs_paged = false;
     let mut blinks = 0;
     let mut mail_selects = 0usize;
     let mut search_selects = 0usize;
@@ -593,7 +789,14 @@ fn snap(
     let mut script = String::new();
     let mut polls = 0u64;
     let mut waits = 0usize;
+    // What the voice of the message shown changes in the picture.
+    let mut voice_pictures = Vec::new();
     loop {
+        if rt.assets.game().title.is_apeiria() && !voice_pictures.is_empty() {
+            // Its time comes at the latest when the player reads on.
+            let due = voice_pictures.drain(..).map(|(_, step)| step).collect();
+            silky_runtime::games::apeiria::vo::flush(&mut rt.scene, due);
+        }
         // A pause a follow-up put up is answered before the scripts go on.
         let stop = if rt.pause.is_some() {
             Stop::Yield
@@ -602,6 +805,28 @@ fn snap(
         };
         match stop {
             Stop::Yield => match rt.pause.take() {
+                Some(p) if picks.replay.is_some() && Replay::answers(&p, &rt) => {
+                    let replay = picks.replay.as_ref().unwrap();
+                    let answer = match replay.answer(vm.trace_calls()) {
+                        Ok(a) => a,
+                        Err(why) => {
+                            println!("replay stopped after {replayed} answers: {why}");
+                            break;
+                        }
+                    };
+                    replayed += 1;
+                    match p {
+                        Pause::Choice => {
+                            let n = rt.choices.len();
+                            let Some(i) = (0..n).find(|&i| rt.option_result(i) == answer) else {
+                                println!("replay stopped: no option returns {answer}");
+                                break;
+                            };
+                            rt.answer_choice(vm, i);
+                        }
+                        _ => rt.answer_action(vm, answer),
+                    }
+                }
                 Some(Pause::Title) => {
                     if !path.is_empty() && title_saved {
                         println!("back to the title after {line_no} lines, from {script}");
@@ -612,7 +837,9 @@ fn snap(
                             // the run ends.
                             if bs_game && !extras_after {
                                 extras_after = true;
-                                rt.config.title_choice = 257;
+                                rt.config.title_choice = layout
+                                    .title_result(silky_runtime::ui::title::CG_MODE)
+                                    .unwrap_or(257);
                                 println!("extras with what the plays unlocked");
                             } else {
                                 break;
@@ -622,8 +849,25 @@ fn snap(
                     if !title_saved {
                         let mut frame = renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
                         // The menu as it settles (its buttons jump in first).
+                        // 言の葉舞い散る夏の風鈴 draws its own menu, with
+                        // or without the list of extras.
+                        let koto = |list: bool, assets: &Assets| {
+                            (game_title == silky_format::game::Title::Kotonatsu)
+                                .then(|| Title::settled(list, |i| vm.var_b(i), assets))
+                        };
+                        let mut menu = koto(false, &rt.assets);
+                        if let Some(k) = &mut menu {
+                            k.advance(10_000);
+                        }
+                        let kano = |list: bool| {
+                            (game_title == silky_format::game::Title::Kanoseka).then(|| {
+                                silky_runtime::games::kanoseka::title::Title::settled(list)
+                            })
+                        };
                         let ui = Ui {
                             title: Some(false),
+                            koto: menu,
+                            kano: kano(false),
                             clock: 10_000,
                             title_shown: 0,
                             title_opened: 10_000,
@@ -633,11 +877,18 @@ fn snap(
                         let path = out.join("title.png");
                         write_png(&path, &frame)?;
                         println!("{}", path.display());
-                        if layout.is_kimaten1() {
+                        if layout.is_kimaten1() || bs_game || ui.koto.is_some() || ui.kano.is_some()
+                        {
                             let mut frame =
                                 renderer.render_scene(&rt.scene, &mut rt.assets, false)?;
+                            let mut menu = koto(true, &rt.assets);
+                            if let Some(k) = &mut menu {
+                                k.advance(10_000);
+                            }
                             let ui = Ui {
                                 title: Some(true),
+                                koto: menu,
+                                kano: kano(true),
                                 ..ui
                             };
                             layout.draw(&mut frame, &mut rt.assets, &ui, false, None)?;
@@ -664,11 +915,25 @@ fn snap(
                             .unwrap_or(1),
                         c => c,
                     };
+                    // A replay takes the entry the original's player took, and
+                    // ends at the menu the trace ends at.
+                    let theirs = picks.replay.as_ref().filter(|_| picks.title.is_none());
+                    let choice = match theirs.map(|r| r.answer(vm.trace_calls())) {
+                        Some(Ok(c)) if c > 0 => {
+                            title_replayed = true;
+                            c
+                        }
+                        Some(Err(why)) if title_replayed => {
+                            println!("replay stopped at the title: {why}");
+                            break;
+                        }
+                        _ => choice,
+                    };
                     rt.answer_title(vm, choice);
                 }
                 Some(Pause::Text { index }) => {
                     rt.jolts.clear();
-                    rt.vo_steps.clear();
+                    voice_pictures = std::mem::take(&mut rt.vo_steps);
                     after_movie = None;
                     let name = rt.message_script();
                     if name != script {
@@ -758,6 +1023,8 @@ fn snap(
                     if t.live {
                         rt.scene = settled(&rt.scene, t.ms as u64);
                     }
+                    // Characters that slid in or out are where they go.
+                    rt.scene.slide = None;
                     // A still picture held after a movie.
                     if let (Some(name), true) = (&after_movie, t.ms >= 1000) {
                         let frame = renderer.render(&rt.scene, &mut rt.assets)?;
@@ -806,10 +1073,10 @@ fn snap(
                     if rt.scene.mail.as_mut().is_some_and(|m| m.finish()) {
                         rt.scene.mail = None;
                     }
-                    // Second steps of effects end at once too; a choice one
-                    // puts up is kept for the choice arm to answer.
+                    // Second steps of effects end at once too; a choice or
+                    // a message one puts up is kept for its own arm.
                     while rt.follow_up(vm) {
-                        if matches!(rt.pause, Some(Pause::Choice)) {
+                        if matches!(rt.pause, Some(Pause::Choice | Pause::Text { .. })) {
                             break;
                         }
                         rt.pause = None;
@@ -1045,19 +1312,22 @@ fn snap(
                         println!("{}", path.display());
                     }
                     // バタフライシーカー: the first ordinary selections are
-                    // saved with the first bar under the pointer and
-                    // without.
-                    if bs_selects < 3
+                    // saved without and with the pointer on the last
+                    // bar (with pages, on the last page).
+                    let paged = rt.choices.len() > 4;
+                    if (bs_selects < 3 || paged && !bs_paged)
                         && !mail
-                        && rt.assets.game().title == silky_format::game::Title::ButterflySeeker
+                        && rt.assets.game().title.is_butterfly()
                     {
+                        bs_paged |= paged;
                         bs_selects += 1;
-                        for (suffix, hover) in [("a", None), ("b", Some(0))] {
+                        for (suffix, hover) in [("a", None), ("b", Some(rt.choices.len() - 1))] {
                             let scene = settled(&rt.scene, picks.settle);
                             let mut frame = renderer.render(&scene, &mut rt.assets)?;
                             let ui = Ui {
                                 choices: rt.choices.clone(),
                                 hover: hover.map(silky_runtime::ui::Button::Choice),
+                                choice_page: hover.map_or(0, |h| h / 4),
                                 clock: 1000,
                                 ..Ui::default()
                             };
@@ -1502,7 +1772,8 @@ fn snap(
                 Some(Pause::Movie) => {
                     println!("movie {}", rt.movie.as_deref().unwrap_or("?"));
                     after_movie = rt.movie.clone();
-                    rt.answer_movie(vm, true)
+                    let answer = !rt.movie_answers_skip();
+                    rt.answer_movie(vm, answer)
                 }
                 None => {}
             },

@@ -5,6 +5,7 @@
 //! from its middle with rising light specks and closes by shrinking to
 //! a tenth of its height.
 
+use super::panels::{turning, SYSTEM_EMBLEM, SYSTEM_PARTS, SYSTEM_SHEET, SYSTEM_STEP_MS};
 use std::sync::Arc;
 
 use silky_format::akb::Image;
@@ -34,6 +35,8 @@ pub struct Mail {
     /// The panel holds the Apeiria system window instead of the list
     /// (sub 7, with the mode its animation takes).
     pub system: Option<i32>,
+    /// Time the notice, or the system window, has been up.
+    pub ms: u64,
     /// The panel opening or closing.
     pub anim: Option<MailAnim>,
     /// Light specks rising into it as it opens.
@@ -126,7 +129,14 @@ impl Mail {
     /// gone.
     pub fn advance(&mut self, ms: u64) -> (bool, bool) {
         let Some(a) = &mut self.anim else {
-            return (false, false);
+            let step = match (self.notice, self.system) {
+                (Some(_), _) => WING_MS,
+                (None, Some(_)) => SYSTEM_STEP_MS,
+                _ => return (false, false),
+            };
+            let before = self.ms / step;
+            self.ms += ms;
+            return (self.shown && self.ms / step != before, false);
         };
         a.ms += ms;
         let done = a.done();
@@ -161,6 +171,33 @@ impl Mail {
 /// The system window in the panel (sub 7): the pieces of the DNA PC's
 /// window ([`super::panels::SYSTEM_PARTS`]) from (309, 36).
 const SYSTEM_AT: (i32, i32) = (PANEL.0 + 154, PANEL.1 + 36);
+/// The line written in it in mode 1: a letter a step from the left, each as
+/// wide as here, then none to three dots, changing every ten steps.
+const LETTERS: [u32; 15] = [24, 17, 17, 28, 17, 17, 17, 13, 17, 9, 28, 29, 18, 18, 17];
+const LETTERS_SHEET: (u32, u32, u32) = (670, 790, 38);
+const LETTERS_AT: (i32, i32) = (299, 222);
+const DOT: u32 = 20;
+
+type Piece = ((u32, u32, u32, u32), (i32, i32));
+
+/// That line after `ms`, as pieces of the sheet with their places in the
+/// panel.
+fn deep_learning(ms: u64) -> [Piece; 2] {
+    let steps = (ms / SYSTEM_STEP_MS) as usize;
+    let (x, y, h) = LETTERS_SHEET;
+    let written: u32 = LETTERS.iter().take(steps).sum();
+    let dots = match steps.checked_sub(LETTERS.len() + 1) {
+        Some(n) => DOT * (n as u32 / 10 % 4),
+        None => 0,
+    };
+    let all: u32 = LETTERS.iter().sum();
+    let (left, top) = LETTERS_AT;
+    [
+        ((x, y, written, h), (left, top)),
+        ((x + all, y, dots, h), (left + all as i32, top)),
+    ]
+}
+
 /// The open mail's text scrolls in pages of 381 pixels, shown from 84
 /// pixels below the top of the open mail; the last page ends 365 pixels
 /// below the end of the text.
@@ -199,17 +236,22 @@ const NOTICE: (i32, i32) = (491, 184);
 const NOTICE_SHEET: (u32, u32, u32, u32) = (0, 0, 309, 142);
 const DIGIT: (i32, i32) = (139, 27);
 const WING: (i32, i32, u32, u32, u32, u32) = (203, 29, 309, 0, 63, 52);
-/// Open mail: 461 x 471 from the top left of `mail02_p.akb`; the text,
-/// 12-pixel characters on a 16-pixel line, was placed as measured under
-/// Wine.
+/// The wing beats at this step.
+const WING_MS: u64 = 500;
+/// Open mail: 461 x 471 from the top left of `mail02_p.akb`; the text is in
+/// cells of 14 pixels (half that for a half-width character) on a 16-pixel
+/// line, its place and the size of the letters as measured under Wine.
 const BODY: (i32, i32) = (578, 31);
 const BODY_SHEET: (u32, u32, u32, u32) = (0, 0, 461, 471);
-const BODY_TEXT: (f32, f32) = (598.0, 127.0);
+/// The strip that goes over a rule drawn on the sheet, and its place there.
+const BODY_PATCH: (u32, u32, u32, u32) = (14, 193, 433, 6);
+const BODY_PATCH_AT: (i32, i32) = (14, 199);
+const BODY_TEXT: (f32, f32) = (598.0, 126.0);
 const BODY_SIZE: f32 = 12.0;
 const BODY_LINE: f32 = 16.0;
-/// Lines longer than this are wrapped (the panel's inner width; not
-/// measured yet).
-const BODY_WIDTH: f32 = 420.0;
+const BODY_CELL: f32 = 14.0;
+/// A line is full at this many bytes, two for a full-width character.
+const BODY_COLUMNS: usize = 60;
 
 impl Mail {
     pub fn draw(
@@ -228,11 +270,12 @@ impl Mail {
             let mid = (PANEL.1 + PANEL_SIZE.1 as i32 / 2) as f32;
             (mid, 1.0 - 0.9 * a.progress())
         });
-        part(canvas, sq, &glass, (0, 0, pw, ph), PANEL);
-        if self.system.is_some() {
-            use super::panels::{SYSTEM_PARTS, SYSTEM_SHEET};
+        if let Some(mode) = self.system {
             let sheet = assets.image(SYSTEM_SHEET)?;
-            for (src, (dx, dy)) in SYSTEM_PARTS {
+            for (i, (mut src, (dx, dy))) in SYSTEM_PARTS.into_iter().enumerate() {
+                if i == SYSTEM_EMBLEM {
+                    src.1 += src.3 * turning(self.ms, SYSTEM_STEP_MS, 4);
+                }
                 part(
                     canvas,
                     sq,
@@ -241,8 +284,15 @@ impl Mail {
                     (SYSTEM_AT.0 + dx, SYSTEM_AT.1 + dy),
                 );
             }
+            if mode == 1 {
+                for (src, (dx, dy)) in deep_learning(self.ms) {
+                    let to = (PANEL.0 + dx, PANEL.1 + dy);
+                    part(canvas, sq, &sheet, src, to);
+                }
+            }
             return Ok(());
         }
+        part(canvas, sq, &glass, (0, 0, pw, ph), PANEL);
         let at = |p: (i32, i32)| (LIST.0 + p.0, LIST.1 + p.1);
         let (fade_from, fade_to) = LIST_FADE;
         let (sx, sy, sw, _) = LIST_SHEET;
@@ -280,6 +330,7 @@ impl Mail {
             let d = (NOTICE.0 + DIGIT.0, NOTICE.1 + DIGIT.1);
             part(canvas, sq, &list, (375 + 33 * n, 341, 33, 41), d);
             let (wx, wy, sx, sy, w, h) = WING;
+            let sy = sy + h * turning(self.ms, WING_MS, 2);
             part(
                 canvas,
                 sq,
@@ -291,30 +342,45 @@ impl Mail {
         if let Some(body) = &self.body {
             let sheet = assets.image("mail02_p.akb")?;
             part(canvas, sq, &sheet, BODY_SHEET, BODY);
+            let (dx, dy) = BODY_PATCH_AT;
+            let to = (BODY.0 + dx, BODY.1 + dy);
+            part(canvas, sq, &sheet, BODY_PATCH, to);
             if let Some(tr) = text {
                 let page = self.body_page;
-                tr.with_wide_advance(1.0, |tr| draw_body(canvas, tr, body, page));
+                tr.with_fixed_cells(BODY_CELL / BODY_SIZE, |tr| {
+                    draw_body(canvas, tr, body, page)
+                });
             }
         }
         Ok(())
     }
 }
 
+/// A mail's lines. A full line ends at once, so a line break right after it
+/// leaves an empty one; a half-width colon is left out, as in the original.
+pub(crate) fn body_lines(body: &str, full: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    let mut columns = 0;
+    for c in body.chars().filter(|&c| c != ':') {
+        let line = lines.last_mut().expect("never empty");
+        if c != '\n' {
+            line.push(c);
+            columns += super::system::savenote::units(c);
+            if columns < full {
+                continue;
+            }
+        }
+        lines.push(String::new());
+        columns = 0;
+    }
+    lines
+}
+
 /// The open mail's text, its lines wrapped to the panel, from page
 /// `page`.
 fn draw_body(canvas: &mut Canvas, tr: &TextRenderer, body: &str, page: i32) {
     let (x, y) = BODY_TEXT;
-    let lines: Vec<String> = body
-        .lines()
-        .flat_map(|l| {
-            let wrapped = tr.wrap(l, BODY_SIZE, BODY_WIDTH);
-            if wrapped.is_empty() {
-                vec![String::new()]
-            } else {
-                wrapped
-            }
-        })
-        .collect();
+    let lines = body_lines(body, BODY_COLUMNS);
     let height = (BODY_LINE * lines.len() as f32) as i32;
     let mut scroll = page.max(0) * BODY_PAGE;
     if height < scroll + BODY_PAGE {
@@ -324,10 +390,10 @@ fn draw_body(canvas: &mut Canvas, tr: &TextRenderer, body: &str, page: i32) {
     let bottom = top + BODY_PAGE as f32;
     for (k, line) in lines.iter().enumerate() {
         let y = y + BODY_LINE * k as f32 - scroll as f32;
-        if y - BODY_SIZE < top || y > bottom {
+        if y <= top || y > bottom {
             continue;
         }
-        tr.draw_plain(canvas, line, x, y, BODY_SIZE, [40, 40, 40, 255]);
+        tr.draw_plain(canvas, line, x, y, BODY_SIZE, [0, 0, 0, 255]);
     }
 }
 
@@ -389,6 +455,24 @@ type Squash = Option<(f32, f32)>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_learning_is_written_and_dotted() {
+        let widths = |ms| deep_learning(ms).map(|p| p.0 .2);
+        assert_eq!(widths(0), [0, 0]);
+        assert_eq!(widths(200), [41, 0]);
+        assert_eq!(widths(2_500), [286, 0]);
+        assert_eq!(widths(2_600), [286, 20]);
+        assert_eq!(widths(4_600), [286, 60]);
+        assert_eq!(widths(5_600), [286, 0]);
+    }
+
+    #[test]
+    fn a_full_mail_line_ends_at_once() {
+        let lines = body_lines(&("あ".repeat(30) + "\nい:ab"), BODY_COLUMNS);
+        assert_eq!(lines, ["あ".repeat(30).as_str(), "", "いab"]);
+        assert_eq!(body_lines(&"あ".repeat(31), BODY_COLUMNS)[1], "あ");
+    }
 
     #[test]
     fn opening_wipe_is_whole_on_the_last_frame_waited_for() {

@@ -46,7 +46,8 @@ fn name(bytes: &[u8], at: usize) -> Option<String> {
     let bytes = bytes.get(at..at + NAME)?;
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
     let s = String::from_utf8_lossy(&bytes[..end]).into_owned();
-    (!s.is_empty()).then_some(s)
+    // A field may hold the extension alone, for no picture.
+    (!s.is_empty() && !s.eq_ignore_ascii_case(".akb")).then_some(s)
 }
 
 /// The changes of a `.vo` file, each with the milliseconds from the start
@@ -241,6 +242,15 @@ mod tests {
             f.extend(b);
         }
         f
+    }
+
+    #[test]
+    fn an_extension_alone_is_no_picture() {
+        let f = file(2, 0, [0, 50, 0], ["ev36_03.akb", ".akb", ""]);
+        assert!(matches!(
+            &parse(&f)[..],
+            [(0, Step::Picture { layer: None, .. })]
+        ));
     }
 
     #[test]

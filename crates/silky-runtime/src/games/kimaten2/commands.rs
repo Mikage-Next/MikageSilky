@@ -278,14 +278,16 @@ impl Runtime {
             }
             return;
         }
-        if self.assets.game().title == Title::ButterflySeeker {
+        if self.assets.game().title.is_butterfly() {
             // The engine registers nothing while the scene skip setting is on.
             if self.scene_skip_setting() {
                 return;
             }
             if let Some(bg) = &self.scene.background {
                 let layers = self.scene.overlays.values().map(String::as_str);
-                for (i, v) in crate::games::butterflyseeker::omake::register(&vm.bytes, bg, layers)
+                let book = self.extras_book();
+                for (i, v) in
+                    crate::games::butterflyseeker::omake::register(book, &vm.bytes, bg, layers)
                 {
                     vm.set_var_b(i, v);
                 }

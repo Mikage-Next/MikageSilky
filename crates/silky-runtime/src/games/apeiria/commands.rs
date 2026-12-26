@@ -7,6 +7,7 @@ use super::mail::Mail;
 use super::panels::{Battle, ItemAnim, Swarm, Tween, WindowAnim};
 use crate::games::Call;
 use crate::host::{FollowUp, Pause, Runtime};
+use crate::scene::Character;
 
 /// The αMAIL screen (`docs/game-commands.md`).
 const MAIL: i32 = 1012;
@@ -40,6 +41,29 @@ const FLUSH: i32 = 1005;
 const QUAKE: i32 = 993;
 /// 景の海のアペイリア ～カサブランカの騎士～: the staff roll.
 const STAFF: i32 = 990;
+/// 言の葉舞い散る夏の風鈴 has its own: up and down once, then still.
+const KOTONATSU_QUAKE_STEPS: [[(i32, i32); 8]; 2] = [
+    [
+        (0, 4),
+        (0, -4),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+    ],
+    [
+        (0, 16),
+        (0, -16),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+    ],
+];
 /// Offsets of the shaken screen, eight steps for each kind of shake
 /// (`Game.993` sub 2), read from the program.
 const QUAKE_STEPS: [[(i32, i32); 8]; 2] = [
@@ -70,6 +94,8 @@ const TIMERS: i32 = 1006;
 const AUTO_SAVE: i32 = 14;
 /// Voice bus channels of `LONG_VOICE` channel 0.
 const LONG_VOICE_CHANNELS: i32 = 200;
+const LONG_VOICE_COUNT: i32 = 16;
+const LONG_VOICE_FADE_MS: u32 = 60 * 16;
 use crate::audio::Bus;
 use crate::games::cmd::{CHARACTER, PICTURE, PORTRAIT};
 use silky_format::game::Kind;
@@ -77,7 +103,7 @@ use silky_format::game::Kind;
 impl Runtime {
     /// Waits while the effects just started play out, if they make the
     /// script wait.
-    fn effect_wait(&mut self) -> Option<silky_vm::Result<Flow>> {
+    pub(crate) fn effect_wait(&mut self) -> Option<silky_vm::Result<Flow>> {
         match self.scene.effects.blocking_ms() {
             Some(ms) if ms > 0 => {
                 self.wait_for(crate::host::Pause::Transition(crate::host::Transition {
@@ -110,23 +136,38 @@ impl Runtime {
         }))
     }
 
-    /// `Game.993`: 0 sets the shake up, 2 (kind) picks its steps, 3
-    /// starts it, 1 stops it.
+    /// `Game.993`: 0 sets the shake up, 2 (kind) takes a copy of the
+    /// picture and picks its steps, 3 starts the copy shaking, 1 stops it.
+    /// With the scene skip setting on only 1 does anything.
     fn apeiria_quake(&mut self, c: &Call) {
+        if c.sub != 1 && self.scene_skip() {
+            return;
+        }
         match c.sub {
             0 => self.quake_mode = 0,
             2 => {
                 self.quake_mode = c.int(0).clamp(0, 1);
+                self.scene.quake_ghost = Some(super::shake::Ghost::of(&self.scene));
                 if self.scene.quake_steps.is_some() {
-                    self.scene.quake_steps = Some(QUAKE_STEPS[self.quake_mode as usize].to_vec());
+                    self.scene.quake_steps = Some(self.quake_steps_of().to_vec());
                 }
             }
-            3 => self.scene.quake_steps = Some(QUAKE_STEPS[self.quake_mode as usize].to_vec()),
+            3 => self.scene.quake_steps = Some(self.quake_steps_of().to_vec()),
             1 => {
                 self.scene.quake_steps = None;
-                self.scene.shake = (0, 0);
+                self.scene.quake_ghost = None;
+                self.scene.quake_at = (0, 0);
             }
             _ => {}
+        }
+    }
+
+    fn quake_steps_of(&self) -> [(i32, i32); 8] {
+        let kind = self.quake_mode as usize;
+        if self.assets.game().title.is_after_apeiria() {
+            KOTONATSU_QUAKE_STEPS[kind]
+        } else {
+            QUAKE_STEPS[kind]
         }
     }
 
@@ -261,9 +302,9 @@ impl Runtime {
             // layer (see [`super::panels::CONCLUSIONS_SHEET`]).
             992 if c.sub == 0 => {
                 use super::panels::{CONCLUSIONS_BYTES, CONCLUSIONS_COUNT};
-                let count = (vm.var_b(CONCLUSIONS_COUNT) as usize).min(7);
+                let count = vm.var_b(CONCLUSIONS_COUNT) as usize;
                 let mut cells = Vec::new();
-                for i in (0..count).rev() {
+                for i in (0..count).rev().take(7) {
                     let v = vm.var_b(CONCLUSIONS_BYTES + i);
                     if v != 0 {
                         cells.push(v);
@@ -285,8 +326,8 @@ impl Runtime {
                 self.done()
             }
             // Sub 0 (mode): the mail forward screen, a selection over the
-            // mails listed; returns the mail picked. Sub 1 draws its rows
-            // again.
+            // mails listed; returns the mail picked. Sub 1 draws the list
+            // into the background, without a selection.
             1016 => {
                 if c.sub == 0 {
                     let ms = self.scene.mail_select.get_or_insert_with(Default::default);
@@ -310,6 +351,10 @@ impl Runtime {
                         self.handled -= 1;
                     }
                     return self.wait_for(Pause::Choice);
+                }
+                if c.sub == 1 {
+                    let ms = self.scene.mail_select.get_or_insert_with(Default::default);
+                    self.scene.panels.mail_rows = Some(ms.list(|i| vm.var_b(i)));
                 }
                 self.done()
             }
@@ -348,15 +393,20 @@ impl Runtime {
                 }
                 return self.done();
             }
-            (2 | 3 | 4 | 6 | 11, _) => track.shown(vm),
+            (2 | 3 | 4 | 6 | 11, _) => {
+                track.shown(vm);
+                self.characters_before = None;
+            }
             _ => {}
         }
         None
     }
 
     /// `Game.961`: (channel, file) plays a voice that the next message
-    /// does not cut; (channel) stops it.
+    /// does not cut; (channel) stops it (sub 1) or fades it out over 60
+    /// frames (sub 4); sub 3 stops them all.
     fn long_voice(&mut self, c: &Call) -> Option<silky_vm::Result<Flow>> {
+        let later = self.assets.game().title.is_after_apeiria();
         match (c.sub, c.args.len()) {
             (0, 2) => {
                 let file = c.str(1)?;
@@ -366,6 +416,16 @@ impl Runtime {
                 }
             }
             (1, 1) => self.audio.stop(Bus::Voice, LONG_VOICE_CHANNELS + c.int(0)),
+            // 言の葉舞い散る夏の風鈴 has subs 3 and 4 too.
+            (3, 0) if later => {
+                for ch in 0..LONG_VOICE_COUNT {
+                    self.audio.stop(Bus::Voice, LONG_VOICE_CHANNELS + ch);
+                }
+            }
+            (4, 1) if later => {
+                let ch = LONG_VOICE_CHANNELS + c.int(0);
+                self.audio.fade_out(Bus::Voice, ch, LONG_VOICE_FADE_MS);
+            }
             _ => return None,
         }
         self.done()
@@ -388,6 +448,7 @@ impl Runtime {
                 let opening = c.sub == 1;
                 if opening {
                     scene.panels.system = true;
+                    scene.panels.system_ms = 0;
                 } else if !scene.panels.system {
                     return self.done();
                 }
@@ -444,7 +505,8 @@ impl Runtime {
                     b.hp[i] = c.int(0);
                 }
             }
-            // (value, gauge, kind): queues a step for sub 9.
+            // (value, gauge, kind): queues a step (see
+            // [`super::panels::Battle::queue`]).
             (4, 3) => {
                 if let Some(b) = battle {
                     b.queue.push((c.int(2), c.int(1), c.int(0)));
@@ -480,10 +542,10 @@ impl Runtime {
                 }
             }
             (10, 0) => *battle = None,
-            // Queues the top gauge flickering, ending full.
+            // Queues the top gauge going empty and full 50 times.
             (11, 0) => {
                 if let Some(b) = battle {
-                    b.queue.push((2, 0, 100));
+                    b.queue.extend((0..100).map(|n| (2, 0, 100 * (n & 1))));
                 }
             }
             _ => return None,
@@ -507,14 +569,33 @@ impl Runtime {
                 }
             }
             (3, 0) => *swarm = None,
-            // (copy): the first copy changes into `ch08_02_03.akb`.
+            // (copy): black smoke, and the first copy comes out of it;
+            // only copy 0 does anything.
             (4, 1) => {
-                if let Some(s) = swarm {
-                    s.first = Some("ch08_02_03.akb".into());
+                if let Some(s) = swarm.as_mut().filter(|_| c.int(0) == 0) {
+                    let ms = s.smoke();
+                    return self.live_wait(ms);
                 }
             }
-            // (copy): a copy jumps; 6 to 8 are other movements.
-            (5, 1) | (6..=8, 0) => {}
+            // (copy): a copy jumps.
+            (5, 1) => {
+                if let Some(s) = swarm {
+                    let ms = s.jump(c.int(0));
+                    return self.live_wait(ms);
+                }
+            }
+            // The copies hop one after another, or burst.
+            (6 | 8, 0) => {
+                if let Some(s) = swarm {
+                    let ms = if c.sub == 6 { s.hop() } else { s.burst() };
+                    return self.live_wait(ms);
+                }
+            }
+            (7, 0) => {
+                if let Some(s) = swarm {
+                    s.enlarge();
+                }
+            }
             _ => return None,
         }
         self.done()
@@ -833,8 +914,14 @@ impl Runtime {
     fn apeiria_portrait(&mut self, c: &Call) -> Option<silky_vm::Result<Flow>> {
         let scene = &mut self.scene;
         match (c.sub, c.args.len()) {
-            // Leave the scene skip; nothing to do with it off.
-            (4 | 5, 0) => {}
+            // Scene start marker and scene end: a running jump of the
+            // ring's jump button stops.
+            (4 | 5, 0) => {
+                if self.jump_scene_skip {
+                    self.jump_scene_skip = false;
+                    self.jump_stopped = true;
+                }
+            }
             // Casablanca sets up the portrait window at start-up; nothing
             // to draw.
             (14, 0) => {}
@@ -860,8 +947,43 @@ impl Runtime {
     /// `Game.13`, standing characters, as far as they differ from the
     /// common set.
     fn apeiria_character(&mut self, c: &Call) -> Option<silky_vm::Result<Flow>> {
+        // What is on screen is kept until the changes are applied.
+        if matches!(c.sub, 0 | 1 | 3 | 4 | 10 | 12 | 13 | 14) && self.characters_before.is_none() {
+            self.characters_before = Some(self.scene.characters.clone());
+        }
+        if (c.sub, c.args.len()) == (2, 0) {
+            return self.apeiria_show_characters();
+        }
+        let flashes = self.assets.game().title.is_apeiria();
         let chars = &mut self.scene.characters;
         match (c.sub, c.args.len()) {
+            // (time, size, body, slot) with a white picture: the character
+            // comes in under it.
+            (0, 4) if flashes => {
+                let white = c.str(2)?;
+                let body = super::characters::under_flash(&white)?;
+                self.character_time = self.character_time.max(c.int(0));
+                let character = |body| Character {
+                    body,
+                    face: None,
+                    scale: c.int(1),
+                    offset: (0, 0),
+                    cheeks: None,
+                    alpha: 255,
+                };
+                self.character_flash = Some((c.int(3), character(white)));
+                chars.insert(c.int(3), character(body));
+            }
+            // (time, slot, white picture): the character goes under it.
+            (13, 3) if flashes => {
+                self.character_time = self.character_time.max(c.int(0));
+                if let Some(mut ch) = chars.remove(&c.int(1)) {
+                    ch.body = c.str(2)?;
+                    ch.face = None;
+                    ch.cheeks = None;
+                    self.character_flash = Some((c.int(1), ch));
+                }
+            }
             // (slot, file): cheeks over the expression, until a new body.
             (6, 2) => {
                 if let Some(ch) = chars.get_mut(&c.int(0)) {
@@ -888,6 +1010,29 @@ impl Runtime {
             _ => return None,
         }
         self.done()
+    }
+
+    /// `Game.13` sub 2: the changes come in over their time, those of the
+    /// side slots sliding (see [`super::slide`]). `None` when nothing
+    /// slides: the common crossfade.
+    fn apeiria_show_characters(&mut self) -> Option<silky_vm::Result<Flow>> {
+        let flash = self.character_flash.take();
+        let before = self.characters_before.take()?;
+        // Under the screen fade's cover nothing moves.
+        if self.scene.cover.is_some() || self.character_time <= 0 {
+            return None;
+        }
+        let slide = super::slide::Slide::new(before, &self.scene.characters, flash)?;
+        let time = std::mem::take(&mut self.character_time);
+        self.handled += 1;
+        let flow = self.transition(time, None);
+        if let Some(Pause::Transition(t)) = &mut self.pause {
+            if matches!(flow, Flow::Yield) {
+                t.live = true;
+                self.scene.slide = Some(slide);
+            }
+        }
+        Some(Ok(flow))
     }
 
     /// `Game.1013`. The original skips the pictures while the scene skip
@@ -971,11 +1116,12 @@ impl Runtime {
             (0, 1) => {
                 let tray = c.int(0);
                 let newest = vm.var_b(if tray == 0 { 1200 } else { 1400 });
-                *mail = Some(Mail {
-                    tray,
-                    newest,
-                    ..Mail::default()
-                });
+                // A panel that is up stays, with its notice and open mail.
+                let m = mail.get_or_insert_with(Mail::default);
+                m.tray = tray;
+                m.newest = newest;
+                m.selected = None;
+                m.system = None;
             }
             // The panel opens, or closes and goes, while the script
             // waits.
@@ -1005,7 +1151,11 @@ impl Runtime {
                 }
             }
             // (count): "n new mails received".
-            (5, 1) => mail.get_or_insert_with(Mail::default).notice = Some(c.int(0)),
+            (5, 1) => {
+                let m = mail.get_or_insert_with(Mail::default);
+                m.notice = Some(c.int(0));
+                m.ms = 0;
+            }
             (6, 0) => {
                 if let Some(m) = mail {
                     m.notice = None;
@@ -1020,7 +1170,9 @@ impl Runtime {
             }
             // (mode): the panel holds the Apeiria system window.
             (7, 1) => {
-                mail.get_or_insert_with(Mail::default).system = Some(c.int(0));
+                let m = mail.get_or_insert_with(Mail::default);
+                m.system = Some(c.int(0));
+                m.ms = 0;
             }
             // (page): scrolls the open mail's text.
             (10, 1) => mail.get_or_insert_with(Mail::default).body_page = c.int(0),

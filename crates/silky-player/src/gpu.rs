@@ -59,6 +59,8 @@ pub struct GpuView {
     /// bytes reach the screen unchanged.
     texture_format: wgpu::TextureFormat,
     frame: Option<(wgpu::Texture, wgpu::BindGroup)>,
+    /// The frontend's pictures beside or over the game's, by their number.
+    patches: Vec<(u64, wgpu::BindGroup)>,
     compositor: Compositor,
 }
 
@@ -157,7 +159,11 @@ impl GpuView {
             })
         };
         let pipeline = make("fs_main");
-        let composed_pipeline = make(if format.is_srgb() { "fs_decode" } else { "fs_main" });
+        let composed_pipeline = make(if format.is_srgb() {
+            "fs_decode"
+        } else {
+            "fs_main"
+        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("present"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -176,18 +182,20 @@ impl GpuView {
             sampler,
             texture_format,
             frame: None,
+            patches: Vec::new(),
             compositor,
         })
     }
 
     /// Shows `frame` in `rect` (x, y, width, height) of a `width` x
-    /// `height` window, black around it.
+    /// `height` window, black around it, with `patches` on top.
     pub fn present(
         &mut self,
         frame: &Canvas,
         width: u32,
         height: u32,
         rect: (u32, u32, u32, u32),
+        patches: &[crate::Patch],
     ) -> Result<()> {
         if (width, height) != (self.config.width, self.config.height) {
             self.config.width = width;
@@ -215,14 +223,27 @@ impl GpuView {
             }
             None => (self.upload(frame), &self.pipeline),
         };
+        let patch_groups = patches
+            .iter()
+            .map(|p| match self.patches.iter().find(|(id, _)| *id == p.id) {
+                Some(known) => known.clone(),
+                None => (p.id, self.texture(&p.picture).1),
+            })
+            .collect::<Vec<_>>();
+        self.patches = patch_groups;
         let output = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
                 return Ok(());
             }
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return Ok(()),
-            wgpu::CurrentSurfaceTexture::Validation => return Err(anyhow::anyhow!("surface validation failed")),
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                return Ok(())
+            }
+            wgpu::CurrentSurfaceTexture::Validation => {
+                return Err(anyhow::anyhow!("surface validation failed"))
+            }
         };
         let view = output.texture.create_view(&Default::default());
         let mut encoder = self
@@ -256,58 +277,84 @@ impl GpuView {
                 pass.set_bind_group(0, &group, &[]);
                 pass.draw(0..3, 0..1);
             }
+            for (p, (_, group)) in patches.iter().zip(&self.patches) {
+                let (x, y) = p.at;
+                let (w, h) = (p.picture.width, p.picture.height);
+                if w == 0 || h == 0 || x + w > width || y + h > height {
+                    continue;
+                }
+                pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
         self.queue.submit([encoder.finish()]);
         self.queue.present(output);
         Ok(())
     }
 
-    /// Uploads a frame drawn in software.
+    /// Uploads a frame drawn in software, into the texture of the one
+    /// before when it has the same size.
     fn upload(&mut self, frame: &Canvas) -> wgpu::BindGroup {
-        let size = wgpu::Extent3d {
-            width: frame.width,
-            height: frame.height,
-            depth_or_array_layers: 1,
-        };
-        if self.frame.as_ref().map(|(t, _)| t.size()) != Some(size) {
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("frame"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: self.texture_format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&Default::default());
-            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("frame"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            });
-            self.frame = Some((texture, group));
+        match &self.frame {
+            Some((t, group)) if (t.width(), t.height()) == (frame.width, frame.height) => {
+                self.write(t, frame);
+                group.clone()
+            }
+            _ => {
+                let (texture, group) = self.texture(frame);
+                self.frame = Some((texture, group.clone()));
+                group
+            }
         }
-        let (texture, group) = self.frame.as_ref().expect("frame texture");
+    }
+
+    /// A new texture with a picture in it.
+    fn texture(&self, picture: &Canvas) -> (wgpu::Texture, wgpu::BindGroup) {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("frame"),
+            size: wgpu::Extent3d {
+                width: picture.width,
+                height: picture.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.texture_format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("frame"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        self.write(&texture, picture);
+        (texture, group)
+    }
+
+    fn write(&self, texture: &wgpu::Texture, picture: &Canvas) {
         self.queue.write_texture(
             texture.as_image_copy(),
-            &frame.rgba,
+            &picture.rgba,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(frame.width * 4),
-                rows_per_image: Some(frame.height),
+                bytes_per_row: Some(picture.width * 4),
+                rows_per_image: Some(picture.height),
             },
-            size,
+            texture.size(),
         );
-        group.clone()
     }
 }

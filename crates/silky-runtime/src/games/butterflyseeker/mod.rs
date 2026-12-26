@@ -19,6 +19,7 @@ pub mod overlay;
 pub mod search;
 pub mod select;
 pub mod staff;
+pub mod system;
 pub mod title;
 pub mod window;
 

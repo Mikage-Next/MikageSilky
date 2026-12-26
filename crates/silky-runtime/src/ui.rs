@@ -63,6 +63,10 @@ pub mod title {
     /// 先輩が私の妄想にドージンする: the extras page's first button, the
     /// doujinshi.
     pub const BODY_TOUCH: usize = 13;
+    /// 同級生 Remake: loads the quick save.
+    pub const QUICK_LOAD: usize = 14;
+    /// 言の葉舞い散る夏の風鈴: its seventh entry, 夏の卒業式.
+    pub const GRADUATION: usize = 15;
 
     /// きまぐれテンプテーション2: extras entries and the byte variable that
     /// unlocks each (from the executable's title menu): music
@@ -114,7 +118,6 @@ pub mod bar {
     pub const QUICK_SAVE: i32 = 2;
     pub const QUICK_LOAD: i32 = 3;
     pub const VOICE: i32 = 4;
-    pub const PREVIOUS_CHOICE: i32 = 5;
     pub const BACKLOG: i32 = 6;
     pub const AUTO: i32 = 7;
     pub const SKIP: i32 = 8;
@@ -165,6 +168,9 @@ pub struct Ui {
     /// Where the pointer last was.
     pub pointer: (i32, i32),
     pub pressed: Option<Button>,
+    /// 同級生 Remake: the menu or room button that was clicked last. It is
+    /// drawn as if the pointer were not on it until the pointer leaves it.
+    pub unlit: Option<Button>,
     /// Message window hidden by the player (right click or the hide
     /// button); any click shows it again.
     pub window_hidden: bool,
@@ -212,8 +218,6 @@ pub struct Ui {
     /// The clock when the selection came up (バタフライシーカー's bars
     /// fade in from there).
     pub choice_since: u64,
-    /// There is a selection to go back to.
-    pub previous_choice: bool,
     /// きまぐれテンプテーション2's side menu is open.
     pub side_menu: bool,
     /// 同級生 Remake: the side buttons slide out or back; input waits.
@@ -237,11 +241,18 @@ pub struct Ui {
     /// 同級生 Remake: byte 4084 keeps the status plate up through the
     /// room's look mode.
     pub plate_keep: bool,
-    /// 景の海のアペイリア: the button ring is folded away.
+    /// 景の海のアペイリア: the button ring is folded away (and 缶詰少女ノ
+    /// 終末世界's row of buttons).
     pub ring_closed: bool,
+    /// 缶詰少女ノ終末世界: its message window.
+    pub window: crate::games::kanoseka::window::Window,
     /// 景の海のアペイリア: the button ring folds or unfolds on its own
     /// while the window fades; the window's drawing leaves it out.
     pub ring_turn: Option<crate::games::apeiria::ui::RingTurn>,
+    /// 言の葉舞い散る夏の風鈴: its title menu, once it came up.
+    pub koto: Option<crate::games::kotonatsu::title::Title>,
+    /// 缶詰少女ノ終末世界: its title menu, once it came up.
+    pub kano: Option<crate::games::kanoseka::title::Title>,
     /// Buttons of きまぐれテンプテーション2's action menu, while it is up.
     pub actions: Vec<crate::ActionButton>,
     /// きまぐれテンプテーション2's map, while it is up.
@@ -268,9 +279,9 @@ pub struct Ui {
     /// きまぐれテンプテーション: a scene of the scene list is being
     /// replayed (variable H 69 is set).
     pub k1_replay: bool,
-    /// きまぐれテンプテーション: the quick save slot holds nothing (the
+    /// きまぐれテンプテーション and ふゆから、くるる。: the quick save slot holds nothing (the
     /// quick load buttons are grey).
-    pub k1_no_quick: bool,
+    pub no_quick: bool,
     /// きまぐれテンプテーション: variable H 70, a second lock on saving and
     /// loading.
     pub k1_locked: bool,
@@ -327,7 +338,7 @@ impl Ui {
             State::Disabled
         } else if self.pressed == Some(b) || active {
             State::Pressed
-        } else if self.hover == Some(b) {
+        } else if self.hover == Some(b) && self.unlit != Some(b) {
             State::Hover
         } else {
             State::Normal
@@ -382,24 +393,31 @@ impl Ui {
 
     pub fn enabled(&self, b: Button) -> bool {
         match b {
+            // 缶詰少女ノ終末世界: a running skip leaves its own button only,
+            // and the backlog button waits for something to show.
+            Button::Bar(a) if crate::games::kanoseka::window::skip_greys(self, a) => false,
+            Button::Bar(bar::BACKLOG) if self.window.on => self.has_log,
             Button::Title(t) if self.locked_titles.contains(&t) => false,
             Button::Bar(a) if self.k1_bar.is_some() => self
                 .k1_bar
                 .as_ref()
                 .map_or(true, |c| crate::games::kimaten1::window::enabled(c, a)),
+            // 缶詰少女ノ終末世界: 前回の続きから is its quick load.
+            Button::Title(title::CONTINUE) if self.kano.is_some() => self.has_quick,
             Button::Title(title::CONTINUE | title::LOAD) => self.has_saves,
+            Button::Title(title::QUICK_LOAD) => self.has_quick,
             // 同級生 Remake's menu: the flag list from the unlocked story
             // on, the map jump only where byte 7089 names a page (see
             // `games::doukyuusei::menu` and `jump::Jump::available`).
             Button::Bar(bar::SCHEDULE) if self.plate.is_some() => self.flag_list,
             Button::Bar(bar::MAP) if self.plate.is_some() => self.map_jump,
             Button::Bar(bar::BACKLOG) if self.plate.is_some() => self.has_log,
+            Button::Bar(bar::QUICK_LOAD) if self.plate.is_some() => self.has_quick,
             // きまぐれテンプテーション: while a scene of the scene list is
             // replayed (variable H 69) nothing is saved or loaded.
             Button::Bar(bar::SAVE | bar::QUICK_SAVE) => !self.k1_replay,
             Button::Bar(bar::LOAD) => self.has_saves && !self.k1_replay,
-            Button::Bar(bar::QUICK_LOAD) => self.has_saves && !self.k1_replay && !self.k1_no_quick,
-            Button::Bar(bar::PREVIOUS_CHOICE) => self.previous_choice,
+            Button::Bar(bar::QUICK_LOAD) => self.has_saves && !self.k1_replay && !self.no_quick,
             Button::Bar(bar::NEXT_CHOICE) => !self.jump_off,
             Button::Bar(bar::NOTEBOOK) => self.notebook,
             Button::Bar(bar::COSTUME) => self.costume,
@@ -586,6 +604,30 @@ fn title_layout(lang: Language) -> &'static TitleLayout {
     }
 }
 
+/// Where the title buttons of ふゆから、くるる。 come from and go: behind the
+/// window frame of the picture, which covers them above [`TITLE_SILL`].
+const TITLE_HIDDEN: f32 = 540.0;
+/// First row below the frame (measured on a recording).
+const TITLE_SILL: i32 = 631;
+
+/// Height of title button `i` `ms` after its page opened (`leaving`: after
+/// the other page was opened), from the executable: it drops out from behind
+/// the frame at 16 pixels a frame and bounces on its place, or jumps back up.
+/// When the title itself opens (`first`) it starts upwards instead.
+/// Each button of a page starts 100 ms after the one before. They rest 16
+/// pixels below the places that take the pointer.
+fn title_drop_y(i: usize, ms: u64, first: bool, leaving: bool) -> i32 {
+    let (nth, place) = if i < 6 { (i, 652.0) } else { (i - 6, 644.0) };
+    let ms = ms.checked_sub(100 * nth as u64);
+    let y = match (ms, leaving) {
+        (Some(ms), false) => jump(TITLE_HIDDEN, if first { -16.0 } else { 16.0 }, place, ms),
+        (None, false) => TITLE_HIDDEN,
+        (Some(ms), true) => jump(place, -16.0, TITLE_HIDDEN, ms),
+        (None, true) => place,
+    };
+    y as i32
+}
+
 fn title_entries(extras: bool) -> std::ops::Range<usize> {
     if extras {
         6..10
@@ -605,19 +647,58 @@ const CLOSE_SHEET: (u32, u32) = (737, 440);
 const ROUND_CELL: (u32, u32) = (41, 43);
 /// `mes_o.area` gives the close button relative to the window top.
 const CLOSE_AREA_TOP: i32 = 500;
+/// Buttons of the bar of ふゆから、くるる。 and the ring of
+/// 景の海のアペイリア by place; three do other
+/// things than their ids say elsewhere.
+pub(crate) fn bar_button(area: i32) -> i32 {
+    match area {
+        4 => bar::LOOP_VOICE,
+        5 => bar::NEXT_CHOICE,
+        9 => bar::SKIP_ALL,
+        id => id,
+    }
+}
+
+/// Whether a button of that bar shows a mode that is on.
+pub(crate) fn bar_active(ui: &Ui, id: i32) -> bool {
+    match id {
+        bar::AUTO => ui.auto,
+        bar::SKIP => ui.skip && !ui.skip_all && !ui.jumping,
+        bar::SKIP_ALL => ui.skip && ui.skip_all,
+        bar::LOOP_VOICE => ui.loop_voice,
+        _ => false,
+    }
+}
+
+/// Where the game shows them (measured under Wine): 13 bar buttons 44 pixels apart, the hide
+/// arrow and the close cross. The click areas lie a few pixels off.
+const BAR_POS: (i32, i32) = (576, 679);
+const BAR_PITCH: i32 = 44;
+const HIDE_POS: (i32, i32) = (1166, 677);
+const CLOSE_POS: (i32, i32) = (1229, 545);
 /// Click-wait hourglass: 10 frames of 67 x 67 down the sheet, drawn at the
-/// right edge of the window (measured on screenshots).
+/// right edge of the window.
 const WAIT_SHEET: (u32, u32) = (1347, 0);
 const WAIT_CELL: u32 = 67;
 const WAIT_FRAMES: u32 = 10;
-const WAIT_POS: (i32, i32) = (1215, 607);
+const WAIT_POS: (i32, i32) = (1212, 608);
 /// The 2021 package draws it 32 pixels left and 31 up (under Wine).
 const WAIT_POS_2021: (i32, i32) = (1183, 576);
 const WAIT_FRAME_MS: u64 = 100;
 
+/// The button of a bar on バタフライシーカー's selection.
+fn bs_choice(h: crate::games::butterflyseeker::select::Hit) -> Button {
+    use crate::games::butterflyseeker::select::{Hit, NEXT, PREV};
+    match h {
+        Hit::Bar(i) => Button::Choice(i),
+        Hit::Prev => Button::ChoicePage(PREV),
+        Hit::Next => Button::ChoicePage(NEXT),
+    }
+}
+
 /// Selection options of きまぐれテンプテーション2: bars of 692 x 76 on the
 /// sheet, rows by state. Their place on screen is provisional.
-const CHOICE_SHEET: (u32, u32) = (2, 440);
+const CHOICE_SHEET: (u32, u32) = (500, 600);
 const CHOICE_CELL: (u32, u32) = (692, 76);
 const CHOICE_LEFT: i32 = (1280 - 692) / 2;
 const CHOICE_CENTER_Y: i32 = 300;
@@ -735,16 +816,20 @@ pub const TITLE_JUMP_MS: u64 = 2600;
 /// it leaves y = 720 at -16 pixels a frame, falls back by 0.98 a frame,
 /// and bounces on its place (y = 636) at half its speed until it stops.
 fn title_jump_y(ms: u64) -> f32 {
-    const PLACE: f32 = 636.0;
-    let (mut y, mut v) = (720.0f32, -16.0f32);
+    jump(720.0, -16.0, 636.0, ms)
+}
+
+/// Height `ms` after a jump from `y` at `v` pixels a frame that ends on
+/// `place`.
+fn jump(mut y: f32, mut v: f32, place: f32, ms: u64) -> f32 {
     for _ in 0..ms * 60 / 1000 {
         v += 0.98;
         y += v;
-        if v > 0.0 && y >= PLACE {
-            y = PLACE;
+        if v > 0.0 && y >= place {
+            y = place;
             v *= -0.5;
             if v as i32 == 0 {
-                return PLACE;
+                return place;
             }
         }
     }
@@ -938,6 +1023,8 @@ pub struct Layout {
     /// Message window buttons from `mes_o.area`, close button moved to
     /// screen coordinates.
     bar: Vec<Area>,
+    /// Tooltip lines of those buttons (`MesButtonHelp.map`).
+    bar_help: Option<crate::assets::HelpLines>,
     /// Set for きまぐれテンプテーション2, whose interface differs.
     kimaten2: Option<Kimaten2>,
     /// Title menu from fixed sheet cells, for games that have one.
@@ -966,6 +1053,12 @@ pub struct Layout {
 pub(crate) struct Ring {
     /// (bar id, click area, sheet column).
     pub(crate) buttons: Vec<(i32, Area, u32)>,
+    /// The bars of its choice screens.
+    bars: &'static crate::games::apeiria::select::Bars,
+    /// The balloons of its tooltips.
+    help: &'static BalloonArt,
+    /// 缶詰少女ノ終末世界 has a row of buttons in place of the ring.
+    row: Option<crate::games::kanoseka::window::Buttons>,
 }
 
 impl Ring {
@@ -981,15 +1074,23 @@ impl Ring {
     /// tenth tick, 200 ms as measured under Wine.
     const WAIT_SHEET: (u32, u32) = (1280, 0);
     const WAIT_CELL: (u32, u32) = (76, 80);
-    const WAIT_POS: (i32, i32) = (1204, 642);
+    const WAIT_POS: (i32, i32) = (1204, 640);
     const WAIT_FRAME_MS: u64 = 200;
 
     fn load(assets: &Assets) -> Result<Self> {
+        let title = assets.game().title;
+        let row = (title == silky_format::game::Title::Kanoseka)
+            .then(|| crate::games::kanoseka::window::Buttons::load(assets))
+            .transpose()?;
         let mut buttons = Vec::new();
-        for a in area::parse(&assets.data("mes_o.area")?)? {
+        let areas = match row {
+            Some(_) => Vec::new(),
+            None => area::parse(&assets.data("mes_o.area")?)?,
+        };
+        for a in areas {
             match a.id {
                 0 => buttons.push((bar::RING, a, 0)),
-                1..=11 => buttons.push((a.id - 1, a, a.id as u32 - 1)),
+                1..=11 => buttons.push((bar_button(a.id - 1), a, a.id as u32 - 1)),
                 256 => {
                     let mut a = a;
                     a.top += Self::WINDOW_TOP;
@@ -999,7 +1100,16 @@ impl Ring {
                 _ => {}
             }
         }
-        Ok(Self { buttons })
+        Ok(Self {
+            row,
+            buttons,
+            bars: crate::games::apeiria::select::Bars::of(title),
+            help: match title {
+                silky_format::game::Title::Kotonatsu => &HELP_KOTONATSU,
+                silky_format::game::Title::Kanoseka => &HELP_KANOSEKA,
+                _ => &HELP_APEIRIA,
+            },
+        })
     }
 
     /// Buttons shown: only the ball and hide while the ring is folded.
@@ -1010,6 +1120,9 @@ impl Ring {
     }
 
     fn hit(&self, ui: &Ui, x: i32, y: i32) -> Option<Button> {
+        if let Some(row) = &self.row {
+            return row.hit(ui, x, y);
+        }
         self.shown(ui)
             .find(|(_, a, _)| a.contains(x, y))
             .map(|&(id, _, _)| Button::Bar(id))
@@ -1018,15 +1131,31 @@ impl Ring {
     /// The sheet row of a button in its state.
     pub(crate) fn row(ui: &Ui, id: i32) -> u32 {
         let b = Button::Bar(id);
-        let active = match id {
-            bar::AUTO => ui.auto,
-            bar::SKIP => ui.skip,
-            _ => false,
-        };
-        ui.state(b, ui.enabled(b), active) as u32
+        ui.state(b, ui.enabled(b), bar_active(ui, id)) as u32
     }
 
-    fn draw(&self, canvas: &mut Canvas, assets: &mut Assets, ui: &Ui) -> Result<()> {
+    fn draw(
+        &self,
+        canvas: &mut Canvas,
+        assets: &mut Assets,
+        ui: &Ui,
+        text: Option<&TextRenderer>,
+    ) -> Result<()> {
+        if let Some(row) = &self.row {
+            row.draw(canvas, assets, ui)?;
+            let hovered = row.hovered(ui);
+            if let (Some(tr), Some((id, area))) = (text, hovered) {
+                if let Some(line) = bar_help(id) {
+                    let sheet = assets.image("message_p.akb")?;
+                    let place = match id == bar::HIDE {
+                        true => BalloonPlace::Aside,
+                        false => BalloonPlace::Over,
+                    };
+                    draw_help_balloon(canvas, &sheet, self.help, line, area, place, tr);
+                }
+            }
+            return Ok(());
+        }
         let balls = assets.image("menu_p00.akb")?;
         let (x, y) = Self::POS;
         let n = Self::BALL;
@@ -1057,8 +1186,41 @@ impl Ring {
             let (dx, dy) = Self::WAIT_POS;
             canvas.draw_part(&sheet, (x, y + h * frame, w, h), dx, dy, false, 255);
         }
+        let hover = self
+            .shown(ui)
+            .find(|(id, _, _)| ui.hover == Some(Button::Bar(*id)));
+        if let (Some(tr), Some(&(id, area, _)), false) = (text, hover, turning) {
+            if let Some(line) = bar_help(id) {
+                let place = match id == bar::HIDE {
+                    true => BalloonPlace::Aside,
+                    false => BalloonPlace::Over,
+                };
+                draw_help_balloon(canvas, &sheet, self.help, line, area, place, tr);
+            }
+        }
         Ok(())
     }
+}
+
+/// The tooltip of a button of the family's games.
+pub(crate) fn bar_help(id: i32) -> Option<&'static str> {
+    Some(match id {
+        bar::RING => "メニューの開閉をします",
+        bar::SAVE => "セーブ画面を開きます",
+        bar::LOAD => "ロード画面を開きます",
+        bar::QUICK_SAVE => "クイックセーブします",
+        bar::QUICK_LOAD => "クイックロードします",
+        bar::LOOP_VOICE => "音声をループ再生します",
+        bar::NEXT_CHOICE => "未読文章、選択肢又はシーンの\\始まりまでジャンプします",
+        bar::BACKLOG => "履歴を表示します",
+        bar::AUTO => "文章の自動再生を開始します",
+        bar::SKIP => "既読文章をスキップします",
+        bar::SKIP_ALL => "既読・未読両方スキップします",
+        bar::CONFIG => "環境設定を開きます",
+        bar::NOTEBOOK => "捜査手帳を開きます",
+        bar::HIDE => "メッセージウィンドウを\\非表示にします",
+        _ => return None,
+    })
 }
 
 /// How 同級生 Remake's status plate and menu button show (see
@@ -1754,8 +1916,9 @@ impl Kimaten2 {
             .map(|l| l.chars().map(advance).sum::<i32>())
             .max()
             .unwrap_or(0);
-        let text_h = 16 * lines.len() as i32;
-        let cols = (text_w + 15) / 16;
+        let art = &HELP_KIMATEN2;
+        let text_h = art.step * lines.len() as i32;
+        let cols = (text_w + art.step - 1) / art.step;
         let (x, y, point) = if in_menu {
             // Side menu: left of the entry, pointing right.
             let k = cell.area.id - MENU_ID;
@@ -1770,25 +1933,21 @@ impl Kimaten2 {
             (
                 cell.area.left - text_w,
                 top,
-                (text_w, text_h + 30, (140, 796, 30, 30)),
+                (text_w, text_h + 30, art.point),
             )
         } else {
             let half = (text_w + 60) / 2;
             let quarter = half / 2;
             let x = cell.area.left + cell.area.width() as i32 / 2 - quarter - half;
             let top = cell.area.top - text_h - 45;
-            (
-                x,
-                top,
-                (half - 15 + quarter, text_h + 30, (140, 796, 30, 30)),
-            )
+            (x, top, (half - 15 + quarter, text_h + 30, art.point))
         };
         let key = (cols, text_h, point);
         let mut cache = self.balloon.lock().unwrap_or_else(|e| e.into_inner());
         let img = match &*cache {
             Some((k, img)) if *k == key => img.clone(),
             _ => {
-                let img = Arc::new(balloon(sheet, cols, text_h, point));
+                let img = Arc::new(balloon(sheet, art, cols, text_h, point));
                 *cache = Some((key, img.clone()));
                 img
             }
@@ -1818,17 +1977,93 @@ impl Kimaten2 {
 /// Places of a balloon: where its point goes and the point's cell.
 type BalloonPoint = (i32, i32, (u32, u32, u32, u32));
 
+/// Pieces of a balloon on `message_p.akb`: top left corner of the block and
+/// how far the edges and the letters go on at a time.
+struct BalloonArt {
+    sheet: (u32, u32),
+    step: i32,
+    /// Cell of the point under the balloon.
+    point: (u32, u32, u32, u32),
+    /// The same for a balloon left of what it speaks of.
+    side_point: Option<(u32, u32, u32, u32)>,
+    /// Letters 4 pixels smaller than their cells, bold, with a black edge.
+    bold: bool,
+    /// Size of bold letters and how far below the usual place they sit.
+    size: f32,
+    down: f32,
+}
+
+const HELP_KIMATEN2: BalloonArt = BalloonArt {
+    sheet: (50, 736),
+    step: 16,
+    point: (140, 796, 30, 30),
+    side_point: None,
+    bold: false,
+    size: 12.0,
+    down: 0.0,
+};
+const HELP_FUYUKURU: BalloonArt = BalloonArt {
+    sheet: (0, 744),
+    step: 18,
+    point: (120, 804, 30, 30),
+    side_point: None,
+    bold: false,
+    size: 14.0,
+    down: 0.0,
+};
+const HELP_APEIRIA: BalloonArt = BalloonArt {
+    sheet: (1190, 424),
+    step: 18,
+    point: (1220, 574, 30, 30),
+    side_point: Some((1250, 544, 30, 30)),
+    bold: true,
+    size: 14.0,
+    down: 0.0,
+};
+
+const HELP_KANOSEKA: BalloonArt = BalloonArt {
+    sheet: (690, 690),
+    step: 18,
+    point: (720, 840, 30, 30),
+    side_point: None,
+    bold: true,
+    size: 13.0,
+    down: -2.0,
+};
+
+const HELP_KOTONATSU: BalloonArt = BalloonArt {
+    sheet: (1356, 320),
+    step: 18,
+    point: (1386, 470, 30, 30),
+    side_point: Some((1416, 440, 30, 30)),
+    bold: true,
+    size: 14.0,
+    down: 0.0,
+};
+
+const HELP_BUTTERFLY: BalloonArt = BalloonArt {
+    sheet: (1280, 0),
+    step: 18,
+    point: (1310, 150, 30, 30),
+    side_point: None,
+    bold: true,
+    size: 14.0,
+    down: 0.0,
+};
+
 /// A tooltip balloon put together from the pieces on `message_p.akb`:
-/// 30 pixel corners, 16 pixel edges and middle, then the point. The pieces
+/// 30 pixel corners, `art.step` pixel edges and middle, then the point. The pieces
 /// replace what is under them, as the engine composes the balloon on its
 /// own sprite before showing it.
 fn balloon(
     sheet: &silky_format::akb::Image,
+    art: &BalloonArt,
     cols: i32,
     text_h: i32,
     point: BalloonPoint,
 ) -> silky_format::akb::Image {
-    let width = (16 * cols + 60) as u32;
+    let step = art.step as u32;
+    let width = (art.step * cols + 60) as u32;
     let height = (text_h + 60) as u32;
     let mut rgba = vec![0u8; (width * height * 4) as usize];
     let mut copy = |(sx, sy, w, h): (u32, u32, u32, u32), dx: i32, dy: i32| {
@@ -1848,16 +2083,17 @@ fn balloon(
             }
         }
     };
-    let rows = [(736, 30), (766, 16), (796, 30)];
+    let (left, top) = art.sheet;
+    let rows = [(top, 30), (top + 30, step), (top + 60, 30)];
     let mut dy = 0;
     for (r, &(sy, h)) in rows.iter().enumerate() {
-        let count = if r == 1 { text_h / 16 } else { 1 };
+        let count = if r == 1 { text_h / art.step } else { 1 };
         for _ in 0..count {
-            copy((50, sy, 30, h), 0, dy);
+            copy((left, sy, 30, h), 0, dy);
             for i in 0..cols {
-                copy((80, sy, 16, h), 30 + 16 * i, dy);
+                copy((left + 30, sy, step, h), 30 + art.step * i, dy);
             }
-            copy((110, sy, 30, h), 30 + 16 * cols, dy);
+            copy((left + 60, sy, 30, h), 30 + art.step * cols, dy);
             dy += h as i32;
         }
     }
@@ -1875,10 +2111,146 @@ const MENU_ID: i32 = 3840;
 /// Tooltip glyph size and baseline below the top of a line.
 const HELP_SIZE: f32 = 12.0;
 const HELP_BASELINE: f32 = 11.0;
+/// The same for ふゆから、くるる。.
+const BAR_HELP_SIZE: f32 = 16.0;
+const BAR_HELP_BASELINE: f32 = 14.0;
+
+/// Where a tooltip balloon stands: over the button, over it and ending at
+/// its left edge, or left of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BalloonPlace {
+    Over,
+    Aside,
+    Left,
+}
+
+/// The tooltip of a control of the family's backlog window.
+pub(crate) fn draw_family_help(
+    canvas: &mut Canvas,
+    sheet: &Arc<silky_format::akb::Image>,
+    title: silky_format::game::Title,
+    text: &str,
+    area: Area,
+    place: BalloonPlace,
+    tr: &TextRenderer,
+) {
+    let art = match title {
+        silky_format::game::Title::Kotonatsu => &HELP_KOTONATSU,
+        _ => &HELP_APEIRIA,
+    };
+    draw_help_balloon(canvas, sheet, art, text, area, place, tr);
+}
+
+/// The tooltip of a button of バタフライシーカー's message window.
+pub(crate) fn draw_bar_balloon(
+    canvas: &mut Canvas,
+    sheet: &Arc<silky_format::akb::Image>,
+    text: &str,
+    area: Area,
+    aside: bool,
+    tr: &TextRenderer,
+) {
+    let place = match aside {
+        true => BalloonPlace::Aside,
+        false => BalloonPlace::Over,
+    };
+    draw_help_balloon(canvas, sheet, &HELP_BUTTERFLY, text, area, place, tr);
+}
+
+/// A tooltip balloon with its text, its point on the button.
+fn draw_help_balloon(
+    canvas: &mut Canvas,
+    sheet: &Arc<silky_format::akb::Image>,
+    art: &BalloonArt,
+    text: &str,
+    area: Area,
+    place: BalloonPlace,
+    tr: &TextRenderer,
+) {
+    let advance = |c: char| {
+        if c.is_ascii() || ('\u{ff61}'..='\u{ff9f}').contains(&c) {
+            art.step / 2
+        } else {
+            art.step
+        }
+    };
+    let rows: Vec<&str> = text.split('\\').collect();
+    let widths = rows.iter().map(|l| l.chars().map(advance).sum::<i32>());
+    let text_w = widths.max().unwrap_or(0);
+    let text_h = art.step * rows.len() as i32;
+    let cols = (text_w + art.step - 1) / art.step;
+    let over = area.top - text_h - 45;
+    let (x, y, point) = match place {
+        BalloonPlace::Aside => (area.left - text_w, over, (text_w, text_h + 30, art.point)),
+        BalloonPlace::Over => {
+            let half = (text_w + 60) / 2;
+            let quarter = half / 2;
+            let middle = area.left + area.width() as i32 / 2;
+            let point = (half + quarter - 15, text_h + 30, art.point);
+            (middle - quarter - half, over, point)
+        }
+        BalloonPlace::Left => {
+            let cell = art.side_point.unwrap_or(art.point);
+            let point = (text_w + 30, (text_h + 30) / 2, cell);
+            (area.left - text_w - 60, area.top, point)
+        }
+    };
+    let img = balloon(sheet, art, cols, text_h, point);
+    let img = Arc::new(img);
+    canvas.draw_part(&img, (0, 0, img.width, img.height), x, y, false, 255);
+    for (i, l) in rows.iter().enumerate() {
+        let mut gx = x + 30;
+        let base = (y + 30 + art.step * i as i32) as f32 + BAR_HELP_BASELINE;
+        for c in l.chars() {
+            let mut buf = [0; 4];
+            let c1 = c.encode_utf8(&mut buf);
+            if art.bold {
+                tr.draw_bold_outlined(canvas, c1, gx as f32, base + art.down, art.size, [255; 4]);
+            } else {
+                tr.draw_outlined(
+                    canvas,
+                    c1,
+                    gx as f32,
+                    base,
+                    BAR_HELP_SIZE,
+                    [255; 4],
+                    [0, 0, 0, 200],
+                );
+            }
+            gx += advance(c);
+        }
+    }
+}
 
 impl Layout {
     pub fn is_kimaten2(&self) -> bool {
         self.kimaten2.is_some()
+    }
+
+    /// ふゆから、くるる。, or a game not known yet.
+    pub fn is_fuyukuru(&self) -> bool {
+        self.sheet_title.is_none() && self.kimaten2.is_none() && self.k1.is_none()
+    }
+
+    /// Whether the window has the button that jumps to the next unread text,
+    /// selection or scene.
+    pub fn jumps(&self) -> bool {
+        self.kimaten2.is_some() || self.k1.is_some() || self.ring.is_some() || self.is_fuyukuru()
+    }
+
+    /// 缶詰少女ノ終末世界's row of window buttons.
+    pub(crate) fn window_row(&self) -> Option<&crate::games::kanoseka::window::Buttons> {
+        self.ring.as_ref().and_then(|r| r.row.as_ref())
+    }
+
+    /// Whether the window buttons are the ring of 景の海のアペイリア.
+    pub fn has_ring(&self) -> bool {
+        self.ring.is_some()
+    }
+
+    /// Whether the jump button is grey where it would not jump.
+    pub fn greys_jump(&self) -> bool {
+        self.kimaten2.is_some() || self.ring.is_some() || self.is_fuyukuru()
     }
 
     pub fn is_doujin(&self) -> bool {
@@ -1924,6 +2296,7 @@ impl Layout {
             return Ok(Self {
                 language,
                 bar: Vec::new(),
+                bar_help: None,
                 kimaten2: Some(Kimaten2::load(assets)?),
                 sheet_title: None,
                 ring: None,
@@ -1938,8 +2311,17 @@ impl Layout {
             return Ok(Self {
                 language,
                 bar: Vec::new(),
+                bar_help: None,
                 kimaten2: None,
-                sheet_title: Some(SheetTitle::load_apeiria(assets)?),
+                sheet_title: Some(
+                    if assets.game().title == silky_format::game::Title::Kotonatsu {
+                        SheetTitle::load_kotonatsu()
+                    } else if assets.game().title == silky_format::game::Title::Kanoseka {
+                        SheetTitle::load_kanoseka()
+                    } else {
+                        SheetTitle::load_apeiria(assets)?
+                    },
+                ),
                 ring: Some(Ring::load(assets)?),
                 douk: None,
                 k1: None,
@@ -1952,6 +2334,7 @@ impl Layout {
             return Ok(Self {
                 language,
                 bar: Vec::new(),
+                bar_help: None,
                 kimaten2: None,
                 sheet_title: Some(SheetTitle::load_doukyuusei(assets)?),
                 ring: None,
@@ -1966,6 +2349,7 @@ impl Layout {
             return Ok(Self {
                 language,
                 bar: Vec::new(),
+                bar_help: None,
                 kimaten2: None,
                 sheet_title: None,
                 ring: None,
@@ -1984,7 +2368,8 @@ impl Layout {
         let sheet_title = match assets.game().title {
             silky_format::game::Title::Nanairo => Some(SheetTitle::load_nanairo(assets)?),
             silky_format::game::Title::Doujin => Some(SheetTitle::load_doujin(assets)?),
-            silky_format::game::Title::ButterflySeeker => {
+            silky_format::game::Title::ButterflySeeker
+            | silky_format::game::Title::ChaosNightmare => {
                 Some(SheetTitle::load_butterflyseeker(assets)?)
             }
             _ => None,
@@ -2005,6 +2390,7 @@ impl Layout {
         Ok(Self {
             language,
             bar,
+            bar_help: crate::assets::HelpLines::load(assets, "MesButtonHelp"),
             kimaten2: None,
             sheet_title,
             ring: None,
@@ -2016,7 +2402,7 @@ impl Layout {
             } else {
                 None
             },
-            bs: if assets.game().title == silky_format::game::Title::ButterflySeeker {
+            bs: if assets.game().title.is_butterfly() {
                 Some(crate::games::butterflyseeker::window::Bar::load(assets)?)
             } else {
                 None
@@ -2086,9 +2472,15 @@ impl Layout {
             if ui.clock.saturating_sub(ui.choice_since) < select::FADE_MS {
                 return None;
             }
-            return select::hit(ui.choices.len(), x, y).map(Button::Choice);
+            return select::hit(ui.choices.len(), ui.choice_page, x, y).map(bs_choice);
         }
-        if !ui.choices.is_empty() && self.kimaten2.is_none() && self.ring.is_none() {
+        if let (false, Some(r)) = (ui.choices.is_empty(), &self.ring) {
+            if let Some(b) = r.bars.hit(ui, x, y) {
+                return Some(b);
+            }
+            return r.hit(ui, x, y);
+        }
+        if !ui.choices.is_empty() && self.kimaten2.is_none() {
             let bars = ChoiceBars::new(&ui.choices);
             return (0..bars.count)
                 .find(|&i| {
@@ -2142,6 +2534,12 @@ impl Layout {
         if let (Some(extras), Some(_)) = (ui.title, &self.k1) {
             return crate::games::kimaten1::title::hit(extras, x, y);
         }
+        if let (Some(_), Some(k)) = (ui.title, &ui.koto) {
+            return k.hit(ui, x, y);
+        }
+        if let (Some(_), Some(k)) = (ui.title, &ui.kano) {
+            return k.hit(x, y);
+        }
         if let (Some(extras), Some(t)) = (ui.title, &self.sheet_title) {
             return t.hit(extras, x, y);
         }
@@ -2182,7 +2580,7 @@ impl Layout {
         self.bar
             .iter()
             .find(|a| a.contains(x, y))
-            .map(|a| Button::Bar(a.id))
+            .map(|a| Button::Bar(bar_button(a.id)))
     }
 
     /// 景の海のアペイリア: draws the button ring while it folds or unfolds
@@ -2194,7 +2592,10 @@ impl Layout {
         ui: &Ui,
     ) -> Result<()> {
         match (&self.ring, ui.ring_turn) {
-            (Some(r), Some(t)) if !ui.window_hidden => r.draw_turning(canvas, assets, ui, t),
+            (Some(r), Some(t)) if !ui.window_hidden => match &r.row {
+                Some(row) => row.draw_turning(canvas, assets, ui, t.open),
+                None => r.draw_turning(canvas, assets, ui, t),
+            },
             _ => Ok(()),
         }
     }
@@ -2212,17 +2613,18 @@ impl Layout {
         // 先輩が私の妄想にドージンする and both きまぐれテンプテーション: the
         // jump to the next unread text or selection covers the whole
         // screen with one picture (`skip.akb`); plain skipping does not.
-        // The latter two keep it up between messages too, for the whole
+        // The latter two and ふゆから、くるる。 keep it up between messages too, for the whole
         // jump.
-        let jump_picture =
-            (self.doujin.is_some() && text_shown) || self.kimaten2.is_some() || self.k1.is_some();
+        let jump_picture = (self.doujin.is_some() && text_shown) || self.jumps();
         if let (Some(n), true, None) = (&self.nanairo, ui.nanairo.scene_skip, ui.title) {
             return n.draw_skip(canvas, assets);
         }
         if let (true, true, None) = (jump_picture, ui.skip && ui.jumping, ui.title) {
-            let skip = assets.image(crate::games::doujin::window::SKIP_PICTURE)?;
-            canvas.draw(&skip, 0, 0, false);
-            return Ok(());
+            let name = crate::games::doujin::window::SKIP_PICTURE;
+            if let Ok(skip) = assets.localized_image(name, self.language) {
+                canvas.draw(&skip, 0, 0, false);
+                return Ok(());
+            }
         }
         // きまぐれテンプテーション: notices over the scene.
         if let Some(n) = &ui.k1_notices {
@@ -2270,37 +2672,32 @@ impl Layout {
         if let (false, Some(_)) = (ui.choices.is_empty(), &self.bs) {
             use crate::games::butterflyseeker::select;
             let sheet = assets.image(select::SHEET)?;
-            let n = ui.choices.len();
             let alpha = select::fade(ui.clock.saturating_sub(ui.choice_since));
-            for (i, label) in ui.choices.iter().take(select::shown(n)).enumerate() {
-                let state = ui.state(Button::Choice(i), true, false) as u32;
-                let top = select::top(n, i);
-                canvas.draw_part(
-                    &sheet,
-                    (
-                        0,
-                        select::row(state),
-                        select::WIDTH as u32,
-                        select::HEIGHT as u32,
-                    ),
-                    select::LEFT,
-                    top,
-                    false,
-                    alpha,
-                );
+            for (h, top) in select::bars(ui.choices.len(), ui.choice_page) {
+                let label = match h {
+                    select::Hit::Bar(i) => ui.choices[i].as_str(),
+                    select::Hit::Prev => "▲",
+                    select::Hit::Next => "▼",
+                };
+                let state = ui.state(bs_choice(h), true, false) as u32;
+                let (w, h) = (select::WIDTH as u32, select::HEIGHT as u32);
+                let part = (0, select::row(state), w, h);
+                canvas.draw_part(&sheet, part, select::LEFT, top, false, alpha);
                 if let Some(tr) = text {
                     tr.draw_bold_edged(
                         canvas,
                         label,
                         select::text_left(label) as f32,
-                        select::baseline(n, i) as f32,
+                        select::baseline(top) as f32,
                         select::TEXT_SIZE,
                         [255, 255, 255, alpha],
                         [0, 0, 0, alpha],
                     );
                 }
             }
-        } else if !ui.choices.is_empty() && self.kimaten2.is_none() && self.ring.is_none() {
+        } else if let (false, Some(r)) = (ui.choices.is_empty(), &self.ring) {
+            r.bars.draw(canvas, assets, ui, text)?;
+        } else if !ui.choices.is_empty() && self.kimaten2.is_none() {
             let sheet = assets.image("message_p.akb")?;
             let bars = ChoiceBars::new(&ui.choices);
             for (i, label) in ui.choices.iter().take(bars.count).enumerate() {
@@ -2322,12 +2719,7 @@ impl Layout {
             let n = ui.choices.len();
             for (i, label) in ui.choices.iter().enumerate() {
                 let state = ui.state(Button::Choice(i), true, false) as u32;
-                // きまぐれテンプテーション2: the same size of cell, lower
-                // on `message_p.akb` (provisional placement).
-                let (sx, sy) = match self.kimaten2 {
-                    Some(_) => (500, 600),
-                    None => CHOICE_SHEET,
-                };
+                let (sx, sy) = CHOICE_SHEET;
                 let (w, h) = CHOICE_CELL;
                 let top = choice_top(i, n);
                 canvas.draw_part(
@@ -2388,13 +2780,14 @@ impl Layout {
                 self.language,
                 |id| {
                     use crate::games::doukyuusei::{picker, room::QUICK_LOAD, Panel};
-                    // The room's quick load is gray without a save.
+                    // The room's quick load is gray without a quick save.
                     let on = match p {
-                        Panel::Room(_) => id != QUICK_LOAD as i32 || ui.has_saves,
+                        Panel::Room(_) => id != QUICK_LOAD as i32 || ui.has_quick,
                         Panel::Name(n) => n.enabled(id),
                         Panel::Picker(k) => match id {
                             picker::BACKLOG => ui.has_log,
-                            picker::LOAD | picker::QUICK_LOAD => ui.has_saves,
+                            picker::LOAD => ui.has_saves,
+                            picker::QUICK_LOAD => ui.has_quick,
                             _ => k.enabled(id),
                         },
                         _ => true,
@@ -2436,19 +2829,35 @@ impl Layout {
             let from = (ui.title_shown > ui.title_opened).then_some(!extras);
             return crate::games::kimaten1::title::draw(canvas, assets, ui, extras, from);
         }
+        if let (Some(_), Some(k)) = (ui.title, &ui.koto) {
+            return k.draw(canvas, assets, ui);
+        }
+        if let (Some(_), Some(k)) = (ui.title, &ui.kano) {
+            return k.draw(canvas, assets, ui);
+        }
         if let (Some(extras), Some(t)) = (ui.title, &self.sheet_title) {
             return t.draw(canvas, assets, ui, extras, self.language);
         }
         if let Some(extras) = ui.title {
             let sheet = assets.localized_image("title_p.akb", self.language)?;
             let l = title_layout(self.language);
-            for i in title_entries(extras) {
-                let b = Button::Title(i);
-                let state = ui.state(b, ui.enabled(b), false) as u32;
-                let (sx, sy) = l.src[i];
-                let (w, h) = l.size[i];
-                let (dx, dy) = l.dst[i];
-                canvas.draw_part(&sheet, (sx, sy + h * state, w, h), dx, dy, false, 255);
+            let shown = ui.clock.saturating_sub(ui.title_shown);
+            // The page that was up before jumps out under the new one.
+            let first = ui.title_shown == ui.title_opened;
+            let old = (!first).then_some((!extras, true));
+            for (page, leaving) in old.into_iter().chain([(extras, false)]) {
+                for i in title_entries(page) {
+                    let b = Button::Title(i);
+                    let state = ui.state(b, ui.enabled(b), false) as u32;
+                    let (sx, sy) = l.src[i];
+                    let (w, h) = l.size[i];
+                    let y = title_drop_y(i, shown, first, leaving);
+                    let cut = (TITLE_SILL - y).max(0) as u32;
+                    if cut < h {
+                        let part = (sx, sy + h * state + cut, w, h - cut);
+                        canvas.draw_part(&sheet, part, l.dst[i].0, y + cut as i32, false, 255);
+                    }
+                }
             }
             return Ok(());
         }
@@ -2460,7 +2869,12 @@ impl Layout {
             return k.draw(canvas, assets, ui, help);
         }
         if let Some(r) = &self.ring {
-            return r.draw(canvas, assets, ui);
+            return r.draw(
+                canvas,
+                assets,
+                ui,
+                text.filter(|_| ui.tooltips && !(ui.skip && ui.skip_all)),
+            );
         }
         if let Some(d) = &self.douk {
             return d.draw(canvas, assets, ui, true);
@@ -2480,17 +2894,24 @@ impl Layout {
             return d.draw(canvas, assets, ui, help);
         }
         if let Some(b) = &self.bs {
-            return b.draw(canvas, assets, ui);
+            return b.draw(canvas, assets, ui, text.filter(|_| ui.tooltips));
         }
         let sheet = assets.image("message_p.akb")?;
+        let old = assets.game().engine.profile.name == "engine-2021";
         for a in &self.bar {
-            let b = Button::Bar(a.id);
-            let active = match a.id {
-                bar::AUTO => ui.auto,
-                bar::SKIP => ui.skip,
-                _ => false,
-            };
-            let state = ui.state(b, ui.enabled(b), active);
+            let id = bar_button(a.id);
+            let b = Button::Bar(id);
+            let active = bar_active(ui, id);
+            // A running skip greys the buttons, but for its own one.
+            let grey = ui.skip
+                && !active
+                && id != bar::CLOSE
+                && (ui.skip_all || !matches!(id, bar::TITLE | bar::QUIT));
+            // The arrow has no grey look and goes away.
+            if grey && id == bar::HIDE {
+                continue;
+            }
+            let state = ui.state(b, ui.enabled(b) && !grey, active);
             let (part, (cw, ch)) = match a.id {
                 bar::HIDE | bar::CLOSE => {
                     let (x, y) = if a.id == bar::HIDE {
@@ -2518,19 +2939,22 @@ impl Layout {
                     )
                 }
             };
-            // Centre the cell on its click area.
-            let dx = a.left + (a.width() as i32 - cw as i32) / 2;
-            let dy = a.top + (a.height() as i32 - ch as i32) / 2;
+            let (dx, dy) = match a.id {
+                // The 2021 package: centred on the click area.
+                _ if old => (
+                    a.left + (a.width() as i32 - cw as i32) / 2,
+                    a.top + (a.height() as i32 - ch as i32) / 2,
+                ),
+                bar::HIDE => HIDE_POS,
+                bar::CLOSE => CLOSE_POS,
+                id => (BAR_POS.0 + BAR_PITCH * id, BAR_POS.1),
+            };
             canvas.draw_part(&sheet, part, dx, dy, false, 255);
         }
         if ui.waiting {
             let frame = (ui.clock / WAIT_FRAME_MS) as u32 % WAIT_FRAMES;
             let (x, y) = WAIT_SHEET;
-            let (dx, dy) = if assets.game().engine.profile.name == "engine-2021" {
-                WAIT_POS_2021
-            } else {
-                WAIT_POS
-            };
+            let (dx, dy) = if old { WAIT_POS_2021 } else { WAIT_POS };
             canvas.draw_part(
                 &sheet,
                 (x, y + WAIT_CELL * frame, WAIT_CELL, WAIT_CELL),
@@ -2540,7 +2964,68 @@ impl Layout {
                 255,
             );
         }
+        if let Some(tr) = text.filter(|_| ui.tooltips && !(ui.skip && ui.skip_all)) {
+            self.draw_bar_help(canvas, &sheet, ui, tr);
+        }
         Ok(())
+    }
+
+    /// The tooltip of ふゆから、くるる。's message window button under the
+    /// pointer, from the executable: a balloon above it with the point at the
+    /// button's middle, for the close cross left of it.
+    fn draw_bar_help(
+        &self,
+        canvas: &mut Canvas,
+        sheet: &Arc<silky_format::akb::Image>,
+        ui: &Ui,
+        tr: &TextRenderer,
+    ) {
+        let Some(Button::Bar(id)) = ui.hover else {
+            return;
+        };
+        let (Some(area), Some(lines)) = (
+            self.bar.iter().find(|a| bar_button(a.id) == id),
+            &self.bar_help,
+        ) else {
+            return;
+        };
+        let line = match id {
+            bar::SKIP_ALL if bar_active(ui, id) => 15,
+            bar::SKIP_ALL => 0,
+            bar::SKIP if bar_active(ui, id) => 16,
+            bar::SKIP => 1,
+            bar::CONFIG => 2,
+            bar::NEXT_CHOICE => 3,
+            bar::AUTO if ui.auto => 17,
+            bar::AUTO => 4,
+            bar::BACKLOG => 5,
+            bar::LOOP_VOICE if ui.loop_voice => 18,
+            bar::LOOP_VOICE => 6,
+            bar::SAVE => 7,
+            bar::QUICK_SAVE => 8,
+            bar::LOAD => 9,
+            bar::QUICK_LOAD => 10,
+            bar::HIDE => 11,
+            bar::CLOSE => 12,
+            bar::TITLE => 13,
+            bar::QUIT => 14,
+            _ => return,
+        };
+        let Some(text) = lines.line(self.language, line) else {
+            return;
+        };
+        draw_help_balloon(
+            canvas,
+            sheet,
+            &HELP_FUYUKURU,
+            text,
+            *area,
+            match id == bar::CLOSE {
+                true => BalloonPlace::Aside,
+                false => BalloonPlace::Over,
+            },
+            tr,
+        );
     }
 }
 
@@ -2574,6 +3059,14 @@ mod tests {
         assert_eq!(title_jump_y(0), 720.0);
         assert!(title_jump_y(200) < 636.0);
         assert_eq!(title_jump_y(TITLE_JUMP_MS - 600), 636.0);
+        for (i, place) in [(0, 652), (5, 652), (6, 644), (9, 644)] {
+            assert_eq!(title_drop_y(i, 0, false, false), 540);
+            assert_eq!(title_drop_y(i, TITLE_JUMP_MS, false, false), place);
+            assert_eq!(title_drop_y(i, 0, false, true), place);
+            assert_eq!(title_drop_y(i, TITLE_JUMP_MS, false, true), 540);
+            assert_eq!(title_drop_y(i, TITLE_JUMP_MS, true, false), place);
+            assert!(title_drop_y(i, 100 * (i as u64 % 6) + 200, true, false) < 540);
+        }
     }
 
     #[test]
@@ -2602,7 +3095,7 @@ mod tests {
             ..Ui::default()
         };
         assert!(ui.enabled(Button::Bar(bar::QUICK_LOAD)));
-        ui.k1_no_quick = true;
+        ui.no_quick = true;
         assert!(!ui.enabled(Button::Bar(bar::QUICK_LOAD)));
         // Another slot is enough for the load button.
         assert!(ui.enabled(Button::Bar(bar::LOAD)));

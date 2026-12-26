@@ -217,6 +217,15 @@ impl Slide {
     }
 }
 
+/// `SYSTEM_<lang>.MAP` line the room's hint bar shows for a menu button.
+pub fn hint(id: i32, open: bool) -> Option<u32> {
+    let i = BUTTONS.iter().position(|&b| b == id)? as u32;
+    Some(match i {
+        0 => 224 + open as u32,
+        _ => 225 + i,
+    })
+}
+
 #[derive(Clone)]
 pub struct Menu {
     map: Arc<Vec<u8>>,

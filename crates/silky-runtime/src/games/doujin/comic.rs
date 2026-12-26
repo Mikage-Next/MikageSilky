@@ -172,7 +172,9 @@ impl Comic {
             .unwrap_or_default();
         Self {
             texts: Arc::new(
-                program_file(&assets.game().root)
+                assets
+                    .game()
+                    .file("doujin.exe")
                     .map(|b| bubble_texts(&b))
                     .unwrap_or_default(),
             ),
@@ -395,20 +397,6 @@ impl Comic {
 struct Timing {
     interval: u64,
     stop_pause: bool,
-}
-
-/// The game's program file in its folder.
-fn program_file(root: &std::path::Path) -> Option<Vec<u8>> {
-    let path = std::fs::read_dir(root)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case("doujin.exe"))
-        })?;
-    std::fs::read(path).ok()
 }
 
 /// The bubble texts in the program: a run of strings that starts at the

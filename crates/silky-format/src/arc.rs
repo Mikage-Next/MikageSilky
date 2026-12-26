@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::error::{invalid, Error, Result};
+use crate::files::GameFile;
 use crate::{decode_cp932, lzss};
 
 const FORMAT: &str = "ARC";
@@ -118,7 +119,7 @@ pub fn build(files: &[(&str, &[u8])]) -> Vec<u8> {
 /// An open archive file. Entry data is read on demand.
 pub struct Archive {
     path: PathBuf,
-    file: Mutex<File>,
+    file: Mutex<GameFile>,
     entries: Vec<Entry>,
     by_name: HashMap<String, usize>,
 }
@@ -126,8 +127,13 @@ pub struct Archive {
 impl Archive {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
-        let mut file = File::open(&path)?;
-        let file_len = file.metadata()?.len();
+        let file = GameFile::Disk(File::open(&path)?);
+        Self::from_file(path, file)
+    }
+
+    /// An archive already open; `path` is the name it is shown by.
+    pub fn from_file(path: PathBuf, mut file: GameFile) -> Result<Self> {
+        let file_len = file.len()?;
         let mut head = [0u8; 4];
         file.read_exact(&mut head)?;
         let index_size = u32::from_le_bytes(head) as u64;

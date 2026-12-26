@@ -296,6 +296,14 @@ pub struct Runtime {
     /// Longest time of the character changes since they were last
     /// applied (game command 13).
     pub(crate) character_time: i32,
+    /// 景の海のアペイリア: the white picture a character comes or goes in,
+    /// by slot, for the next `Game.13` sub 2.
+    pub(crate) character_flash: Option<(i32, crate::scene::Character)>,
+    /// 景の海のアペイリア: the characters as they were before the changes
+    /// that wait to be applied.
+    pub(crate) characters_before: Option<std::collections::BTreeMap<i32, crate::scene::Character>>,
+    /// 言の葉舞い散る夏の風鈴: the texts of `Game.40`, read from the program.
+    pub(crate) kotonatsu_books: Option<std::sync::Arc<Vec<Vec<(String, String)>>>>,
     /// Sound output; disabled unless the frontend plays sound.
     pub audio: Mixer,
     /// Voice file of the current message, for the backlog.
@@ -328,6 +336,8 @@ pub struct Runtime {
     /// Text of the next message (Japanese builds put it in the script and
     /// pass it to `BackLog.3` before `MesWnd.3` shows it).
     pub(crate) pending_text: Option<String>,
+    /// 景の海のアペイリア: cell size and line distance it was given with.
+    pending_cell: Option<(i32, i32)>,
     /// Script of the current message, for its read key (the text is shown
     /// from a library function, so the VM is in `liblary.lib` by then).
     pub(crate) message_script: String,
@@ -420,6 +430,8 @@ pub(crate) enum FollowUp {
     EndZoom { frames: i32 },
     /// "pic_flush": from the enlarged screen to white for a frame.
     FlushWhite,
+    /// 缶詰少女ノ終末世界: the screen stays white.
+    KanosekaWhite,
     /// "pic_flush": from white back to the scene over `frames`.
     FlushEnd { frames: i32 },
     /// 同級生 Remake: the intro's colour picture goes into the
@@ -474,6 +486,9 @@ impl Runtime {
             wheel: Default::default(),
             cancelled: false,
             character_time: 0,
+            character_flash: None,
+            characters_before: None,
+            kotonatsu_books: None,
             jolts: Vec::new(),
             audio,
             voice: None,
@@ -486,6 +501,7 @@ impl Runtime {
             movie_unplayed: false,
             movie_layer: false,
             pending_text: None,
+            pending_cell: None,
             message_script: String::new(),
             actions: Vec::new(),
             map: None,
@@ -542,6 +558,10 @@ impl Runtime {
                 self.then = Some(FollowUp::FlushEnd { frames: 16 });
                 self.transition(1, None)
             }
+            FollowUp::KanosekaWhite => {
+                self.kanoseka_white();
+                Flow::Continue
+            }
             FollowUp::FlushEnd { frames } => {
                 self.scene.cover = None;
                 self.transition(frames, None)
@@ -564,6 +584,8 @@ impl Runtime {
             },
             FollowUp::EndRoll => {
                 self.roll_locked = false;
+                self.scene.ending = None;
+                self.scene.kano_ending = None;
                 // The staff roll answers once it is over.
                 vm.push(std::mem::take(&mut self.roll_cut) as i32);
                 Flow::Continue
@@ -580,6 +602,7 @@ impl Runtime {
     /// Shows a message and waits for the player (`MesWnd.3`).
     fn show_message(&mut self, vm: &mut Vm, text: String, index: usize) -> Flow {
         self.scene.text = Some(text);
+        self.scene.text_cell = self.pending_cell.take();
         if self.message_script.is_empty() {
             self.message_script = vm.script_name().unwrap_or("").to_ascii_lowercase();
         }
@@ -709,8 +732,14 @@ impl Runtime {
             vm.push(result);
             return;
         }
-        // 先輩が私の妄想にドージンする, きまぐれテンプテーション and
-        // バタフライシーカー: the result is the option's own number plus
+        let result = self.option_result(index);
+        vm.push(result);
+    }
+
+    /// What a selection returns for its option at `index` (from 0).
+    pub fn option_result(&self, index: usize) -> i32 {
+        // 先輩が私の妄想にドージンする, きまぐれテンプテーション,
+        // バタフライシーカー and 同級生 Remake: the result is the option's own number plus
         // one, so the scripts tell the options apart when some are hidden.
         // Elsewhere the numbers run 0, 1, 2... and the place in the list is
         // used.
@@ -719,13 +748,14 @@ impl Runtime {
             silky_format::game::Title::Doujin
                 | silky_format::game::Title::Kimaten1
                 | silky_format::game::Title::ButterflySeeker
+                | silky_format::game::Title::ChaosNightmare
+                | silky_format::game::Title::Doukyuusei
         ) {
             if let Some(&n) = self.option_numbers.get(index) {
-                vm.push(n + 1);
-                return;
+                return n + 1;
             }
         }
-        vm.push(index as i32 + 1);
+        index as i32 + 1
     }
 
     /// A left click at (`x`, `y`) game pixels on the mail forward screen,
@@ -832,8 +862,16 @@ impl Runtime {
         if self.assets.game().title == Title::Nanairo {
             self.nanairo_load(vm);
         }
+        if self.assets.game().title == Title::Kotonatsu {
+            self.kotonatsu_load();
+        }
+        if self.assets.game().title == Title::Kanoseka {
+            self.kanoseka_load();
+        }
         self.pause = None;
         self.option_count = 0;
+        self.character_flash = None;
+        self.characters_before = None;
         self.choices.clear();
         self.choice_status.clear();
         Ok(())
@@ -860,6 +898,8 @@ impl Runtime {
         self.choices.clear();
         self.choice_status.clear();
         self.character_time = 0;
+        self.character_flash = None;
+        self.characters_before = None;
         self.lip = None;
         self.jolts.clear();
         self.clicked = false;
@@ -870,6 +910,16 @@ impl Runtime {
     /// or the scene to replay.
     pub fn answer_extras(&mut self, vm: &mut Vm, result: i32) {
         vm.push(result);
+    }
+
+    /// Whether a movie answers if it was cut short (`Movie.3` of
+    /// 景の海のアペイリア, 言の葉舞い散る夏の風鈴 and 同級生 Remake: 0 when it ran to its end).
+    pub fn movie_answers_skip(&self) -> bool {
+        use silky_format::game::Title;
+        matches!(
+            self.assets.game().title,
+            Title::Apeiria | Title::Kotonatsu | Title::Kanoseka | Title::Doukyuusei
+        )
     }
 
     /// Returns from a movie: `played` is false if it could not be shown.
@@ -890,7 +940,7 @@ impl Runtime {
         let file = match self.assets.read(Kind::Movie, &name) {
             Ok(file) => file,
             Err(e) if game.title == Title::Doujin => {
-                crate::games::doujin::movie_file(&game.root, &name).ok_or(e)?
+                crate::games::doujin::movie_file(game, &name).ok_or(e)?
             }
             Err(e) => return Err(e),
         };
@@ -926,7 +976,7 @@ impl Runtime {
     }
 
     /// Whether the program maps volumes the way casablanca.exe does (and
-    /// apeiria.exe and nanairo.exe, which have the same engine code):
+    /// apeiria.exe, nanairo.exe, kotonatsu.exe and kanoseka.exe, which have the same engine code):
     /// through a DirectSound attenuation in dB, see [`db_gain`].
     fn db_volumes(&self) -> bool {
         let game = self.assets.game();
@@ -934,6 +984,8 @@ impl Runtime {
             b.exe.eq_ignore_ascii_case("casablanca.exe")
                 || b.exe.eq_ignore_ascii_case("apeiria.exe")
                 || b.exe.eq_ignore_ascii_case("nanairo.exe")
+                || b.exe.eq_ignore_ascii_case("kotonatsu.exe")
+                || b.exe.eq_ignore_ascii_case("kanoseka.exe")
         })
     }
 
@@ -952,6 +1004,8 @@ impl Runtime {
             .set_volume(Bus::Effect, v(st.effects_on, st.effects));
         let heffect = if self.assets.game().title == silky_format::game::Title::Nanairo {
             crate::games::nanairo::heffect_gain(crate::games::nanairo::HEFFECT_DEFAULT)
+        } else if crate::games::apeiria::system::Tables::of(self.assets.game().title).is_some() {
+            v(st.heffects_on, st.heffects)
         } else {
             v(true, HEFFECT_VOLUME)
         };
@@ -963,6 +1017,23 @@ impl Runtime {
     pub fn play_music(&mut self, file: &str) -> crate::Result<()> {
         self.audio.stop_bus(Bus::Music);
         self.play(Bus::Music, Kind::Music, 0, file)
+    }
+
+    /// Whether a music track is heard.
+    pub fn music_playing(&self) -> bool {
+        self.audio.is_playing(Bus::Music, 0)
+    }
+
+    /// Whether a sample of the sound page is still heard on the effect
+    /// channels.
+    pub fn sample_playing(&self, scene_se: bool) -> bool {
+        let bus = if scene_se { Bus::HEffect } else { Bus::Effect };
+        self.audio.is_playing(bus, 0)
+    }
+
+    /// Plays a sample of the scene SE channel.
+    pub fn play_scene_se(&mut self, file: &str) -> crate::Result<()> {
+        self.play(Bus::HEffect, Kind::Effect, 0, file)
     }
 
     /// Plays a track once (the music mode).
@@ -1105,10 +1176,27 @@ impl Runtime {
                 self.scene.cut_next_fade = true;
                 return Some(Flow::Continue);
             }
+            // 景の海のアペイリア: a fill of the whole screen (sprite 0),
+            // made before each attack, blanks the background picture.
+            (6, 7)
+                if self.assets.game().title.is_apeiria()
+                    && [n(2), n(3), n(4), n(5), n(6)] == [0, 720, 1280, 0, 0] =>
+            {
+                self.scene.blank_background(n(1) as u32 & 0xff_ffff);
+            }
             // Copy between sprites, at every picture change: the new
             // picture is drawn over sprite 6, which ends a dimming.
             (3, 9) => {
                 self.scene.dim = None;
+                // 景の海のアペイリア: the screen (sprite 0) is set aside in
+                // sprite 7 around an attack and copied back after it.
+                if self.assets.game().title.is_apeiria() {
+                    match (n(1), n(4)) {
+                        (0, 7) => self.scene.set_screen_aside(),
+                        (7, 0) => self.scene.put_screen_back(),
+                        _ => {}
+                    }
+                }
                 if self.assets.game().title == Title::Nanairo {
                     let a: Vec<i32> = args.iter().map(Value::int).collect();
                     crate::games::nanairo::stage::copied(&mut self.scene, &a);
@@ -1341,6 +1429,29 @@ impl Runtime {
         if !self.audio.enabled() {
             return Ok(());
         }
+        // The family's sliders go by character, and a chorus line leaves
+        // out the characters who are off.
+        let family = crate::games::apeiria::system::Tables::of(self.assets.game().title)
+            .filter(|_| bus == Bus::Voice);
+        let chorus;
+        let file = match family {
+            Some(t) => {
+                let on = |i: usize| self.system.settings.voice_group_on[i];
+                match t.chorus(file, on) {
+                    Some(c) => {
+                        // Without the file for those left, the whole
+                        // chorus plays.
+                        chorus = match self.assets.read(kind, &c) {
+                            Ok(_) => c,
+                            Err(_) => file.to_string(),
+                        };
+                        chorus.as_str()
+                    }
+                    None => return Ok(()),
+                }
+            }
+            None => file,
+        };
         let key = file.to_ascii_lowercase();
         // Some sounds the scripts play are not in the archives (in
         // きまぐれテンプテーション2 `ses_007_03a.wav` in A01.mes); the
@@ -1355,7 +1466,7 @@ impl Runtime {
         let gain = match bus {
             Bus::Voice => {
                 let st = &self.system.settings;
-                let g = match self.assets.game().title {
+                let group = match self.assets.game().title {
                     silky_format::game::Title::Kimaten2 => {
                         crate::system::Settings::voice_group_of_kimaten2(file)
                     }
@@ -1364,10 +1475,14 @@ impl Runtime {
                     }
                     _ => crate::system::Settings::voice_group_of(file),
                 };
-                if st.voice_group_on[g] {
-                    st.voice_group[g]
-                } else {
-                    0.0
+                let group = match family {
+                    Some(t) => t.voice_of(file),
+                    None => Some(group),
+                };
+                match group {
+                    Some(g) if st.voice_group_on[g] => st.voice_group[g],
+                    Some(_) => 0.0,
+                    None => 1.0,
                 }
             }
             _ => 1.0,
@@ -1515,6 +1630,9 @@ impl Host for Runtime {
                     let store =
                         title == Title::Nanairo && layer == crate::games::nanairo::SHEET_STORE;
                     if engine.sheet_store == Some(layer) || store {
+                        if title == Title::Kanoseka {
+                            self.scene.kano.store = args[1].as_str().map(str::to_string);
+                        }
                         self.handled += 1;
                         return Ok(Flow::Continue);
                     }
@@ -1560,6 +1678,24 @@ impl Host for Runtime {
                 // its result 0 means "go on".
                 // A name the script keeps in a string variable comes as a
                 // string of its own between the pieces of text.
+                // One message of 景の海のアペイリア has its text left on
+                // the stack through a BackLog.2 for the BackLog.3 after it.
+                // The scripts of that game keep the cell size and line
+                // distance in globals 30 and 31 and make both smaller while
+                // they give a message of four lines.
+                if class == BACKLOG
+                    && matches!(sub, 2 | 3)
+                    && title.is_apeiria()
+                    && args.iter().any(|a| matches!(a, Value::Str(_)))
+                {
+                    let cell = (vm.var_g(30).int(), vm.var_g(31).int());
+                    self.pending_cell = (cell.0 > 0 && cell.1 > 0).then_some(cell);
+                }
+                if class == BACKLOG && sub == 2 {
+                    if let Some(text) = args.iter().filter_map(Value::as_str).next_back() {
+                        self.pending_text = Some(text.to_string());
+                    }
+                }
                 if class == BACKLOG && sub == 3 {
                     // Without text: the end of the entry's voice mark.
                     if args.is_empty() && engine.backlog_voice_end {
@@ -1591,7 +1727,7 @@ impl Host for Runtime {
                         self.handled += 1;
                         // 景の海のアペイリア: the window first comes back
                         // if it was taken away.
-                        if title == Title::Apeiria {
+                        if matches!(title, Title::Apeiria | Title::Kotonatsu | Title::Kanoseka) {
                             if let Some(r) = self.apeiria_window_in(Some((&text, index))) {
                                 return r;
                             }
@@ -1611,12 +1747,16 @@ impl Host for Runtime {
                                 return r;
                             }
                         }
-                        if *on == 0 && title == Title::Apeiria {
+                        if *on == 0
+                            && matches!(title, Title::Apeiria | Title::Kotonatsu | Title::Kanoseka)
+                        {
                             if let Some(r) = self.apeiria_window_out() {
                                 return r;
                             }
                         }
-                        if *on == 1 && title == Title::Apeiria {
+                        if *on == 1
+                            && matches!(title, Title::Apeiria | Title::Kotonatsu | Title::Kanoseka)
+                        {
                             if let Some(r) = self.apeiria_window_in(None) {
                                 return r;
                             }
@@ -1646,7 +1786,14 @@ impl Host for Runtime {
                             &args
                         };
                     match (sub, movie_args) {
-                        (0, [Value::Str(name)]) => self.movie = Some(name.clone()),
+                        (0, [Value::Str(name)]) => {
+                            self.movie = Some(name.clone());
+                            // It plays from here on, in the background; the
+                            // scripts of some scenes go on without Movie.3.
+                            if self.assets.game().title.is_apeiria() {
+                                self.apeiria_background_movie(name);
+                            }
+                        }
                         // Movie.1(_, file): a moving background, played
                         // when the configuration has movies on. Not decoded
                         // yet: its first frame, the picture of the same
@@ -1655,6 +1802,15 @@ impl Host for Runtime {
                             if self.assets.game().title == Title::Nanairo
                                 && self.nanairo_background_movie(name) =>
                         {
+                            self.movie_unplayed = true;
+                        }
+                        // Movie.3 may wait for one that plays once.
+                        (1, [_, Value::Str(name)])
+                            if self.assets.game().title.is_apeiria()
+                                && self.apeiria_background_movie(name) =>
+                        {
+                            self.movie =
+                                (!self.movie_loops(name)).then(|| self.movie_stream_name(name));
                             self.movie_unplayed = true;
                         }
                         (1, [_, Value::Str(name)]) => {
@@ -1673,6 +1829,11 @@ impl Host for Runtime {
                             crate::games::nanairo::video::background_end(&mut self.scene.effects);
                         }
                         (3, []) if self.movie.is_some() => {
+                            if self.assets.game().title.is_apeiria() {
+                                crate::games::nanairo::video::background_end(
+                                    &mut self.scene.effects,
+                                );
+                            }
                             self.handled += 1;
                             self.pause = Some(Pause::Movie);
                             return Ok(Flow::Yield);
@@ -1687,6 +1848,20 @@ impl Host for Runtime {
                 }
                 if class == MOVIE {
                     match (sub, args.as_slice()) {
+                        // (1, name): a moving background of
+                        // ふゆから、くるる。, over and over with its sound,
+                        // until the close.
+                        (0, [Value::Int(1), Value::Str(name)])
+                            if title == Title::Fuyukuru && self.movie_playable(name) =>
+                        {
+                            crate::games::nanairo::video::background_begin(
+                                &mut self.scene.effects,
+                                name,
+                                true,
+                            );
+                            self.handled += 1;
+                            return Ok(Flow::Continue);
+                        }
                         // (0, name): set up a movie.
                         (0, [_, Value::Str(name)]) => {
                             self.movie = Some(name.clone());
@@ -1707,6 +1882,7 @@ impl Host for Runtime {
                         // Close.
                         (1, []) => {
                             self.movie = None;
+                            crate::games::nanairo::video::background_end(&mut self.scene.effects);
                             self.handled += 1;
                             return Ok(Flow::Continue);
                         }
@@ -1747,7 +1923,7 @@ impl Host for Runtime {
                 // script stops the music before showing it (`Music.2`); the
                 // executable keeps the text apart, so it stays for the next
                 // `MesWnd.3`.
-                if title == Title::ButterflySeeker
+                if title.is_butterfly()
                     && class == MUSIC
                     && sub == sound::STOP
                     && args.len() > 1
@@ -1775,7 +1951,7 @@ impl Host for Runtime {
                         return Ok(Flow::Continue);
                     }
                 }
-                if class == SAVE && title == Title::ButterflySeeker {
+                if class == SAVE && title.is_butterfly() {
                     if let Some(r) = self.scene.store.records_call(vm, sub, &args) {
                         if let Some(v) = r {
                             vm.push(v);
@@ -1828,7 +2004,7 @@ impl Host for Runtime {
                 // バタフライシーカー: Select.0(-1) clears the option list
                 // before a script registers a new one (read from how the
                 // scripts use it, not from the executable).
-                if title == Title::ButterflySeeker && class == native::SELECT && sub == 0 {
+                if title.is_butterfly() && class == native::SELECT && sub == 0 {
                     vm.option_labels.clear();
                     self.option_count = 0;
                     self.option_numbers.clear();
@@ -1837,13 +2013,13 @@ impl Host for Runtime {
                 }
                 let no_op = match title {
                     Title::Fuyukuru => crate::games::fuyukuru::commands::nothing_to_do(class, sub),
-                    Title::Apeiria | Title::Casablanca => {
+                    Title::Apeiria | Title::Casablanca | Title::Kotonatsu | Title::Kanoseka => {
                         crate::games::apeiria::commands::nothing_to_do(class, sub)
                     }
                     Title::Kimaten1 => crate::games::kimaten1::commands::nothing_to_do(class, sub),
                     Title::Nanairo => crate::games::nanairo::commands::nothing_to_do(class, sub),
                     Title::Doujin => crate::games::doujin::commands::nothing_to_do(class, sub),
-                    Title::ButterflySeeker => {
+                    Title::ButterflySeeker | Title::ChaosNightmare => {
                         crate::games::butterflyseeker::commands::nothing_to_do(class, sub)
                     }
                     // Select.0(-1): the engine readies the layers its

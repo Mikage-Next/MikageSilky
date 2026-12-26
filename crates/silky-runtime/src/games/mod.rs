@@ -16,11 +16,14 @@
 
 pub mod apeiria;
 pub mod butterflyseeker;
+pub mod chaosnightmare;
 pub mod doujin;
 pub mod doukyuusei;
 pub mod fuyukuru;
+pub mod kanoseka;
 pub mod kimaten1;
 pub mod kimaten2;
+pub mod kotonatsu;
 pub mod nanairo;
 
 use silky_format::game::{Kind, Title};
@@ -128,7 +131,7 @@ impl Runtime {
                 return Ok(Flow::Continue);
             }
         }
-        if title == Title::ButterflySeeker {
+        if title.is_butterfly() {
             if let Some(flow) = self.butterflyseeker_game(vm, command, &args) {
                 return flow;
             }
@@ -156,7 +159,17 @@ impl Runtime {
             return Ok(Flow::Continue);
         }
         if title == Title::Fuyukuru {
-            if let Some(flow) = self.fuyukuru_game(vm, &call) {
+            if let Some(flow) = self.fuyukuru_game(&call) {
+                return flow;
+            }
+        }
+        if title == Title::Kotonatsu {
+            if let Some(flow) = self.kotonatsu_game(vm, &call) {
+                return flow;
+            }
+        }
+        if title == Title::Kanoseka {
+            if let Some(flow) = self.kanoseka_game(vm, &call) {
                 return flow;
             }
         }
@@ -288,7 +301,10 @@ impl Runtime {
             (cmd::PICTURE, 0 | 10, 1) => {
                 scene.background = c.str(0);
                 scene.town = None;
-                scene.effects.background_changed();
+                // The film that a 10 names the still of goes on.
+                if c.sub == 0 || !nanairo::video::background_up(&scene.effects) {
+                    scene.effects.background_changed();
+                }
                 scene.panels.background_changed();
                 if let Some(name) = &scene.background {
                     self.system
@@ -440,7 +456,6 @@ impl Runtime {
                     Err(e) => return Some(Err(e.into())),
                 };
                 self.text_table = Some((name, map));
-                vm.push(0);
             }
             (cmd::TEXT, 0, 1) => return Some(self.show_text(c.int(0).max(0) as usize)),
             // Extras screens, CG (30), scenes (31) and music (32); the
@@ -455,7 +470,13 @@ impl Runtime {
             }
             // The result is pushed by [`Runtime::answer_title`] once the
             // player picks an entry.
-            (cmd::TITLE, _, _) => return self.wait_for(Pause::Title),
+            (cmd::TITLE, _, _) => {
+                // 言の葉舞い散る夏の風鈴 and 缶詰少女ノ終末世界 pass the page: 1 opens its extras.
+                if self.assets.game().title.is_after_apeiria() {
+                    self.k1_title_extras = c.int(0) == 1;
+                }
+                return self.wait_for(Pause::Title);
+            }
             // Also used inside the arguments of another call, as in
             // Game.12(0, 1, Game.223("x.akb"), 1): the values before the
             // name belong to the outer call and go back on the stack.
@@ -468,9 +489,14 @@ impl Runtime {
                     vm.push(v.clone());
                 }
                 let local = localized_name(&name, self.config.language);
-                let found = [Kind::Layer, Kind::Movie]
-                    .iter()
-                    .any(|&k| self.assets.exists(k, &local));
+                // ふゆから、くるる。 adds its three languages' suffix without a
+                // look at the files.
+                let always = self.assets.game().title == silky_format::game::Title::Fuyukuru
+                    && self.config.language != crate::assets::Language::Japanese;
+                let found = always
+                    || [Kind::Layer, Kind::Movie]
+                        .iter()
+                        .any(|&k| self.assets.exists(k, &local));
                 vm.push(if found { local } else { name }.as_str());
             }
             _ => return None,

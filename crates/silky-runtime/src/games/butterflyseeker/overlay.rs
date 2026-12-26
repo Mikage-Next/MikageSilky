@@ -15,6 +15,7 @@ use silky_format::akb::Image;
 use crate::assets::Assets;
 use crate::canvas::Canvas;
 use crate::games::apeiria::mail::wipe_level;
+use crate::games::chaosnightmare::pan::Pan;
 use crate::render::Renderer;
 use crate::scene::Scene;
 use crate::Result;
@@ -46,6 +47,8 @@ pub struct Overlays {
     /// The screen is black after a mosaic out, until the next one in.
     pub black: bool,
     pub slush: Option<i32>,
+    /// The slide of the fan disc's 1002.3 and 1002.4.
+    pub pan: Option<Pan>,
     pub tutorial: Option<Tutorial>,
     /// Milliseconds times 60 not yet turned into frames.
     rem: u64,
@@ -72,6 +75,7 @@ impl Overlays {
             || self.monitor.as_ref().is_some_and(|m| m.running)
             || self.mosaic.is_some()
             || self.slush.is_some()
+            || self.pan.is_some()
             || self.plate.as_ref().is_some_and(|p| p.wipe.is_some())
             || self.band.as_ref().is_some_and(|b| b.anim.is_some())
             || self.tutorial.is_some()
@@ -127,6 +131,13 @@ impl Overlays {
             moved = true;
             if *s >= 2 * SLUSH_FRAMES {
                 self.slush = None;
+            }
+        }
+        if let Some(p) = &mut self.pan {
+            p.step();
+            moved = true;
+            if p.over() {
+                self.pan = None;
             }
         }
         if let Some(t) = &mut self.tutorial {
@@ -832,7 +843,8 @@ pub const OK_AREA: i32 = 1;
 pub const SOUND_CHANNEL: i32 = 4;
 pub const SOUND_OPEN: &str = "ses_009.wav";
 
-/// A tutorial picture (`tutorial01.akb` to `tutorial04.akb`) with an OK
+/// A tutorial picture (`tutorial01.akb` to `tutorial04.akb`, two more on
+/// the fan disc) with an OK
 /// button, shown until the button is clicked.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Tutorial {
@@ -857,7 +869,7 @@ impl Tutorial {
     }
 
     pub fn picture(&self) -> String {
-        format!("tutorial{:02}.akb", self.n.clamp(0, 3) + 1)
+        format!("tutorial{:02}.akb", self.n.clamp(0, 5) + 1)
     }
 
     pub fn up(&self) -> bool {
@@ -1134,6 +1146,9 @@ impl Renderer {
                 };
                 self.wipe_picture(canvas, assets, &img, SLUSH_RULE, step, SLUSH_FRAMES)?;
             }
+        }
+        if let Some(p) = &o.pan {
+            p.draw(canvas, assets);
         }
         if let Some(t) = &o.tutorial {
             if let Ok(img) = assets.image(&t.picture()) {

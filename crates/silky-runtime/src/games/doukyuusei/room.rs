@@ -189,6 +189,8 @@ pub struct Room {
     pub look: bool,
     /// The plain area selection: things only, no buttons or back arrow.
     plain: bool,
+    /// The hint bar's line in the button mode (see [`Room::hover_line`]).
+    pub line: Option<u32>,
 }
 
 impl std::fmt::Debug for Room {
@@ -279,6 +281,8 @@ pub struct Fx {
     pub n: u32,
     /// The hint bar's line while it leaves (what was shown when it began).
     pub hint: Option<u32>,
+    /// Look mode's arrow was under the pointer: it leaves lit.
+    pub lit: bool,
     /// What the room returns when the slide ends the room (a button or a
     /// thing), instead of going on with the next step.
     pub then: Option<i32>,
@@ -300,6 +304,7 @@ impl Fx {
             start,
             n: super::menu::slide_passes(scale),
             hint: None,
+            lit: false,
             then: None,
             chrome: true,
             open: None,
@@ -314,6 +319,7 @@ impl Fx {
             t: super::menu::passes(self.start, clock),
             n: self.n,
             hint: self.hint,
+            lit: self.lit,
             chrome: self.chrome,
         }
     }
@@ -340,6 +346,7 @@ pub struct Pass {
     pub t: u32,
     pub n: u32,
     pub hint: Option<u32>,
+    pub lit: bool,
     pub chrome: bool,
 }
 
@@ -357,6 +364,7 @@ impl Pass {
             t: 1,
             n: 1,
             hint: None,
+            lit: false,
             chrome: true,
         }
     }
@@ -449,6 +457,7 @@ impl Room {
                 .map(Arc::new),
             look: false,
             plain: false,
+            line: None,
         })
     }
 
@@ -526,6 +535,15 @@ impl Room {
         })
     }
 
+    /// The hint bar's line in the button mode once the pointer goes from one
+    /// button to another, given both buttons' own lines. Leaving a button
+    /// writes its line again and reaching one writes that button's, but a
+    /// button that cannot be used writes none, so the line before stays.
+    /// Off the buttons (`to` is `None`) the bar is empty.
+    pub fn hover_line(&self, from: Option<u32>, to: Option<Option<u32>>) -> Option<u32> {
+        to?.or(from).or(self.line)
+    }
+
     /// Whether the hint bar is out of the pointer's way: look mode and the
     /// plain selection, with the pointer in the bar's home rectangle.
     pub fn hint_dodges(&self, x: i32, y: i32) -> bool {
@@ -596,7 +614,8 @@ impl Room {
             canvas.draw_part(&sheet, HINT_BAR, 658, 1005 + dy - up, false, alpha);
             let id = match fx {
                 Some(p) => p.line(),
-                None => self.hint(hover),
+                None if self.look || self.plain => self.hint(hover),
+                None => self.line,
             };
             if let Some(line) = id.and_then(|id| self.system.as_ref()?.get(0, id)) {
                 let at = (HINT_TEXT.0, HINT_TEXT.1 + dy - up);
@@ -614,7 +633,8 @@ impl Room {
             return Ok(());
         }
         if self.look {
-            back(canvas, state(BACK));
+            let lit = fx.is_some_and(|p| p.lit);
+            back(canvas, if lit { 1 } else { state(BACK) });
             return Ok(());
         }
         let present = |id: u8| self.buttons.iter().any(|&v| v == id);
@@ -660,6 +680,7 @@ mod tests {
             system: None,
             look: false,
             plain: false,
+            line: None,
         }
     }
 
@@ -731,6 +752,20 @@ mod tests {
     }
 
     #[test]
+    fn hint_stays_over_a_button_that_cannot_be_used() {
+        let mut r = room(0);
+        r.line = r.hover_line(None, Some(Some(229)));
+        assert_eq!(r.line, Some(229));
+        r.line = r.hover_line(Some(229), Some(None));
+        assert_eq!(r.line, Some(229));
+        r.line = r.hover_line(None, Some(None));
+        assert_eq!(r.line, Some(229));
+        r.line = r.hover_line(None, Some(Some(232)));
+        assert_eq!(r.line, Some(232));
+        assert_eq!(r.hover_line(Some(232), None), None);
+    }
+
+    #[test]
     fn points_by_set() {
         assert_eq!(button_point(0, EXIT), Some((1836, 994)));
         assert_eq!(button_point(1, EXIT), Some((1851, 1010)));
@@ -795,6 +830,7 @@ mod tests {
             t,
             n: 12,
             hint: None,
+            lit: false,
             chrome: true,
         };
         assert_eq!(at(0).place(171), (0, 255));
@@ -813,6 +849,7 @@ mod tests {
             t,
             n: 12,
             hint: Some(234),
+            lit: false,
             chrome: true,
         };
         assert_eq!(at(0).place(171), (171, 0));
@@ -866,6 +903,7 @@ mod tests {
             t: 0,
             n: 12,
             hint: None,
+            lit: false,
             chrome: false,
         };
         assert_eq!((p.menu_dx(), p.plate_alpha()), (0, 255));

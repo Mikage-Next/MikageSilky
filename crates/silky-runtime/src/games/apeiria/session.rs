@@ -1,6 +1,7 @@
 //! Apeiria and Casablanca: the session's parts that only these games use.
 
 use crate::session::{Session, State};
+use silky_format::game::Title;
 
 use crate::audio::Bus;
 use crate::menus::ExtrasScreen;
@@ -23,11 +24,14 @@ impl Session {
         true
     }
 
-    /// 景の海のアペイリア: whether a movie plays (`Movie.3`). The primary
+    /// 景の海のアペイリア and 言の葉舞い散る夏の風鈴: whether a movie plays (`Movie.3`). The primary
     /// click does nothing then.
     pub(crate) fn apeiria_movie_up(&self) -> bool {
         self.state == State::Movie
-            && self.rt.assets.game().title == silky_format::game::Title::Apeiria
+            && matches!(
+                self.rt.assets.game().title,
+                Title::Apeiria | Title::Kotonatsu | Title::Kanoseka
+            )
     }
 
     /// 景の海のアペイリア: a cancel (Escape, Delete, the secondary click; or
@@ -159,6 +163,17 @@ impl Session {
         };
         self.frame = None;
         let t = s.ap.t;
+        // A track not heard yet takes no click.
+        if s.kind == Extras::Music && s.ap.view.is_none() && (0..8).contains(&id) {
+            let track = omake::item(t, s.kind, 0, s.scroll, id as usize);
+            if !track.is_some_and(|k| omake::track_heard(t, &self.vm.bytes, k)) {
+                return Ok(());
+            }
+        }
+        if t.look.own_input {
+            // A missing sound only leaves the click silent.
+            let _ = self.rt.play_sound(crate::games::kotonatsu::title::OK_SOUND);
+        }
         if let Some(v) = &mut s.ap.view {
             match id {
                 VIEW_PREVIOUS => v.page = v.page.saturating_sub(1),
@@ -183,6 +198,12 @@ impl Session {
             _ if (MODE..MODE + 3).contains(&id) => {
                 let kind = [Extras::Gallery, Extras::Scenes, Extras::Music][(id - MODE) as usize];
                 if kind != s.kind {
+                    if let Some(k) = &mut self.ui.koto {
+                        k.scene_page = 0;
+                    }
+                    if let Some(k) = &mut self.ui.kano {
+                        k.scene_page = 0;
+                    }
                     *s = ExtrasScreen::new(kind);
                     s.ap = omake::Omake::new(t);
                     self.ui.hover = None;
@@ -190,7 +211,13 @@ impl Session {
                 }
                 return Ok(());
             }
-            BACK => return self.leave_extras(-1),
+            BACK => {
+                if let Some(k) = &mut self.ui.koto {
+                    k.scene_page = 0;
+                }
+                self.kano_scene_page(0);
+                return self.leave_extras(-1);
+            }
             _ if s.kind == Extras::Music => match id {
                 PREVIOUS => s.scroll = s.scroll.saturating_sub(1),
                 NEXT => s.scroll = (s.scroll + 1).min(t.max_scroll()),
@@ -218,7 +245,15 @@ impl Session {
                 };
                 match s.kind {
                     // The engine plays the scene without asking.
-                    Extras::Scenes => return self.leave_extras(item as i32),
+                    Extras::Scenes => {
+                        if let Some(k) = &mut self.ui.koto {
+                            k.scene_page = s.page;
+                        }
+                        if let Some(k) = &mut self.ui.kano {
+                            k.scene_page = s.page;
+                        }
+                        return self.leave_extras(item as i32);
+                    }
                     _ => {
                         s.ap.view = Some(View {
                             entry: item,

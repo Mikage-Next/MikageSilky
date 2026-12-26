@@ -5,16 +5,17 @@
 //! returns a value in one build returns nothing in another. A [`Build`] is
 //! one program file, known by its link time stamp and size; its
 //! [`Profile`] lists what its engine classes do where builds differ.
-//! `docs/builds/` has a page for each profile.
+//! `docs/builds/` describes each profile.
 
-use std::fs;
 use std::io::Read;
 use std::path::Path;
+
+use crate::files::GameFile;
 
 /// What the engine classes of one build do where builds differ.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Profile {
-    /// Name of the profile, also the name of its page in `docs/builds/`.
+    /// Name of the profile, as in `docs/builds/`.
     pub name: &'static str,
     /// `Sprite.1`, the other `Sprite` calls, `Flag` and `Mouse.4` work as
     /// read on the 2026 build. Off where that was not checked: the calls
@@ -226,6 +227,40 @@ pub const BUILDS: &[Build] = &[
         sha256: "455c7ae5f9e335d1e7b27ccba1f55c05f701fc7fe6cfb8919c8d0c048e080956",
         profile: &ENGINE_2017,
     },
+    Build {
+        exe: "chaosnightmare.exe",
+        version: "1.0.0.0",
+        linked: 1534719174, // 2018-08-19 22:52:54
+        size: 3503104,
+        sha256: "89f911d627195c7d9a395adfb786cac439c4861c7fa03cdb7f7cdc08a15a600a",
+        profile: &ENGINE_2017,
+    },
+    // 言の葉舞い散る夏の風鈴, as on the disc and with its update.
+    Build {
+        exe: "kotonatsu.exe",
+        version: "1.0.0.0",
+        linked: 1544396692, // 2018-12-09 23:04:52
+        size: 1913344,
+        sha256: "f573c3ad5ac4e9424b7cd993e40f67b7ad7346acaa5f7bd8b22cba352e749247",
+        profile: &ENGINE_2017,
+    },
+    Build {
+        exe: "kotonatsu.exe",
+        version: "1.0.1.0",
+        linked: 1544503687, // 2018-12-11 04:48:07
+        size: 1912320,
+        sha256: "16ceb65bcb5e04f63d9d9f83a79234a25c4aab7c6f15b6394db7f2670c7a4cfc",
+        profile: &ENGINE_2017,
+    },
+    // 缶詰少女ノ終末世界, as on the disc.
+    Build {
+        exe: "kanoseka.exe",
+        version: "1.0.0.0",
+        linked: 1555274497, // 2019-04-14 20:41:37
+        size: 1885184,
+        sha256: "326974a0ae9d52dc1ff624d0ffeb36f6dccd7ee34932b1c306fb9007bd5b41ff",
+        profile: &ENGINE_2017,
+    },
     // 先輩が私の妄想にドージンする. Size and SHA-256 not recorded yet:
     // the copy read was not the file as shipped. The time stamp is that of
     // the program; the version is its version resource.
@@ -259,8 +294,8 @@ impl Engine {
     /// From the program file: a build checked when its link time stamp
     /// and size match, otherwise the profile of a build of the same
     /// program name, otherwise [`ENGINE_2026`].
-    pub fn of(exe: Option<&Path>) -> Self {
-        let Some(path) = exe else {
+    pub fn of(exe: Option<(&Path, &mut GameFile)>) -> Self {
+        let Some((path, file)) = exe else {
             return Self::unknown();
         };
         let name = path
@@ -268,8 +303,8 @@ impl Engine {
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        let linked = link_time(path);
+        let size = file.len().unwrap_or(0);
+        let linked = link_time(file);
         if let Some(b) = BUILDS
             .iter()
             .find(|b| Some(b.linked) == linked && b.size == size)
@@ -309,13 +344,9 @@ impl Engine {
 }
 
 /// The link time stamp of a PE program, from its first 4 KiB.
-fn link_time(path: &Path) -> Option<u32> {
+fn link_time(file: &mut GameFile) -> Option<u32> {
     let mut head = Vec::with_capacity(4096);
-    fs::File::open(path)
-        .ok()?
-        .take(4096)
-        .read_to_end(&mut head)
-        .ok()?;
+    file.take(4096).read_to_end(&mut head).ok()?;
     let u32_at = |o: usize| {
         head.get(o..o + 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
@@ -330,6 +361,7 @@ fn link_time(path: &Path) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn builds_are_distinct() {
@@ -351,9 +383,10 @@ mod tests {
         exe[0x88..0x8c].copy_from_slice(&1510211209u32.to_le_bytes());
         let path = dir.join("apeiria.exe");
         fs::write(&path, &exe).unwrap();
-        assert_eq!(link_time(&path), Some(1510211209));
+        let open = || GameFile::Disk(fs::File::open(&path).unwrap());
+        assert_eq!(link_time(&mut open()), Some(1510211209));
         // Same name, other size: the profile of that program's build.
-        let e = Engine::of(Some(&path));
+        let e = Engine::of(Some((&path, &mut open())));
         assert!(e.build.is_none());
         assert_eq!(e.profile.name, "engine-2017");
         assert_eq!(e.returns_value(23, 2), Some(false));

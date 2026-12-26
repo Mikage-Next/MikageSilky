@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use silky_format::akb;
 use silky_format::arc::Archive;
 use silky_format::game::{Game, Kind};
+use silky_format::iso::Image;
 use silky_format::map::MapFile;
 use silky_format::mes::{self, Operand, Profile, Script};
 use silky_format::scre;
@@ -29,6 +30,12 @@ enum Command {
     Ls { archive: PathBuf },
     /// Extract every entry of one archive file.
     Extract { archive: PathBuf, out: PathBuf },
+    /// Unpack a disc image (.iso) into a folder.
+    Disc {
+        image: PathBuf,
+        #[arg(short, long, default_value = ".")]
+        out: PathBuf,
+    },
     /// Decode an AKB image of a game to PNG.
     Akb {
         game: PathBuf,
@@ -62,6 +69,32 @@ enum Command {
     },
 }
 
+/// Writes every file of an image below `out`.
+fn disc(image: &Path, out: &Path) -> Result<()> {
+    let image = Image::open(image)?;
+    let mut files = 0;
+    let mut todo = vec![(0, out.to_path_buf())];
+    while let Some((dir, at)) = todo.pop() {
+        fs::create_dir_all(&at)?;
+        for &n in &image.nodes[dir].children {
+            let node = &image.nodes[n];
+            // Names come from the image: no way out of the folder.
+            if node.name.contains(['/', '\\', ':']) || node.name == ".." || node.name == "." {
+                bail!("bad file name {:?} in the image", node.name);
+            }
+            let to = at.join(&node.name);
+            if node.is_dir {
+                todo.push((n, to));
+            } else {
+                std::io::copy(&mut image.open_file(n)?, &mut fs::File::create(&to)?)?;
+                files += 1;
+            }
+        }
+    }
+    println!("{files} files");
+    Ok(())
+}
+
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Info { game } => info(&game),
@@ -81,6 +114,7 @@ fn main() -> Result<()> {
             println!("{} files", a.entries().len());
             Ok(())
         }
+        Command::Disc { image, out } => disc(&image, &out),
         Command::Akb { game, name, out } => {
             let game = Game::open(&game)?;
             let img = load_image(&game, &name, &mut HashMap::new())?;

@@ -68,7 +68,7 @@ pub fn class_name(class: i32) -> Option<&'static str> {
 pub fn returns_value(title: Title, engine: &Engine, class: i32, sub: i32) -> bool {
     if class == GAME {
         return match title {
-            Title::Fuyukuru => matches!(sub, 20 | 30 | 31 | 32 | 110 | 223 | 1006 | 1009),
+            Title::Fuyukuru => matches!(sub, 20 | 30 | 31 | 32 | 110 | 223 | 1009),
             // The common commands that return a value.
             Title::Unknown => matches!(sub, 20 | 30 | 31 | 32 | 110 | 223),
             // 景の海のアペイリア: provisional, from how its scripts use the
@@ -94,7 +94,13 @@ pub fn returns_value(title: Title, engine: &Engine, class: i32, sub: i32) -> boo
             // バタフライシーカー: the handlers that push onto the script
             // stack. 20 (subs 1 and 4), 21 and 23 (sub 1) and 1006 (sub 0)
             // push for those subs only; its module answers them.
-            Title::ButterflySeeker => matches!(sub, 30..=33 | 110 | 990 | 1009),
+            Title::ButterflySeeker | Title::ChaosNightmare => {
+                matches!(sub, 30..=33 | 110 | 990 | 1009)
+            }
+            // 言の葉舞い散る夏の風鈴: the handlers that push onto the script
+            // stack. 1006 pushes for its sub 0 only; its module answers it.
+            // The same in 缶詰少女ノ終末世界.
+            Title::Kotonatsu | Title::Kanoseka => matches!(sub, 30..=32 | 110 | 990 | 1009),
             Title::Kimaten2 => matches!(
                 sub,
                 20 | 24

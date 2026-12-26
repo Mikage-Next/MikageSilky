@@ -1,4 +1,4 @@
-//! A game folder: its archives grouped by kind, as listed in `Patch.xml`
+//! A game folder, or a disc image with one: its archives grouped by kind, as listed in `Patch.xml`
 //! (international builds) or `FileInfo.xml` (Japanese builds).
 //!
 //! The XML names one or more archives per kind, e.g.
@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use crate::arc::{Archive, Entry};
 use crate::engine::Engine;
 use crate::error::{Error, Result};
+use crate::files::{GameFile, GameFiles};
 use crate::mes::Script;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -124,20 +125,42 @@ pub enum Title {
     Doujin,
     /// バタフライシーカー.
     ButterflySeeker,
+    /// バタフライシーカー カオスナイトメア (Silky's Plus, 2018), the fan disc.
+    ChaosNightmare,
+    /// 言の葉舞い散る夏の風鈴 (Silky's Plus DOLCE, 2018).
+    Kotonatsu,
+    /// 缶詰少女ノ終末世界 (Silky's Plus, 2019).
+    Kanoseka,
     /// A game not known yet: it gets the shared engine and the common
     /// `Game` commands only.
     Unknown,
 }
 
 impl Title {
-    /// 景の海のアペイリア or its fan disc: the games that share Apeiria's
-    /// `Game` commands and screens.
+    /// 景の海のアペイリア, its fan disc, 言の葉舞い散る夏の風鈴 or
+    /// 缶詰少女ノ終末世界, whose programs are built from nearly the same
+    /// code: the games that share Apeiria's `Game` commands and screens.
     pub fn is_apeiria(self) -> bool {
-        matches!(self, Title::Apeiria | Title::Casablanca)
+        matches!(
+            self,
+            Title::Apeiria | Title::Casablanca | Title::Kotonatsu | Title::Kanoseka
+        )
+    }
+
+    /// 言の葉舞い散る夏の風鈴 or 缶詰少女ノ終末世界: what the engine code
+    /// they share changed after 景の海のアペイリア.
+    pub fn is_after_apeiria(self) -> bool {
+        matches!(self, Title::Kotonatsu | Title::Kanoseka)
+    }
+
+    /// バタフライシーカー or its fan disc: the games that share its `Game`
+    /// commands and screens.
+    pub fn is_butterfly(self) -> bool {
+        matches!(self, Title::ButterflySeeker | Title::ChaosNightmare)
     }
 
     /// From the name of the program file in the folder, with that file.
-    fn detect(root: &Path) -> (Self, Option<PathBuf>) {
+    fn detect(files: &GameFiles) -> Result<(Self, Option<(PathBuf, GameFile)>)> {
         for (exe, title) in [
             ("kimaten2.exe", Title::Kimaten2),
             ("kimaten.exe", Title::Kimaten1),
@@ -148,12 +171,15 @@ impl Title {
             ("nanairo.exe", Title::Nanairo),
             ("doujin.exe", Title::Doujin),
             ("butterflyseeker.exe", Title::ButterflySeeker),
+            ("chaosnightmare.exe", Title::ChaosNightmare),
+            ("kotonatsu.exe", Title::Kotonatsu),
+            ("kanoseka.exe", Title::Kanoseka),
         ] {
-            if let Some(path) = find_file(root, exe) {
-                return (title, Some(path));
+            if let Some(file) = files.open_file(exe)? {
+                return Ok((title, Some(file)));
             }
         }
-        (Title::Unknown, None)
+        Ok((Title::Unknown, None))
     }
 }
 
@@ -201,7 +227,9 @@ impl Translation {
 }
 
 pub struct Game {
+    /// The folder or image it was opened from.
     pub root: PathBuf,
+    files: GameFiles,
     sets: Vec<(Kind, ArchiveSet)>,
     /// Fan translation folders found next to the archives.
     pub translations: Vec<Translation>,
@@ -216,18 +244,18 @@ pub struct Game {
 impl Game {
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
-        let patch = find_file(&root, "Patch.xml")
-            .or_else(|| find_file(&root, "FileInfo.xml"))
-            .map(fs::read)
-            .transpose()?;
-        let patch = patch.map(|b| crate::decode_cp932(&b));
+        let files = GameFiles::open(&root)?;
+        let first = |names: [&str; 2]| -> Result<Option<Vec<u8>>> {
+            Ok(match files.read(names[0])? {
+                Some(data) => Some(data),
+                None => files.read(names[1])?,
+            })
+        };
+        let patch = first(["Patch.xml", "FileInfo.xml"])?.map(|b| crate::decode_cp932(&b));
         let json = if patch.is_some() {
             None
         } else {
-            find_file(&root, "updateInfo.json")
-                .or_else(|| find_file(&root, "systeminfo.json"))
-                .map(fs::read)
-                .transpose()?
+            first(["updateInfo.json", "systeminfo.json"])?
                 .map(|b| String::from_utf8_lossy(&b).into_owned())
         };
         let mut sets = Vec::new();
@@ -242,8 +270,8 @@ impl Game {
             };
             let mut archives = Vec::new();
             for name in names.into_iter().chain(["update.arc".to_string()]) {
-                if let Some(path) = find_file(&root, &name) {
-                    archives.push(Archive::open(path)?);
+                if let Some((path, file)) = files.open_file(&name)? {
+                    archives.push(Archive::from_file(path, file)?);
                 }
             }
             sets.push((kind, ArchiveSet { archives }));
@@ -254,28 +282,37 @@ impl Game {
                 root.display()
             )));
         }
-        let mut translations: Vec<Translation> = fs::read_dir(&root)?
+        // Translation folders sit beside the archives; a disc image has none.
+        let mut translations: Vec<Translation> = fs::read_dir(&root)
+            .into_iter()
+            .flatten()
             .flatten()
             .map(|e| e.path())
             .filter(|p| p.is_dir())
             .filter_map(|p| Translation::open(&p))
             .collect();
         translations.sort_by(|a, b| a.tag.cmp(&b.tag));
-        let (title, exe) = Title::detect(&root);
-        let engine = Engine::of(exe.as_deref());
-        let update = find_file(&root, "update.arc").is_some();
+        let (title, mut exe) = Title::detect(&files)?;
+        let engine = Engine::of(exe.as_mut().map(|(path, file)| (path.as_path(), file)));
+        let update = files.exists("update.arc");
         Ok(Self {
             update,
             title,
             engine,
             root,
+            files,
             sets,
             translations,
             active: None,
         })
     }
 
-    /// The archives only; see [`Game::read`] for translated files.
+    /// A file beside the archives, such as the program.
+    pub fn file(&self, name: &str) -> Option<Vec<u8>> {
+        self.files.read(name).ok()?
+    }
+
+    /// The archives of one kind only; see [`Game::read`] for translated files.
     pub fn set(&self, kind: Kind) -> &ArchiveSet {
         &self.sets.iter().find(|(k, _)| *k == kind).unwrap().1
     }
@@ -392,27 +429,11 @@ pub fn json_archive_names(json: &str, kind: Kind) -> Vec<String> {
     }
 }
 
-/// Finds a file in `dir` ignoring ASCII case (the games come from Windows).
-fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
-    let exact = dir.join(name);
-    if exact.is_file() {
-        return Some(exact);
-    }
-    fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            p.is_file()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::iso::build::{image, Item};
+    use std::fs;
 
     #[test]
     fn reads_patch_xml() {
@@ -465,5 +486,35 @@ mod tests {
         assert_eq!(scripts.read("B.MES").unwrap(), b"b");
         assert_eq!(scripts.names(), ["A.MES", "B.MES"]);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn opens_the_game_folder_of_an_image() {
+        let script = crate::arc::build(&[("A.MES", b"new")]);
+        let list = b"<ScriptArchive><File>script02.arc</File></ScriptArchive>";
+        let disc = image(
+            &[
+                Item::File("Install.exe", b"MZ"),
+                Item::Dir("manual", vec![Item::File("index.html", b"")]),
+                Item::Dir(
+                    "image",
+                    vec![
+                        Item::File("FileInfo.xml", list),
+                        Item::File("Script02.arc", &script),
+                        Item::File("apeiria.exe", b"MZ"),
+                    ],
+                ),
+            ],
+            true,
+            1 << 20,
+        );
+        let path = std::env::temp_dir().join(format!("silky-disc-{}.iso", std::process::id()));
+        fs::write(&path, disc).unwrap();
+        let game = Game::open(&path).unwrap();
+        assert_eq!(game.title, Title::Apeiria);
+        assert_eq!(game.read(Kind::Script, "a.mes").unwrap(), b"new");
+        assert_eq!(game.file("APEIRIA.EXE").unwrap(), b"MZ");
+        assert!(game.file("Install.exe").is_none());
+        fs::remove_file(&path).unwrap();
     }
 }

@@ -17,8 +17,9 @@ impl SheetTitle {
         let extra_areas = area::parse(&assets.data("title2.area")?)?;
         const MAIN: [usize; 6] = [
             title::NEW_GAME,
-            title::CONTINUE,
+            // "Continue" opens the load screen.
             title::LOAD,
+            title::QUICK_LOAD,
             title::SETTINGS,
             title::EXTRAS,
             title::QUIT,
@@ -99,6 +100,12 @@ impl Layout {
             menu_open: ui.side_menu,
             hidden,
         })
+    }
+
+    /// Whether (x, y) is on a button of 同級生 Remake's menu, shown or not.
+    pub(crate) fn douk_on_menu(&self, ui: &Ui, x: i32, y: i32) -> bool {
+        let menu = self.douk.as_ref().and_then(|d| d.menu.as_ref());
+        ui.plate_up() && menu.is_some_and(|m| m.hit(ui.side_menu, x, y).is_some())
     }
 
     /// `mes_o.area` id of a message window button of 同級生 Remake.

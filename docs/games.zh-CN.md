@@ -2,18 +2,21 @@
 
 [English](games.md) | 简体中文
 
-各个游戏在 silky-rs 上的运行情况。所有游戏共用的引擎见 [engine.zh-CN.md](engine.zh-CN.md) 和 [features.zh-CN.md](features.zh-CN.md)。`silky-run snap` 会列出运行时尚未执行的所有引擎调用。
+各个游戏在 silky-rs 上的运行情况，细节见各游戏的页面。共用的引擎见 [engine.zh-CN.md](engine.zh-CN.md)。`silky-run snap` 会列出运行时尚未执行的引擎调用。
 
-| 游戏 | 识别依据 | 页面 |
-| --- | --- | --- |
-| ふゆから、くるる。（国际版 1.0.1.0；日文盒装版 1.0.0.0 和 1.0.1.0） | `fuyukuru.exe` | [games/fuyukuru.zh-CN.md](games/fuyukuru.zh-CN.md) |
-| きまぐれテンプテーション（日文版，带官方更新 1.04），界面、E-mote 模型和附加内容可用；无界面模式下用 `K1_ROUTE` 能到达所有结局 | `kimaten.exe` | [games/kimaten1.zh-CN.md](games/kimaten1.zh-CN.md) |
-| きまぐれテンプテーション2（2024 年日文版，1.02 补丁） | `kimaten2.exe` | [games/kimaten2.zh-CN.md](games/kimaten2.zh-CN.md) |
-| 先輩が私の妄想にドージンする（日文版 1.0.1.0），无界面模式下剧情文本可播放到结局 | `doujin.exe` | [games/doujin.zh-CN.md](games/doujin.zh-CN.md) |
-| 景の海のアペイリア（日文版，带官方更新），剧情和鉴赏模式可用 | `apeiria.exe` | [games/apeiria.zh-CN.md](games/apeiria.zh-CN.md) |
-| 景の海のアペイリア ～カサブランカの騎士～（日文版 1.0.0.0），剧情和鉴赏模式可用 | `casablanca.exe` | [games/casablanca.zh-CN.md](games/casablanca.zh-CN.md) |
-| なないろリンカネーション（2014 年日文版），从标题到结局，含自己的画面、特效、影片和鉴赏 | `nanairo.exe` | [games/nanairo.zh-CN.md](games/nanairo.zh-CN.md) |
-| バタフライシーカー（日文版，带官方更新 1.0.1.0），剧情可播放到第一章的第一个搜查画面 | `ButterflySeeker.exe` | [games/butterflyseeker.zh-CN.md](games/butterflyseeker.zh-CN.md) |
-| 同級生 Remake（Steam 版，英文和中文），可以游玩房间、行走地图和对话，有原版样式的存档/读档画面、回想记录和设置画面（系统和声音），以及日程按钮打开的旗标列表 | `doukyuusei.exe` | [games/doukyuusei.zh-CN.md](games/doukyuusei.zh-CN.md) |
+| 游戏（版本） | 识别依据 | 可用部分 | 主要缺口 | 页面 |
+| --- | --- | --- | --- | --- |
+| ふゆから、くるる。（国际版 1.0.1.0；日文盒装版 1.0.0.0 和 1.0.1.0） | `fuyukuru.exe` | 英文和简繁中文下所有路线都能到结局；标题、对话框、选项、系统画面、鉴赏、影片、特效 | 只对照过开头部分的调用记录 | [页面](games/fuyukuru.zh-CN.md) |
+| きまぐれテンプテーション（日文版，更新 1.04） | `kimaten.exe` | 界面、调查、地图、笔记、E-mote 模型、特效、鉴赏、制作人员名单；无界面模式下用 `K1_ROUTE` 能到达所有结局 | 部分特效没有与原版对照 | [页面](games/kimaten1.zh-CN.md) |
+| きまぐれテンプテーション2（2024 年日文版，1.02 补丁） | `kimaten2.exe` | 剧情、界面、行动菜单和地图、换装画面、笔记本和收藏品、鉴赏、E-mote 模型 | 目前没有已知缺口 | [页面](games/kimaten2.zh-CN.md) |
+| 先輩が私の妄想にドージンする（日文版 1.0.1.0） | `doujin.exe` | 剧情到结局、界面、同人志画面、鉴赏；引擎调用与原版一致；带 `ffmpeg` 功能时可播放大部分影片 | 开场剧情里的影片不显示；影片没有与原版对照 | [页面](games/doujin.zh-CN.md) |
+| 景の海のアペイリア（日文版，官方更新） | `apeiria.exe` | 全部剧情、αMAIL、全息影像、战斗画面和特效、系统画面、鉴赏 | 调用记录只对照了一部分；系统画面只在共用代码的《言の葉舞い散る夏の風鈴》中对照过 | [页面](games/apeiria.zh-CN.md) |
+| 景の海のアペイリア ～カサブランカの騎士～（日文版 1.0.0.0） | `casablanca.exe` | 两条路线和最后一章；Apeiria 的画面、新增特效、鉴赏；全部剧情的引擎调用已与原版核对 | 设置、存档、读档和回想仍是运行时较早的画面 | [页面](games/casablanca.zh-CN.md) |
+| 言の葉舞い散る夏の風鈴（日文版，盒装版 1.0.0.0 和更新 1.0.1.0） | `kotonatsu.exe` | 全部剧情、系统画面、鉴赏、本作特效和制作人员名单；整个游戏与原版对照追踪过 | 马赛克、立绘脉动和 CG 全屏图片没有在画面上对照过 | [页面](games/kotonatsu.zh-CN.md) |
+| 缶詰少女ノ終末世界（日文版 1.0.0.0） | `kanoseka.exe` | 全部剧情和四个结局、系统画面、鉴赏、特效、制作人员名单；与原版对照追踪过 | 系统画面上的方向键；CG 全屏图片没有对照过 | [页面](games/kanoseka.zh-CN.md) |
+| なないろリンカネーション（2014 年日文版） | `nanairo.exe` | 从标题到结局、窗口菜单、日历、特效、影片、鉴赏、制作人员名单 | 没有从头到尾对照过任何路线；部分影片和特效图层没有对照；窗口菜单未在 Windows 或 macOS 上试过 | [页面](games/nanairo.zh-CN.md) |
+| バタフライシーカー（日文版，官方更新 1.0.1.0） | `ButterflySeeker.exe` | 剧情（含隐藏路线）、搜查选择、谜题、手帐、系统画面、制作人员名单、鉴赏 | 鉴赏中的鼠标滚轮和方向键；对话框不能移动；调用记录只对照到第一次打开手帐 | [页面](games/butterflyseeker.zh-CN.md) |
+| バタフライシーカー ～カオスナイトメア～（日文版 1.0.0.0） | `ChaosNightmare.exe` | 全部剧情和谜题、制作人员名单、鉴赏；剧情与原版对照追踪过 | 存档、读档、设置和回想画面还不能用（快速存档和自动存档可用）；鉴赏中的鼠标滚轮和方向键 | [页面](games/chaosnightmare.zh-CN.md) |
+| 同級生 Remake（Steam 版，英文和中文） | `doukyuusei.exe` | 房间、行走地图、对话、旗标列表、名字输入、存档/读档、回想、设置、鉴赏 | 部分淡入淡出、存档备注、名字输入按键和中文文字没有与原版对照 | [页面](games/doukyuusei.zh-CN.md) |
 
-运行时根据游戏目录中程序文件的名字区分游戏，从不读取这个文件。这些名字都没有的目录会作为尚未支持的游戏运行：共用的引擎和通用的 `Game` 命令可以工作，其余的调用会被报告出来。如何加入新游戏见 [adding-a-game.zh-CN.md](adding-a-game.zh-CN.md)。
+运行时根据游戏目录中程序文件的名字区分游戏，区分时不读取这个文件。少数游戏有些文字是运行时从程序文件中读取的，见各自的页面。这些名字都没有的目录会作为尚未支持的游戏运行：共用的引擎和通用的 `Game` 命令可以工作，其余的调用会被报告出来。如何加入新游戏见 [adding-a-game.zh-CN.md](adding-a-game.zh-CN.md)。

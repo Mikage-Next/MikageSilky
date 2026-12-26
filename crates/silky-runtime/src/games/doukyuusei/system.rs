@@ -935,7 +935,7 @@ pub fn draw_dialog(
         Action::Load(_) | Action::ReplayEnd => 1,
         Action::Title | Action::ComicReturn => 2,
         Action::Quit => 3,
-        Action::Save(_) => 4,
+        Action::Save(_) | Action::SaveNew(_) => 4,
         Action::Delete(_) => 5,
         Action::DeleteAll => 6,
         Action::Jump(_) => 7,

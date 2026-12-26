@@ -9,8 +9,13 @@
 //! selection), centred by the executable's estimate of 26 pixels for a
 //! full-width character. The layer fades in over 15 frames and takes no
 //! input meanwhile; a click plays the OK sound and answers at once. No
-//! hover sound. The screen pages at five options, which no script reaches
-//! (the longest ordinary list has four), so paging is not done.
+//! hover sound. With more than four options (the fan disc has lists of
+//! eight) the screen shows four to a page, with a bar above and one below
+//! (▲ and ▼) that turn the page; the first page has no bar above and the
+//! last none below, and the places stay.
+
+use crate::games::doukyuusei::select::{last_page, next_shown, page_range, paged, prev_shown};
+pub use crate::games::doukyuusei::select::{Hit, NEXT, PREV};
 
 /// Sheet of the bars.
 pub const SHEET: &str = "message_p.akb";
@@ -21,8 +26,6 @@ pub const LEFT: i32 = (1280 - WIDTH) / 2;
 pub const PITCH: i32 = 84;
 /// First row of the state rows on the sheet.
 pub const ROW: u32 = 551;
-/// Options on one page.
-pub const PAGE: usize = 4;
 /// The label's top below the bar's top, and the glyph's baseline below
 /// that (the ascent of the font).
 pub const TEXT_DOWN: i32 = 25;
@@ -35,23 +38,38 @@ pub const SOUND: &str = "ses_001.wav";
 /// The fade-in of the layer, in milliseconds (15 frames).
 pub const FADE_MS: u64 = 250;
 
-/// Bars shown for `count` options.
-pub fn shown(count: usize) -> usize {
-    count.min(PAGE)
-}
+/// Top of the bar above the options of a list with pages.
+const PAGED_TOP: i32 = 8;
 
-/// Top of bar `i` when `count` options are listed.
-pub fn top(count: usize, i: usize) -> i32 {
-    let n = shown(count) as i32;
-    (720 - 212 - PITCH * n) / 2 + PITCH * i as i32
+/// The bars of a page and their tops, from the top of the screen down.
+pub fn bars(count: usize, page: usize) -> Vec<(Hit, i32)> {
+    let page = page.min(last_page(count));
+    let range = page_range(count, page);
+    let first = if paged(count) {
+        PAGED_TOP + PITCH
+    } else {
+        (720 - 212 - PITCH * count as i32) / 2
+    };
+    let below = first + PITCH * range.len() as i32;
+    let mut v: Vec<_> = range
+        .enumerate()
+        .map(|(row, i)| (Hit::Bar(i), first + PITCH * row as i32))
+        .collect();
+    if prev_shown(count, page) {
+        v.insert(0, (Hit::Prev, PAGED_TOP));
+    }
+    if next_shown(count, page) {
+        v.push((Hit::Next, below));
+    }
+    v
 }
 
 /// The bar under a point.
-pub fn hit(count: usize, x: i32, y: i32) -> Option<usize> {
-    (0..shown(count)).find(|&i| {
-        let t = top(count, i);
-        (LEFT..LEFT + WIDTH).contains(&x) && (t..t + HEIGHT).contains(&y)
-    })
+pub fn hit(count: usize, page: usize, x: i32, y: i32) -> Option<Hit> {
+    bars(count, page)
+        .into_iter()
+        .find(|&(_, t)| (LEFT..LEFT + WIDTH).contains(&x) && (t..t + HEIGHT).contains(&y))
+        .map(|(h, _)| h)
 }
 
 /// Row of the sheet for a look (0 normal, 1 hover, 2 pressed).
@@ -69,9 +87,9 @@ pub fn text_left(label: &str) -> i32 {
     LEFT + (WIDTH - bytes / 2 * ASSUMED_CELL) / 2
 }
 
-/// Baseline of a label in bar `i`.
-pub fn baseline(count: usize, i: usize) -> i32 {
-    top(count, i) + TEXT_DOWN + ASCENT
+/// Baseline of the label of a bar at `top`.
+pub fn baseline(top: i32) -> i32 {
+    top + TEXT_DOWN + ASCENT
 }
 
 /// Opacity (0..=255) of the layer `elapsed` milliseconds after it began.
@@ -85,19 +103,33 @@ mod tests {
 
     #[test]
     fn bars_are_centred_in_the_508_pixels_above_the_window() {
-        assert_eq!(top(2, 0), 170);
-        assert_eq!(top(2, 1), 254);
-        assert_eq!(top(4, 0), 86);
-        assert_eq!(top(4, 3), 338);
+        let tops = |n| bars(n, 0).iter().map(|b| b.1).collect::<Vec<_>>();
+        assert_eq!(tops(2), [170, 254]);
+        assert_eq!(tops(4), [86, 170, 254, 338]);
+    }
+
+    #[test]
+    fn long_lists_have_pages() {
+        let first = bars(6, 0);
+        assert_eq!(first.len(), 5);
+        assert_eq!(first[0], (Hit::Bar(0), 92));
+        assert_eq!(first[4], (Hit::Next, 428));
+        let last = bars(6, 1);
+        assert_eq!(
+            last,
+            [(Hit::Prev, 8), (Hit::Bar(4), 92), (Hit::Bar(5), 176)]
+        );
+        assert_eq!(hit(6, 1, 640, 20), Some(Hit::Prev));
+        assert_eq!(hit(6, 0, 640, 20), None);
     }
 
     #[test]
     fn hits_are_the_bar_rectangles() {
-        assert_eq!(hit(2, 640, 200), Some(0));
-        assert_eq!(hit(2, 640, 250), None);
-        assert_eq!(hit(2, 640, 254), Some(1));
-        assert_eq!(hit(2, 279, 200), None);
-        assert_eq!(hit(2, 1000, 200), None);
+        assert_eq!(hit(2, 0, 640, 200), Some(Hit::Bar(0)));
+        assert_eq!(hit(2, 0, 640, 250), None);
+        assert_eq!(hit(2, 0, 640, 254), Some(Hit::Bar(1)));
+        assert_eq!(hit(2, 0, 279, 200), None);
+        assert_eq!(hit(2, 0, 1000, 200), None);
     }
 
     #[test]
